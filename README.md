@@ -22,15 +22,30 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 
 <div align="center">
 
-<img src="docs/screenshots/perixis-headset.jpg" alt="Perixis — Kulaklık Kontrol Paneli" width="100%" />
+<img src="docs/screenshots/perixis-overview.png" alt="Perixis — Genel Bakış" width="100%" />
 
-<sub><strong>Kulaklık Paneli:</strong> 10-bant donanımsal EQ, çift bölge LIGHTSYNC RGB, gövde rengi seçimi, canlı pil ve ses/mikrofon kontrolü</sub>
+<sub><strong>Genel Bakış:</strong> Tüm ekipmanların canlı durumu, hızlı komutlar ve tek tıkla profil geçişi</sub>
 
 <br/><br/>
 
-<img src="docs/screenshots/perixis-mouse.jpg" alt="Perixis — Mouse & Sensör Kontrol Paneli" width="100%" />
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/perixis-headset.png" alt="Perixis — Kulaklık Kontrol Paneli" width="100%" /><br/>
+      <sub><strong>Kulaklık Paneli</strong> — 10-bant EQ, çift bölge RGB & Sidetone</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/perixis-mouse.png" alt="Perixis — Mouse Kontrol Paneli" width="100%" /><br/>
+      <sub><strong>Mouse Paneli</strong> — 4 kademeli DPI, 8K Hz Polling, LOD & Makro</sub>
+    </td>
+  </tr>
+</table>
 
-<sub><strong>Mouse Paneli:</strong> Canlı pil yüzdesi, 4 kademeli DPI, 8K Hz'e kadar Polling Rate, LOD, sensör ayarları ve Makro Stüdyosu</sub>
+<br/>
+
+<img src="docs/screenshots/perixis-mixer.png" alt="Perixis — Dikey Stüdyo Ses Mikseri" width="100%" />
+
+<sub><strong>Stüdyo Ses Mikseri:</strong> Ana ses, mikrofon ve aktif uygulamalar (Spotify, Discord, Chrome, oyunlar) dikey fader kontrolüyle</sub>
 
 </div>
 
