@@ -1,7 +1,8 @@
-"""Separate Windows taskbar/tray live battery percentage icons (Battery Hub style).
+"""Separate Windows taskbar/tray live battery percentage icons with standard category glyphs.
 
-Renders crisp numeric battery percentage icons (e.g. '50', '78') directly in the
-Windows system tray for wireless peripherals, toggleable from Perixis Settings.
+Renders crisp 64x64 icons showing a standard device silhouette (headset, mouse,
+keyboard, gamepad) above the live battery percentage so users can instantly tell
+which peripheral each tray battery indicator belongs to.
 """
 from __future__ import annotations
 
@@ -25,8 +26,40 @@ def _load_bold_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def render_battery_badge_image(percent: int | None, charging: bool = False, tag: str = "") -> Image.Image:
-    """Draw a high-contrast 64x64 numeric battery percentage icon for the Windows taskbar."""
+def _draw_category_glyph(draw: ImageDraw.ImageDraw, category: str) -> None:
+    """Draw a high-contrast standard white mini-icon in the top band (y: 7..22)."""
+    fg = (244, 244, 245, 255)
+    cat = (category or "").lower()
+    if cat == "headset":
+        # Headband arc + left/right earcups
+        draw.arc((20, 7, 44, 25), start=180, end=360, fill=fg, width=3)
+        draw.rounded_rectangle((17, 14, 23, 23), radius=2, fill=fg)
+        draw.rounded_rectangle((41, 14, 47, 23), radius=2, fill=fg)
+    elif cat == "mouse":
+        # Rounded mouse body + center scroll wheel tick
+        draw.rounded_rectangle((24, 7, 40, 23), radius=7, outline=fg, width=3)
+        draw.line((32, 10, 32, 15), fill=fg, width=2)
+    elif cat == "keyboard":
+        # Wide keyboard outline + key dots
+        draw.rounded_rectangle((14, 9, 50, 22), radius=3, outline=fg, width=2)
+        for x in (19, 25, 31, 37, 43):
+            draw.rectangle((x, 13, x + 2, 15), fill=fg)
+        draw.rectangle((22, 18, 42, 19), fill=fg)
+    elif cat == "gamepad":
+        # Controller silhouette + D-pad / buttons
+        draw.rounded_rectangle((15, 9, 49, 22), radius=6, outline=fg, width=2)
+        draw.line((21, 15, 27, 15), fill=fg, width=2)
+        draw.line((24, 12, 24, 18), fill=fg, width=2)
+        draw.ellipse((39, 12, 43, 16), fill=fg)
+        draw.ellipse((35, 15, 39, 19), fill=fg)
+
+
+def render_battery_badge_image(
+    percent: int | None,
+    charging: bool = False,
+    category: str = "",
+) -> Image.Image:
+    """Draw a high-contrast 64x64 category + numeric battery percentage icon."""
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
@@ -57,24 +90,27 @@ def render_battery_badge_image(percent: int | None, charging: bool = False, tag:
         radius=14,
         fill=(9, 11, 15, 255),
         outline=bg_outline,
-        width=4,
+        width=3,
     )
 
-    # Bottom thin fill bar
-    if percent is not None:
-        bar_w = max(4, round((min(100, max(0, percent)) / 100.0) * 44))
-        draw.rounded_rectangle((10, 50, 54, 55), radius=2, fill=(39, 39, 42, 255))
-        draw.rounded_rectangle((10, 50, 10 + bar_w, 55), radius=2, fill=bg_outline)
+    # Top standard device category icon (headset / mouse / keyboard / gamepad)
+    _draw_category_glyph(draw, category)
 
-    # Crisp centered percentage digits
-    font_size = 24 if len(label) >= 3 else 30
+    # Crisp centered percentage digits below the icon
+    font_size = 21 if len(label) >= 3 else 25
     font = _load_bold_font(font_size)
     bbox = draw.textbbox((0, 0), label, font=font)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
     tx = (64 - tw) // 2
-    ty = (48 - th) // 2 - bbox[1] + 1
+    ty = 25 + (24 - th) // 2 - bbox[1]
     draw.text((tx, ty), label, fill=text_color, font=font)
+
+    # Bottom thin fill bar
+    if percent is not None:
+        bar_w = max(4, round((min(100, max(0, percent)) / 100.0) * 44))
+        draw.rounded_rectangle((10, 53, 54, 57), radius=2, fill=(39, 39, 42, 255))
+        draw.rounded_rectangle((10, 53, 10 + bar_w, 57), radius=2, fill=bg_outline)
 
     return img
 
@@ -87,10 +123,12 @@ class BatteryTrayIcon:
         name: str,
         label_prefix: str,
         on_click: Callable[[], None],
+        category: str = "",
     ):
         self.name = name
         self.label_prefix = label_prefix
         self.on_click = on_click
+        self.category = category
         self._icon: pystray.Icon | None = None
         self._thread: threading.Thread | None = None
         self._running = False
@@ -110,7 +148,7 @@ class BatteryTrayIcon:
             title = self._format_title(percent, charging)
             icon = pystray.Icon(
                 self.name,
-                render_battery_badge_image(percent, charging),
+                render_battery_badge_image(percent, charging, self.category),
                 title,
                 menu,
             )
@@ -137,7 +175,7 @@ class BatteryTrayIcon:
             return
         self._last_state = (percent, charging)
         try:
-            self._icon.icon = render_battery_badge_image(percent, charging)
+            self._icon.icon = render_battery_badge_image(percent, charging, self.category)
             self._icon.title = self._format_title(percent, charging)
         except Exception:
             pass

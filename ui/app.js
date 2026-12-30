@@ -30,6 +30,7 @@ let currentAccent = "neutral";
 let currentG733Colorway = "white";
 let toastTimer = null;
 let batteryPollTimer = null;
+let cachedBatteries = {};
 let cachedG733Battery = null;
 let cachedW1Battery = null;
 
@@ -194,10 +195,11 @@ function renderSidebar() {
     btn.className = `device-item ${isActive ? "active" : ""}`;
 
     let statusSub = categoryLabel(dev.category);
-    if (dev.id === "logitech-g733" && cachedG733Battery && cachedG733Battery.available && cachedG733Battery.percent != null) {
-      statusSub = `<span style="color: var(--success); font-weight: 600;">%${cachedG733Battery.percent}${cachedG733Battery.charging ? " ⚡" : ""}</span>`;
-    } else if (dev.id === "wraith-w1" && cachedW1Battery && cachedW1Battery.available && cachedW1Battery.percent != null) {
-      statusSub = `<span style="color: var(--success); font-weight: 600;">%${cachedW1Battery.percent}${cachedW1Battery.charging ? " ⚡" : ""}</span>`;
+    const bat = cachedBatteries[dev.id] ||
+      (dev.id === "logitech-g733" ? cachedG733Battery : null) ||
+      (dev.id === "wraith-w1" ? cachedW1Battery : null);
+    if (bat && bat.available && bat.percent != null) {
+      statusSub = `<span style="color: var(--success); font-weight: 600;">%${bat.percent}${bat.charging ? " ⚡" : ""}</span>`;
     } else if (dev.id === "wraith-w1") {
       statusSub = "8K Wireless";
     }
@@ -224,24 +226,25 @@ function renderSidebar() {
 
 async function refreshAllBatteries() {
   try {
-    const bat = await window.pywebview.api.g733_get_battery();
-    cachedG733Battery = bat;
-    if (activeView === "logitech-g733") {
-      updateG733BatteryDom(bat);
-    }
-  } catch (_) {}
-
-  try {
-    const w1St = await window.pywebview.api.w1_get_status();
-    if (w1St && w1St.battery_available && w1St.battery_percent != null) {
-      cachedW1Battery = {
-        available: true,
-        percent: w1St.battery_percent,
-        charging: Boolean(w1St.charging),
-      };
-      const w1Badge = document.getElementById("w1-bat-badge");
-      if (w1Badge) {
-        w1Badge.textContent = `%${w1St.battery_percent}${w1St.charging ? " ⚡" : ""}`;
+    const allBats = await window.pywebview.api.get_all_batteries();
+    if (allBats && typeof allBats === "object") {
+      for (const [devId, bat] of Object.entries(allBats)) {
+        if (bat && typeof bat === "object") {
+          cachedBatteries[devId] = bat;
+        }
+      }
+      if (cachedBatteries["logitech-g733"]) {
+        cachedG733Battery = cachedBatteries["logitech-g733"];
+        if (activeView === "logitech-g733") {
+          updateG733BatteryDom(cachedG733Battery);
+        }
+      }
+      if (cachedBatteries["wraith-w1"] && cachedBatteries["wraith-w1"].available && cachedBatteries["wraith-w1"].percent != null) {
+        cachedW1Battery = cachedBatteries["wraith-w1"];
+        const w1Badge = document.getElementById("w1-bat-badge");
+        if (w1Badge) {
+          w1Badge.textContent = `%${cachedW1Battery.percent}${cachedW1Battery.charging ? " ⚡" : ""}`;
+        }
       }
     }
   } catch (_) {}
@@ -251,8 +254,8 @@ async function refreshAllBatteries() {
 
 function startBatteryAutoRefresh() {
   clearInterval(batteryPollTimer);
-  setTimeout(refreshAllBatteries, 1200);
-  batteryPollTimer = setInterval(refreshAllBatteries, 15000);
+  refreshAllBatteries();
+  batteryPollTimer = setInterval(refreshAllBatteries, 20000);
 }
 
 function updateG733BatteryDom(bat) {

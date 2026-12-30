@@ -51,6 +51,7 @@ class BackgroundMonitor:
         self._auto_switched_profile: str | None = None
         self._previous_profile_id: str | None = None
         self._detected_game_exe: str | None = None
+        self._detected_game_pid: int | None = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -123,6 +124,7 @@ class BackgroundMonitor:
                 {
                     "id": dev_id,
                     "name": info.name,
+                    "category": info.category,
                     "available": avail,
                     "percent": pct if avail else None,
                     "charging": charging,
@@ -171,20 +173,29 @@ class BackgroundMonitor:
         if not trigger_map:
             return
 
+        # Fast path: if a game is already running, check ONLY its PID (zero process-table scan in-game!)
+        if self._detected_game_pid is not None:
+            if psutil.pid_exists(self._detected_game_pid):
+                return
+            self._detected_game_pid = None
+
         matched_profile: dict[str, Any] | None = None
         matched_exe: str | None = None
+        matched_pid: int | None = None
         try:
-            for proc in psutil.process_iter(["name"]):
+            for proc in psutil.process_iter(["pid", "name"]):
                 pname = (proc.info.get("name") or "").lower()
                 if pname in trigger_map:
                     matched_profile = trigger_map[pname]
                     matched_exe = proc.info.get("name")
+                    matched_pid = proc.info.get("pid")
                     break
         except Exception:
             return
 
         if matched_profile is not None:
             pid = matched_profile["id"]
+            self._detected_game_pid = matched_pid
             if self._auto_switched_profile != pid:
                 if self._auto_switched_profile is None:
                     self._previous_profile_id = cfg["app"].get("active_profile_id", "default")
@@ -201,6 +212,7 @@ class BackgroundMonitor:
                 restore_id = self._previous_profile_id or "default"
                 self._auto_switched_profile = None
                 self._detected_game_exe = None
+                self._detected_game_pid = None
                 self._previous_profile_id = None
                 self.profiles.apply_profile(restore_id)
                 if self.on_notify and cfg["app"].get("osd_notifications", False):

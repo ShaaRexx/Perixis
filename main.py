@@ -106,6 +106,33 @@ class GearHubAPI:
         self._hydrate_g733_from_config()
         return found
 
+    def get_all_batteries(self) -> dict[str, dict[str, Any]]:
+        """Return live battery status for ALL connected wireless devices immediately."""
+        result: dict[str, dict[str, Any]] = {}
+        for dev_id, dev in list(self.manager.devices.items()):
+            try:
+                if isinstance(dev, LogitechG733):
+                    bat = dev.get_battery()
+                    result[dev_id] = bat
+                elif isinstance(dev, WraithW1):
+                    # Ensure background status reader has polled at least once
+                    st = dev.read_status_report()
+                    if not st.get("battery_available"):
+                        dev.get_state()
+                        st = dev.read_status_report()
+                    result[dev_id] = {
+                        "available": bool(st.get("battery_available")),
+                        "percent": st.get("battery_percent"),
+                        "charging": bool(st.get("charging")),
+                    }
+                elif isinstance(dev, (UniversalHeadset, LogitechGMouse, CompxMouse, UniversalGamepad)):
+                    st = dev.get_state()
+                    if isinstance(st.get("battery"), dict):
+                        result[dev_id] = st["battery"]
+            except Exception:
+                continue
+        return result
+
     def get_overview_state(self) -> dict[str, Any]:
         """Single fast dynamic snapshot for Command Overview & Flyout across ALL connected devices."""
         cfg = self.config.get_all()
@@ -720,7 +747,25 @@ class GearHubAPI:
         return {"ok": False, "error": "Unsupported URL"}
 
 
+def _acquire_single_instance_mutex():
+    """Ensure only one Perixis instance runs at a time; focus existing window if already open."""
+    kernel32 = ctypes.windll.kernel32
+    user32 = ctypes.windll.user32
+    mutex = kernel32.CreateMutexW(None, False, "Local\\Perixis_SingleInstance_Mutex_v1")
+    ERROR_ALREADY_EXISTS = 183
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        hwnd = user32.FindWindowW(None, "Perixis")
+        if hwnd:
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+        return None
+    return mutex
+
+
 def main() -> None:
+    _instance_mutex = _acquire_single_instance_mutex()
+    if _instance_mutex is None:
+        return
     start_minimized = "--minimized" in sys.argv
     config = ConfigManager()
     manager = DeviceManager(config=config)
@@ -773,7 +818,12 @@ def main() -> None:
                 continue
             active_ids.add(dev_id)
             if dev_id not in battery_icons:
-                icon = BatteryTrayIcon(f"Perixis-Bat-{dev_id}", b.get("name", dev_id), show_window)
+                icon = BatteryTrayIcon(
+                    f"Perixis-Bat-{dev_id}",
+                    b.get("name", dev_id),
+                    show_window,
+                    category=b.get("category", ""),
+                )
                 icon.start()
                 battery_icons[dev_id] = icon
             battery_icons[dev_id].update(int(b["percent"]), bool(b.get("charging")))
@@ -793,8 +843,8 @@ def main() -> None:
         on_tray_update=update_tray_tooltip,
         on_notify=send_tray_notification,
         on_batteries_update=on_batteries_update,
-        battery_interval_sec=25,
-        game_interval_sec=5,
+        battery_interval_sec=30,
+        game_interval_sec=8,
     )
     api = GearHubAPI(manager, config, profiles, monitor)
 
