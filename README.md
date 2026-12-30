@@ -1,0 +1,97 @@
+<div align="center">
+
+<img src="ui/assets/perixis_logo.png" alt="Perixis Logo" width="96" />
+
+# Perixis
+
+**Kulaklık, mouse, klavye ve gamepad — hepsi tek bir yerde.**
+
+Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan ve bunların arka planda şişip donmasından sıkıldığım için yaptığım, hafif ve açık kaynaklı bir Windows kontrol uygulaması.
+
+<br/>
+
+[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir-v0.6.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)
+
+<sub>Tek tıkla ZIP'i indir → Klasöre çıkar → <strong>Perixis.exe</strong>'yi çalıştır. Kurulum sihirbazı yok, arka planda ekstra servis bırakmaz.</sub>
+
+</div>
+
+---
+
+## Uygulama İçi Görünüm
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="33%">
+        <img src="ui/assets/g733-white-dark.jpg" alt="Logitech G733 Kontrolü" width="260" /><br/>
+        <sub><strong>Kulaklık Kontrolü</strong><br/>Canlı pil, 10-bant EQ, çift bölge RGB & Sidetone</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="ui/assets/wraith-w1-dark.jpg" alt="Wraith W1 Kontrolü" width="260" /><br/>
+        <sub><strong>Mouse & Makro Stüdyosu</strong><br/>DPI, 8K Hz Polling, LOD, sensör & makro</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="ui/assets/gamepower-kb-dark.jpg" alt="Klavye & Oyun Modu" width="260" /><br/>
+        <sub><strong>Klavye & Oyun Modu</strong><br/>Windows tuşu kilidi & hızlı medya tuşları</sub>
+      </td>
+    </tr>
+  </table>
+</div>
+
+---
+
+## Ne İşe Yarıyor?
+
+- **Tek Ekranda Tüm Ekipmanlar:** Takılı olan kulaklık, mouse, klavye ve gamepad'leri otomatik tarayıp bulur. Tanınmayan bir USB cihazın varsa **Cihaz Keşfi & Manuel Ekle** kısmından tek tıkla ekleyebilirsin.
+- **Dikey Stüdyo Ses Mikseri:** Alt-Tab atıp Windows ayarlarına girmeden; ana ses, mikrofon ve o an açık olan Spotify, Discord, Chrome, oyun gibi uygulamaların sesini dikey çubuklarla tek yerden ayarla.
+- **Mouse Makro Stüdyosu:** Mouse yan tuşlarına (Mouse 4 / 5) veya orta tuşa tuş kombinasyonu, tıklama ve gecikme dizileri ata (hazır şablonlar da içinde).
+- **Profiller & Otomatik Oyun Algılama:** Valorant, CS2 gibi oyunları açtığında otomatik olarak FPS moduna (ayak sesi EQ, yüksek polling rate, Win tuşu kilidi) geçer; oyundan çıkınca eski haline döner. Profilleri JSON olarak arkadaşlarınla paylaşabilirsin.
+- **Görev Çubuğunda Canlı Pil Yüzdesi:** İstersen her kablosuz ekipmanın şarj yüzdesini görev çubuğunda ayrı, sade bir sayı olarak takip edebilirsin. Sistem tepsisi ikonuna sol tıklayınca minik hızlı kontrol penceresi açılır.
+- **Açık / Koyu Tema & 7 Renk:** Saf siyah OLED koyu tema veya saf beyaz açık tema; 7 farklı vurgu rengiyle.
+- **Tek Tıkla Güncelleme:** Yeni sürüm çıktığında sol menüde yeşil bir bildirim görünür; bastığında ayarların bozulmadan doğrudan en güncel sürüme geçer.
+
+---
+
+## Otomatik Tanınan Ekipmanlar
+
+| Kategori | Desteklenen Modeller / Aileler |
+| :--- | :--- |
+| **Kulaklıklar** | Logitech G733 LIGHTSPEED (tam donanım kontrolü), SteelSeries Arctis / Nova, HyperX Cloud Flight / II / III / Alpha, Corsair Void / HS70 / HS80 / Virtuoso, Razer BlackShark / Barracuda |
+| **Mouse'lar** | Wraith W1 Freestyle (PAW3950 8K tam kontrol), ATK F1, Scyrox V8, Ninjutso Sora V2, VXE Mad R / R1, VGN Dragonfly F1, Lamzu Atlantis / Thorn / Maya, WLmouse Beast X, Pulsar X2, Darmoshark M3, Logitech G Pro X Superlight 1/2, G305, G502 X, G703 |
+| **Klavyeler** | Gamepower Mekanik Klavyeler, Wraith W75 (Hall Effect) ve manuel eklenen USB klavyeler |
+| **Gamepad'ler** | Sony DualSense (PS5) / Edge & DualShock 4 (titreşim + Lightbar RGB), Xbox Series / One / 360, Flydigi, 8BitDo, GameSir |
+
+> Listede olmayan bir ekipmanın varsa uygulama içindeki **Cihaz Keşfi & Manuel Ekle** sekmesinden ekleyebilir veya HID raporunu kopyalayıp Issue açarak destek eklenmesini isteyebilirsin.
+
+---
+
+## İndirme ve Kurulum
+
+1. Yukarıdaki yeşil **[Windows için İndir](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)** butonuna tıkla (veya sağ taraftaki **Releases** kısmından en son sürümü indir).
+2. İnen `Perixis-Windows.zip` dosyasını istediğin bir klasöre çıkar.
+3. `Perixis.exe` dosyasına çift tıkla — hepsi bu kadar.
+
+> **Windows SmartScreen uyarısı hakkında:** Proje bağımsız ve açık kaynaklı olduğu için ücretli Microsoft kod imzalama sertifikası bulunmuyor. İlk açılışta Windows *"Bilgisayarınızı korudu"* penceresi çıkarırsa **Ek bilgi → Yine de çalıştır** diyerek devam edebilirsin. Tüm kaynak kod burada açıkça incelenebilir.
+
+---
+
+## Kendin Derlemek İstersen
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python main.py
+```
+
+Tek parça `.exe` ve Release `.zip` paketi oluşturmak için:
+```powershell
+.\build_exe.ps1
+```
+
+---
+
+## Lisans
+
+[MIT Lisansı](LICENSE) ile paylaşılmaktadır — özgürce kullanabilir, inceleyebilir ve geliştirebilirsin.

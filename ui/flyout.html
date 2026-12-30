@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark" data-accent="neutral">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Perixis Hızlı Kontrol</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    body {
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+    }
+    .fly-wrap {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      height: 100%;
+    }
+    .fly-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .fly-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .fly-brand img {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+    }
+    .fly-title {
+      font-family: var(--font-display);
+      font-size: 14.5px;
+      font-weight: 700;
+    }
+    .fly-bat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .fly-bat-card {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .fly-bat-name {
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .fly-bat-val {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--success);
+    }
+    .fly-section-lbl {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .fly-prof-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .fly-footer {
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="fly-wrap">
+    <div class="fly-head">
+      <div class="fly-brand">
+        <img src="assets/perixis_logo.png" alt="Perixis" />
+        <span class="fly-title">Perixis</span>
+      </div>
+      <button id="fly-close" class="icon-btn" style="width: 28px; height: 28px;" title="Kapat">✕</button>
+    </div>
+
+    <div class="fly-bat-grid">
+      <div class="fly-bat-card">
+        <span class="fly-bat-name">Logitech G733</span>
+        <span id="fly-g733-bat" class="fly-bat-val">--</span>
+      </div>
+      <div class="fly-bat-card">
+        <span class="fly-bat-name">Wraith W1</span>
+        <span id="fly-w1-bat" class="fly-bat-val">--</span>
+      </div>
+    </div>
+
+    <div class="control-row">
+      <div class="control-label">
+        <span>Hoparlör Sesi</span>
+        <strong id="fly-vol-lbl" class="tabular">50%</strong>
+      </div>
+      <input id="fly-vol" type="range" min="0" max="100" value="50" />
+    </div>
+
+    <div class="fly-prof-grid">
+      <button id="fly-mic-btn" class="btn-secondary">🎙️ Mikrofon</button>
+      <button id="fly-win-btn" class="btn-secondary">🎮 Win Kilidi</button>
+    </div>
+
+    <div class="fly-section-lbl">HIZLI PROFİLLER</div>
+    <div id="fly-profiles" class="fly-prof-grid"></div>
+
+    <div class="fly-footer">
+      <button id="fly-open-main" class="btn-primary full-width">Perixis'i Aç</button>
+    </div>
+  </div>
+
+  <script>
+    let micMuted = false;
+    let winLocked = false;
+
+    async function refreshFlyout() {
+      try {
+        const cfg = await window.pywebview.api.get_settings();
+        const app = cfg.app || {};
+        document.documentElement.setAttribute("data-theme", app.theme || "dark");
+        document.documentElement.setAttribute("data-accent", app.accent || "neutral");
+
+        const ov = await window.pywebview.api.get_overview_state();
+        const gBat = (ov.g733 && ov.g733.battery) || {};
+        const gAud = (ov.g733 && ov.g733.audio) || {};
+        const wBat = (ov.w1 && ov.w1.battery) || {};
+        const kb = ov.keyboard || {};
+
+        document.getElementById("fly-g733-bat").textContent =
+          gBat.available && gBat.percent != null ? `%${gBat.percent}${gBat.charging ? " ⚡" : ""}` : "Kapalı";
+        document.getElementById("fly-w1-bat").textContent =
+          wBat.available && wBat.percent != null ? `%${wBat.percent}${wBat.charging ? " ⚡" : ""}` : "8K Bağlı";
+
+        const vol = gAud.output_volume ?? 50;
+        document.getElementById("fly-vol").value = vol;
+        document.getElementById("fly-vol-lbl").textContent = `${vol}%`;
+
+        micMuted = Boolean(gAud.mic_muted);
+        winLocked = Boolean(kb.win_key_lock);
+
+        const micBtn = document.getElementById("fly-mic-btn");
+        micBtn.textContent = micMuted ? "🔇 Mik: Sessiz" : "🎙️ Mik: Açık";
+        micBtn.className = micMuted ? "btn-primary" : "btn-secondary";
+
+        const winBtn = document.getElementById("fly-win-btn");
+        winBtn.textContent = winLocked ? "🔒 Win: Kilitli" : "🔓 Win: Açık";
+        winBtn.className = winLocked ? "btn-primary" : "btn-secondary";
+
+        const profEl = document.getElementById("fly-profiles");
+        const activeId = ov.active_profile_id || "default";
+        profEl.innerHTML = (ov.profiles || []).slice(0, 4).map((p) => `
+          <button class="pill fly-p-btn ${p.id === activeId ? "active" : ""}" data-id="${p.id}">${p.name}</button>
+        `).join("");
+
+        profEl.querySelectorAll(".fly-p-btn").forEach((b) => {
+          b.onclick = async () => {
+            await window.pywebview.api.apply_profile(b.dataset.id);
+            await refreshFlyout();
+          };
+        });
+      } catch (_) {}
+    }
+
+    document.getElementById("fly-vol").oninput = (e) => {
+      document.getElementById("fly-vol-lbl").textContent = `${e.target.value}%`;
+    };
+    document.getElementById("fly-vol").onchange = (e) => {
+      window.pywebview.api.g733_set_volume(Number(e.target.value));
+    };
+    document.getElementById("fly-mic-btn").onclick = async () => {
+      micMuted = !micMuted;
+      await window.pywebview.api.g733_set_mic_mute(micMuted);
+      await refreshFlyout();
+    };
+    document.getElementById("fly-win-btn").onclick = async () => {
+      winLocked = !winLocked;
+      await window.pywebview.api.kb_set_win_key_lock(winLocked);
+      await refreshFlyout();
+    };
+    document.getElementById("fly-open-main").onclick = () => {
+      window.pywebview.api.open_main_from_flyout();
+    };
+    document.getElementById("fly-close").onclick = () => {
+      window.pywebview.api.hide_flyout();
+    };
+
+    window.addEventListener("pywebviewready", refreshFlyout);
+    window.addEventListener("focus", refreshFlyout);
+  </script>
+</body>
+</html>

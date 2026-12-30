@@ -1,0 +1,428 @@
+"""Persistent configuration manager and Windows startup helper for Perixis."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import sys
+import threading
+import winreg
+from pathlib import Path
+from typing import Any
+
+
+def _resolve_config_path() -> Path:
+    if getattr(sys, "frozen", False):
+        appdata = Path(os.environ.get("APPDATA", Path.home())) / "Perixis"
+        appdata.mkdir(parents=True, exist_ok=True)
+        dest = appdata / "config.json"
+        # One-time migration from legacy GearHub folder if present
+        legacy = Path(os.environ.get("APPDATA", Path.home())) / "GearHub" / "config.json"
+        if not dest.exists() and legacy.exists():
+            dest.write_text(legacy.read_text(encoding="utf-8"), encoding="utf-8")
+        return dest
+    return Path(__file__).resolve().parent.parent / "config.json"
+
+
+CONFIG_PATH = _resolve_config_path()
+RUN_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_VALUE_NAME = "Perixis"
+
+DEFAULT_PROFILES: list[dict[str, Any]] = [
+    {
+        "id": "default",
+        "name": "Varsayılan (Masaüstü)",
+        "icon": "⚡",
+        "builtin": True,
+        "exe_triggers": [],
+        "g733": {
+            "rgb_mode": "fixed",
+            "color_top": "#00e5ff",
+            "color_bottom": "#7c3aed",
+            "brightness": 100,
+            "speed": 2000,
+            "eq": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            "sidetone": 0,
+        },
+        "w1": {"polling_hz": 1000, "dpi_slot": None},
+        "keyboard": {"win_key_lock": False},
+    },
+    {
+        "id": "fps",
+        "name": "FPS Modu",
+        "icon": "🎯",
+        "builtin": True,
+        "exe_triggers": ["VALORANT-Win64-Shipping.exe", "cs2.exe", "r5apex.exe", "TslGame.exe"],
+        "g733": {
+            "rgb_mode": "fixed",
+            "color_top": "#ef4444",
+            "color_bottom": "#f97316",
+            "brightness": 100,
+            "speed": 2000,
+            "eq": [-2, -1, 0, 1, 2, 3, 5, 6, 4, 2],
+            "sidetone": 15,
+        },
+        "w1": {"polling_hz": 2000, "dpi_slot": None},
+        "keyboard": {"win_key_lock": True},
+    },
+    {
+        "id": "music",
+        "name": "Müzik & Sinema",
+        "icon": "🎵",
+        "builtin": True,
+        "exe_triggers": [],
+        "g733": {
+            "rgb_mode": "breathing",
+            "color_top": "#8b5cf6",
+            "color_bottom": "#38bdf8",
+            "brightness": 85,
+            "speed": 4000,
+            "eq": [4, 3, 1, 0, -1, 0, 2, 3, 4, 3],
+            "sidetone": 0,
+        },
+        "w1": {"polling_hz": 1000, "dpi_slot": None},
+        "keyboard": {"win_key_lock": False},
+    },
+    {
+        "id": "night",
+        "name": "Gece Modu (Işıksız)",
+        "icon": "🌙",
+        "builtin": True,
+        "exe_triggers": [],
+        "g733": {
+            "rgb_mode": "off",
+            "color_top": "#000000",
+            "color_bottom": "#000000",
+            "brightness": 0,
+            "speed": 2000,
+            "eq": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            "sidetone": 0,
+        },
+        "w1": {"polling_hz": 1000, "dpi_slot": None},
+        "keyboard": {"win_key_lock": False},
+    },
+]
+
+DEFAULT_HOTKEYS: list[dict[str, Any]] = [
+    {"action": "profile:default", "label": "Varsayılan Profil", "combo": "Ctrl+Alt+Shift+F9"},
+    {"action": "profile:fps", "label": "FPS Modu", "combo": "Ctrl+Alt+Shift+F10"},
+    {"action": "profile:night", "label": "Gece Modu (Işıkları Kapat)", "combo": "Ctrl+Alt+Shift+F11"},
+    {"action": "mic_toggle", "label": "Mikrofon Sustur / Aç", "combo": "Ctrl+Alt+Shift+F12"},
+]
+
+DEFAULT_MACROS: list[dict[str, Any]] = [
+    {
+        "id": "macro-double-click",
+        "name": "Hızlı Çift Tık",
+        "trigger": "mouse_x2",
+        "enabled": False,
+        "repeat": 1,
+        "block_original": True,
+        "steps": [
+            {"type": "click", "value": "left"},
+            {"type": "delay", "value": 45},
+            {"type": "click", "value": "left"},
+        ],
+    },
+]
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "app": {
+        "theme": "dark",          # "dark" | "light"
+        "accent": "neutral",      # "neutral" | "blue" | "purple" | "red" | "green" | "orange" | "teal"
+        "start_with_windows": False,
+        "auto_reapply": True,
+        "auto_game_profiles": True,
+        "hotkeys_enabled": True,
+        "osd_notifications": False,
+        "tray_battery_icons": True,
+        "catalog_url": "",
+        "github_repo": "",
+        "low_battery_threshold": 15,
+        "active_profile_id": "default",
+        "hotkeys": DEFAULT_HOTKEYS,
+    },
+    "g733": {
+        "colorway": "white",
+        "sync_zones": False,
+        "sidetone": 0,
+        "eq": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "rgb": {
+            "1": {"mode": "fixed", "color": "#00e5ff", "brightness": 100, "speed": 2000},
+            "0": {"mode": "fixed", "color": "#7c3aed", "brightness": 100, "speed": 2000},
+        },
+    },
+    "profiles": DEFAULT_PROFILES,
+    "custom_devices": [],
+    "macros": DEFAULT_MACROS,
+}
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    result = copy.deepcopy(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(result.get(k), dict):
+            result[k] = _deep_merge(result[k], v)
+        else:
+            result[k] = copy.deepcopy(v)
+    return result
+
+
+def get_windows_autostart() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_KEY, 0, winreg.KEY_READ) as key:
+            winreg.QueryValueEx(key, RUN_VALUE_NAME)
+            return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return False
+
+
+def set_windows_autostart(enabled: bool) -> bool:
+    """Register or remove GearHub from HKCU Run key."""
+    if getattr(sys, "frozen", False):
+        cmd = f'"{Path(sys.executable)}" --minimized'
+    else:
+        project_root = Path(__file__).resolve().parent.parent
+        main_script = project_root / "main.py"
+        py_exe = Path(sys.executable)
+        pythonw = py_exe.with_name("pythonw.exe")
+        launcher = pythonw if pythonw.exists() else py_exe
+        cmd = f'"{launcher}" "{main_script}" --minimized'
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            winreg.SetValueEx(key, RUN_VALUE_NAME, 0, winreg.REG_SZ, cmd)
+        else:
+            try:
+                winreg.DeleteValue(key, RUN_VALUE_NAME)
+            except FileNotFoundError:
+                pass
+    return get_windows_autostart()
+
+
+class ConfigManager:
+    """Thread-safe JSON config store."""
+
+    def __init__(self, path: Path = CONFIG_PATH):
+        self.path = path
+        self._lock = threading.Lock()
+        self.data: dict[str, Any] = self._load()
+        # Sync autostart flag and self-heal path if Perixis.exe was moved to a new folder
+        has_autostart = get_windows_autostart()
+        self.data["app"]["start_with_windows"] = has_autostart
+        if has_autostart and getattr(sys, "frozen", False):
+            try:
+                set_windows_autostart(True)
+            except Exception:
+                pass
+
+    def _load(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return copy.deepcopy(DEFAULT_CONFIG)
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return _deep_merge(DEFAULT_CONFIG, raw)
+        except Exception as exc:
+            print(f"[ConfigManager] Failed to load config.json: {exc}")
+        return copy.deepcopy(DEFAULT_CONFIG)
+
+    def save(self) -> None:
+        with self._lock:
+            self.path.write_text(
+                json.dumps(self.data, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+    def get_all(self) -> dict[str, Any]:
+        with self._lock:
+            return copy.deepcopy(self.data)
+
+    def update_g733_rgb(
+        self, zone: int, mode: str, color: str, brightness: int, speed: int
+    ) -> None:
+        with self._lock:
+            self.data["g733"]["rgb"][str(zone)] = {
+                "mode": mode,
+                "color": color,
+                "brightness": int(brightness),
+                "speed": int(speed),
+            }
+        self.save()
+
+    def set_g733_sync_zones(self, synced: bool) -> None:
+        with self._lock:
+            self.data["g733"]["sync_zones"] = bool(synced)
+        self.save()
+
+    def set_g733_colorway(self, colorway: str) -> str:
+        allowed = ("black", "white", "blue", "lilac")
+        val = colorway if colorway in allowed else "white"
+        with self._lock:
+            self.data["g733"]["colorway"] = val
+        self.save()
+        return val
+
+    def set_g733_sidetone(self, level: int) -> None:
+        with self._lock:
+            self.data["g733"]["sidetone"] = int(level)
+        self.save()
+
+    def set_g733_eq(self, gains: list[int]) -> None:
+        with self._lock:
+            self.data["g733"]["eq"] = [int(g) for g in gains[:10]]
+        self.save()
+
+    def set_app_setting(self, key: str, value: Any) -> dict[str, Any]:
+        if key == "start_with_windows":
+            actual = set_windows_autostart(bool(value))
+            with self._lock:
+                self.data["app"]["start_with_windows"] = actual
+            self.save()
+            return {"ok": True, "start_with_windows": actual}
+
+        with self._lock:
+            self.data["app"][key] = value
+        self.save()
+        return {"ok": True, key: value}
+
+    # --- Profile storage helpers ---
+    def get_profiles(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return copy.deepcopy(self.data.get("profiles", DEFAULT_PROFILES))
+
+    def get_profile(self, profile_id: str) -> dict[str, Any] | None:
+        for p in self.get_profiles():
+            if p.get("id") == profile_id:
+                return p
+        return None
+
+    def upsert_profile(self, profile: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            profiles = self.data.setdefault("profiles", copy.deepcopy(DEFAULT_PROFILES))
+            replaced = False
+            for i, existing in enumerate(profiles):
+                if existing.get("id") == profile.get("id"):
+                    profiles[i] = copy.deepcopy(profile)
+                    replaced = True
+                    break
+            if not replaced:
+                profiles.append(copy.deepcopy(profile))
+        self.save()
+        return profile
+
+    def delete_profile(self, profile_id: str) -> bool:
+        with self._lock:
+            profiles = self.data.get("profiles", [])
+            before = len(profiles)
+            self.data["profiles"] = [
+                p for p in profiles if not (p.get("id") == profile_id and not p.get("builtin"))
+            ]
+            deleted = len(self.data["profiles"]) < before
+            if deleted and self.data["app"].get("active_profile_id") == profile_id:
+                self.data["app"]["active_profile_id"] = "default"
+        if deleted:
+            self.save()
+        return deleted
+
+    # --- Custom (manually added) USB devices ---
+    def get_custom_devices(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return copy.deepcopy(self.data.get("custom_devices", []))
+
+    def add_custom_device(self, entry: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            items = self.data.setdefault("custom_devices", [])
+            items[:] = [
+                d for d in items
+                if not (d.get("vid") == entry.get("vid") and d.get("pid") == entry.get("pid"))
+            ]
+            items.append(copy.deepcopy(entry))
+        self.save()
+        return entry
+
+    def remove_custom_device(self, device_id: str) -> bool:
+        with self._lock:
+            items = self.data.get("custom_devices", [])
+            before = len(items)
+            self.data["custom_devices"] = [d for d in items if d.get("id") != device_id]
+            removed = len(self.data["custom_devices"]) < before
+        if removed:
+            self.save()
+        return removed
+
+    # --- Customizable Global Hotkeys ---
+    def get_hotkeys(self) -> list[dict[str, Any]]:
+        with self._lock:
+            hks = self.data["app"].get("hotkeys")
+            if not isinstance(hks, list) or not hks:
+                return copy.deepcopy(DEFAULT_HOTKEYS)
+            return copy.deepcopy(hks)
+
+    def set_hotkey(self, action: str, combo: str) -> list[dict[str, Any]]:
+        with self._lock:
+            hks = self.data["app"].setdefault("hotkeys", copy.deepcopy(DEFAULT_HOTKEYS))
+            for item in hks:
+                if item.get("action") == action:
+                    item["combo"] = combo
+                    break
+        self.save()
+        return self.get_hotkeys()
+
+    def reset_hotkeys(self) -> list[dict[str, Any]]:
+        with self._lock:
+            self.data["app"]["hotkeys"] = copy.deepcopy(DEFAULT_HOTKEYS)
+        self.save()
+        return self.get_hotkeys()
+
+    # --- Mouse Macros ---
+    def get_macros(self) -> list[dict[str, Any]]:
+        with self._lock:
+            items = self.data.get("macros")
+            if not isinstance(items, list):
+                return copy.deepcopy(DEFAULT_MACROS)
+            return copy.deepcopy(items)
+
+    def upsert_macro(self, macro: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            items = self.data.setdefault("macros", copy.deepcopy(DEFAULT_MACROS))
+            replaced = False
+            for i, existing in enumerate(items):
+                if existing.get("id") == macro.get("id"):
+                    items[i] = copy.deepcopy(macro)
+                    replaced = True
+                    break
+            if not replaced:
+                items.append(copy.deepcopy(macro))
+        self.save()
+        return macro
+
+    def set_macro_enabled(self, macro_id: str, enabled: bool) -> list[dict[str, Any]]:
+        with self._lock:
+            items = self.data.setdefault("macros", copy.deepcopy(DEFAULT_MACROS))
+            target_trigger = None
+            for m in items:
+                if m.get("id") == macro_id:
+                    m["enabled"] = bool(enabled)
+                    if enabled:
+                        target_trigger = m.get("trigger")
+                    break
+            # Ensure only one macro is enabled per physical trigger button
+            if target_trigger:
+                for m in items:
+                    if m.get("id") != macro_id and m.get("trigger") == target_trigger:
+                        m["enabled"] = False
+        self.save()
+        return self.get_macros()
+
+    def delete_macro(self, macro_id: str) -> bool:
+        with self._lock:
+            items = self.data.get("macros", [])
+            before = len(items)
+            self.data["macros"] = [m for m in items if m.get("id") != macro_id]
+            deleted = len(self.data["macros"]) < before
+        if deleted:
+            self.save()
+        return deleted

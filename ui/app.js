@@ -1,0 +1,2866 @@
+const EQ_FREQS = ["32Hz", "64Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz", "16kHz"];
+const EQ_PRESETS = {
+  Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  "Bass Boost": [6, 5, 4, 2, 0, 0, 0, 1, 2, 2],
+  "FPS Ayak Sesi": [-2, -1, 0, 1, 2, 3, 5, 6, 4, 2],
+  "Müzik / Sinema": [4, 3, 1, 0, -1, 0, 2, 3, 4, 3],
+};
+
+const ACCENT_OPTIONS = [
+  { id: "neutral", label: "Varsayılan (Siyah / Beyaz)", dot: "linear-gradient(135deg, #111113 50%, #ffffff 50%)" },
+  { id: "blue", label: "Mavi", dot: "#3b82f6" },
+  { id: "purple", label: "Mor", dot: "#a855f7" },
+  { id: "red", label: "Kırmızı", dot: "#ef4444" },
+  { id: "green", label: "Yeşil", dot: "#22c55e" },
+  { id: "orange", label: "Turuncu", dot: "#f97316" },
+  { id: "teal", label: "Turkuaz", dot: "#14b8a6" },
+];
+
+const G733_COLORWAYS = [
+  { id: "white", label: "Beyaz", swatch: "#f8fafc" },
+  { id: "black", label: "Siyah", swatch: "#18181b" },
+  { id: "blue", label: "Mavi", swatch: "#2563eb" },
+  { id: "lilac", label: "Lila", swatch: "#c084fc" },
+];
+
+let devices = [];
+let activeView = null;
+let currentTheme = "dark";
+let currentAccent = "neutral";
+let currentG733Colorway = "white";
+let toastTimer = null;
+let batteryPollTimer = null;
+let cachedG733Battery = null;
+let cachedW1Battery = null;
+
+function getDeviceAsset(deviceId) {
+  const t = currentTheme === "light" ? "light" : "dark";
+  if (deviceId === "logitech-g733") {
+    return `assets/g733-${currentG733Colorway}-${t}.jpg`;
+  }
+  if (deviceId === "wraith-w1") {
+    return `assets/wraith-w1-${t}.jpg`;
+  }
+  if (deviceId === "gamepower-kb") {
+    return `assets/gamepower-kb-${t}.jpg`;
+  }
+  return `assets/${deviceId}-${t}.jpg`;
+}
+
+function refreshVisibleProductImages() {
+  renderSidebar();
+  document.querySelectorAll("img[data-device-img]").forEach((img) => {
+    img.src = getDeviceAsset(img.dataset.deviceImg);
+    img.style.display = "";
+  });
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function showToast(msg) {
+  const el = document.getElementById("status-toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 2200);
+}
+
+function applyThemeToDom(theme, accent) {
+  currentTheme = theme === "light" ? "light" : "dark";
+  currentAccent = ACCENT_OPTIONS.some((a) => a.id === accent) ? accent : "neutral";
+  document.documentElement.setAttribute("data-theme", currentTheme);
+  document.documentElement.setAttribute("data-accent", currentAccent);
+  const moon = document.getElementById("icon-theme-moon");
+  const sun = document.getElementById("icon-theme-sun");
+  if (moon && sun) {
+    moon.classList.toggle("hidden", currentTheme === "light");
+    sun.classList.toggle("hidden", currentTheme === "dark");
+  }
+  refreshVisibleProductImages();
+}
+
+function renderToggle(id, checked) {
+  return `
+    <label class="toggle">
+      <input id="${id}" type="checkbox" ${checked ? "checked" : ""} />
+      <span class="toggle-track"></span>
+    </label>
+  `;
+}
+
+function categorySvg(cat) {
+  if (cat === "headset") {
+    return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>`;
+  }
+  if (cat === "mouse") {
+    return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="12" height="18" rx="6"/><line x1="12" y1="7" x2="12" y2="11"/></svg>`;
+  }
+  if (cat === "keyboard") {
+    return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6" y2="9"/><line x1="10" y1="9" x2="10" y2="9"/><line x1="14" y1="9" x2="14" y2="9"/><line x1="18" y1="9" x2="18" y2="9"/><line x1="7" y1="15" x2="17" y2="15"/></svg>`;
+  }
+  if (cat === "gamepad") {
+    return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15.5" cy="11" r="1"/><circle cx="17.5" cy="13" r="1"/></svg>`;
+  }
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/></svg>`;
+}
+
+function categoryLabel(cat) {
+  if (cat === "headset") return "Kulaklık";
+  if (cat === "mouse") return "Mouse";
+  if (cat === "keyboard") return "Klavye";
+  if (cat === "gamepad") return "Gamepad";
+  return "Cihaz";
+}
+
+function updateNavActiveStates() {
+  const ov = document.getElementById("btn-overview");
+  if (ov) ov.classList.toggle("active", activeView === "__overview__");
+  const mx = document.getElementById("btn-mixer");
+  if (mx) mx.classList.toggle("active", activeView === "__mixer__");
+  document.getElementById("btn-profiles").classList.toggle("active", activeView === "__profiles__");
+  const disc = document.getElementById("btn-discovery");
+  if (disc) disc.classList.toggle("active", activeView === "__discovery__");
+  document.getElementById("btn-settings").classList.toggle("active", activeView === "__settings__");
+}
+
+async function initThemeFromConfig() {
+  try {
+    const cfg = await window.pywebview.api.get_settings();
+    const appCfg = cfg.app || {};
+    const gCfg = cfg.g733 || {};
+    currentG733Colorway = gCfg.colorway || "white";
+    applyThemeToDom(appCfg.theme || "dark", appCfg.accent || "neutral");
+  } catch (_) {
+    applyThemeToDom("dark", "neutral");
+  }
+}
+
+async function loadDevices() {
+  const listEl = document.getElementById("device-list");
+  listEl.innerHTML = `<div class="loading-hint">Taranıyor...</div>`;
+  try {
+    devices = await window.pywebview.api.scan_devices();
+  } catch (err) {
+    listEl.innerHTML = `<div class="loading-hint">Tarama hatası.</div>`;
+    return;
+  }
+
+  if (!devices.length) {
+    listEl.innerHTML = `<div class="loading-hint">Desteklenen cihaz bulunamadı.</div>`;
+    document.getElementById("device-panel").innerHTML = `<div class="empty-state">Bağlı ekipman bulunamadı.</div>`;
+    return;
+  }
+
+  renderSidebar();
+  if (activeView === "__settings__") {
+    await openSettingsView();
+  } else if (activeView === "__profiles__") {
+    await openProfilesView();
+  } else if (activeView === "__discovery__") {
+    await openDiscoveryView();
+  } else if (activeView === "__mixer__") {
+    await openMixerView();
+  } else if (activeView === "__overview__") {
+    await openOverviewView();
+  } else {
+    const target = devices.find((d) => d.id === activeView) ? activeView : devices[0].id;
+    await selectDevice(target);
+  }
+}
+
+function renderSidebar() {
+  const listEl = document.getElementById("device-list");
+  listEl.innerHTML = "";
+  for (const dev of devices) {
+    const isActive = dev.id === activeView;
+    const btn = document.createElement("button");
+    btn.className = `device-item ${isActive ? "active" : ""}`;
+
+    let statusSub = categoryLabel(dev.category);
+    if (dev.id === "logitech-g733" && cachedG733Battery && cachedG733Battery.available && cachedG733Battery.percent != null) {
+      statusSub = `<span style="color: var(--success); font-weight: 600;">%${cachedG733Battery.percent}${cachedG733Battery.charging ? " ⚡" : ""}</span>`;
+    } else if (dev.id === "wraith-w1" && cachedW1Battery && cachedW1Battery.available && cachedW1Battery.percent != null) {
+      statusSub = `<span style="color: var(--success); font-weight: 600;">%${cachedW1Battery.percent}${cachedW1Battery.charging ? " ⚡" : ""}</span>`;
+    } else if (dev.id === "wraith-w1") {
+      statusSub = "8K Wireless";
+    }
+
+    const assetSrc = getDeviceAsset(dev.id);
+    btn.innerHTML = `
+      <div class="device-thumb-wrap">
+        <img class="device-thumb" src="${assetSrc}" alt="${dev.name}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" />
+        <span style="display: none; place-items: center; color: var(--muted);">${categorySvg(dev.category)}</span>
+      </div>
+      <div class="device-info-col">
+        <div class="device-name">${dev.name}</div>
+        <div class="device-sub-row">
+          <span>${statusSub}</span>
+          ${isActive ? `<span class="active-pill">AKTİF</span>` : ""}
+        </div>
+      </div>
+    `;
+    btn.onclick = () => selectDevice(dev.id);
+    listEl.appendChild(btn);
+  }
+  updateNavActiveStates();
+}
+
+async function refreshAllBatteries() {
+  try {
+    const bat = await window.pywebview.api.g733_get_battery();
+    cachedG733Battery = bat;
+    if (activeView === "logitech-g733") {
+      updateG733BatteryDom(bat);
+    }
+  } catch (_) {}
+
+  try {
+    const w1St = await window.pywebview.api.w1_get_status();
+    if (w1St && w1St.battery_available && w1St.battery_percent != null) {
+      cachedW1Battery = {
+        available: true,
+        percent: w1St.battery_percent,
+        charging: Boolean(w1St.charging),
+      };
+      const w1Badge = document.getElementById("w1-bat-badge");
+      if (w1Badge) {
+        w1Badge.textContent = `%${w1St.battery_percent}${w1St.charging ? " ⚡" : ""}`;
+      }
+    }
+  } catch (_) {}
+
+  renderSidebar();
+}
+
+function startBatteryAutoRefresh() {
+  clearInterval(batteryPollTimer);
+  setTimeout(refreshAllBatteries, 1200);
+  batteryPollTimer = setInterval(refreshAllBatteries, 15000);
+}
+
+function updateG733BatteryDom(bat) {
+  const badgeEl = document.getElementById("g733-bat-badge");
+  const fillEl = document.getElementById("g733-bat-fill");
+  const voltEl = document.getElementById("g733-bat-volt");
+  if (!badgeEl || !fillEl || !voltEl) return;
+
+  const pct = bat && bat.available && bat.percent != null ? bat.percent : null;
+  badgeEl.textContent = pct != null ? `%${pct}${bat.charging ? " · Şarj" : ""}` : "Kapalı";
+  fillEl.style.width = `${pct ?? 0}%`;
+  voltEl.textContent = bat && bat.voltage_mv ? `${bat.voltage_mv} mV` : "Beklemede";
+}
+
+async function selectDevice(deviceId) {
+  activeView = deviceId;
+  renderSidebar();
+
+  const dev = devices.find((d) => d.id === deviceId);
+  if (!dev) return;
+
+  document.getElementById("active-device-name").textContent = dev.name;
+  document.getElementById("active-device-meta").textContent = `${dev.brand} · ${dev.vendor_id}:${dev.product_id}`;
+
+  const panel = document.getElementById("device-panel");
+  panel.innerHTML = `<div class="empty-state">Cihaz verileri okunuyor...</div>`;
+
+  let state;
+  try {
+    state = await window.pywebview.api.get_device_state(deviceId);
+  } catch (err) {
+    panel.innerHTML = `<div class="card"><div class="card-title">Bağlantı Hatası</div><p class="muted">${String(err)}</p></div>`;
+    return;
+  }
+
+  // Guard against user clicking another tab while awaiting
+  if (activeView !== deviceId) return;
+
+  if (!state || state.error) {
+    panel.innerHTML = `<div class="card"><div class="card-title">Cihaz Okunamadı</div><p class="muted">${(state && state.error) || "Bilinmeyen hata"}</p></div>`;
+    return;
+  }
+
+  if (deviceId === "logitech-g733") {
+    cachedG733Battery = state.battery || null;
+    renderSidebar();
+    renderG733Panel(panel, state);
+  } else if (deviceId === "wraith-w1") {
+    if (state.battery && state.battery.available && state.battery.percent != null) {
+      cachedW1Battery = state.battery;
+      renderSidebar();
+    }
+    renderWraithW1Panel(panel, dev, state);
+  } else if (deviceId === "gamepower-kb") {
+    renderKeyboardPanel(panel, dev, state);
+  } else if (state.family && ["steelseries_arctis", "steelseries_nova", "hyperx_flight", "hyperx_alpha", "corsair_void", "razer_headset"].includes(state.family)) {
+    renderFamilyHeadsetPanel(panel, dev, state);
+  } else if (state.family === "logitech_hidpp_mouse" || state.family === "compx_mouse") {
+    renderFamilyMousePanel(panel, dev, state);
+  } else if (state.family === "gamepad") {
+    renderGamepadPanel(panel, dev, state);
+  } else {
+    renderGenericDevicePanel(panel, dev, state);
+  }
+}
+
+/* ============================================================
+   Live Hardware SVG Stages & Smooth SVG EQ Curve
+   ============================================================ */
+function buildG733StageSvg(topCfg, botCfg) {
+  const topMode = topCfg.mode || "fixed";
+  const botMode = botCfg.mode || "fixed";
+  const topColor = topMode === "off" ? "transparent" : (topMode === "cycle" ? "#38bdf8" : (topCfg.color || "#00e5ff"));
+  const botColor = botMode === "off" ? "transparent" : (botMode === "cycle" ? "#a855f7" : (botCfg.color || "#7c3aed"));
+  const topOp = topMode === "off" ? 0 : Math.max(0.2, (topCfg.brightness ?? 100) / 100);
+  const botOp = botMode === "off" ? 0 : Math.max(0.2, (botCfg.brightness ?? 100) / 100);
+  const topCls = topMode === "breathing" ? "led-breathing" : (topMode === "cycle" ? "led-cycle" : "");
+  const botCls = botMode === "breathing" ? "led-breathing" : (botMode === "cycle" ? "led-cycle" : "");
+
+  return `
+    <svg width="118" height="92" viewBox="0 0 120 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <!-- Headband -->
+      <path d="M24 52 C24 22, 96 22, 96 52" stroke="currentColor" stroke-opacity="0.32" stroke-width="6" stroke-linecap="round"/>
+      <path d="M30 46 C30 28, 90 28, 90 46" stroke="currentColor" stroke-opacity="0.16" stroke-width="2.5" stroke-linecap="round"/>
+      <!-- Left & Right Earcups -->
+      <rect x="14" y="46" width="18" height="36" rx="8" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-opacity="0.32" stroke-width="1.5"/>
+      <rect x="88" y="46" width="18" height="36" rx="8" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-opacity="0.32" stroke-width="1.5"/>
+      <!-- Live Top LED Zone (Zone 1) -->
+      <rect id="svg-g733-top-l" class="${topCls}" x="19" y="51" width="4" height="12" rx="2" fill="${topColor}" fill-opacity="${topOp}" style="filter: drop-shadow(0 0 6px ${topColor});"/>
+      <rect id="svg-g733-top-r" class="${topCls}" x="97" y="51" width="4" height="12" rx="2" fill="${topColor}" fill-opacity="${topOp}" style="filter: drop-shadow(0 0 6px ${topColor});"/>
+      <!-- Live Bottom LED Zone (Zone 0) -->
+      <rect id="svg-g733-bot-l" class="${botCls}" x="19" y="65" width="4" height="12" rx="2" fill="${botColor}" fill-opacity="${botOp}" style="filter: drop-shadow(0 0 6px ${botColor});"/>
+      <rect id="svg-g733-bot-r" class="${botCls}" x="97" y="65" width="4" height="12" rx="2" fill="${botColor}" fill-opacity="${botOp}" style="filter: drop-shadow(0 0 6px ${botColor});"/>
+      <!-- Mic boom -->
+      <path d="M22 80 C24 89, 38 91, 48 89" stroke="currentColor" stroke-opacity="0.35" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="50" cy="89" r="2.6" fill="currentColor" fill-opacity="0.45"/>
+    </svg>
+  `;
+}
+
+function buildW1StageSvg() {
+  return `
+    <svg width="84" height="92" viewBox="0 0 84 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="20" y="10" width="44" height="76" rx="22" fill="currentColor" fill-opacity="0.09" stroke="currentColor" stroke-opacity="0.32" stroke-width="1.6"/>
+      <line x1="42" y1="10" x2="42" y2="38" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.4"/>
+      <path d="M20 38 H64" stroke="currentColor" stroke-opacity="0.16" stroke-width="1.2"/>
+      <rect x="39" y="20" width="6" height="13" rx="3" fill="var(--accent)" fill-opacity="0.9"/>
+      <circle cx="42" cy="60" r="3" fill="var(--accent)" fill-opacity="0.55"/>
+    </svg>
+  `;
+}
+
+function buildKeyboardStageSvg(winLocked) {
+  return `
+    <svg width="136" height="72" viewBox="0 0 140 72" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="6" y="12" width="128" height="48" rx="8" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.5"/>
+      <rect x="14" y="20" width="112" height="6" rx="2" fill="currentColor" fill-opacity="0.16"/>
+      <rect x="14" y="30" width="112" height="6" rx="2" fill="currentColor" fill-opacity="0.14"/>
+      <rect x="14" y="40" width="112" height="6" rx="2" fill="currentColor" fill-opacity="0.14"/>
+      <!-- Win key indicator -->
+      <rect id="svg-kb-winkey" x="24" y="50" width="10" height="5" rx="1.5" fill="${winLocked ? "var(--danger)" : "var(--accent)"}" fill-opacity="0.85"/>
+      <rect x="40" y="50" width="54" height="5" rx="1.5" fill="currentColor" fill-opacity="0.2"/>
+    </svg>
+  `;
+}
+
+function renderEqCurveSvg(gains) {
+  const w = 600;
+  const h = 86;
+  const padX = 22;
+  const padY = 14;
+  const usableW = w - padX * 2;
+  const usableH = h - padY * 2;
+  const pts = gains.map((g, i) => {
+    const x = padX + (i / (gains.length - 1)) * usableW;
+    const norm = (12 - g) / 24;
+    const y = padY + norm * usableH;
+    return [x, y];
+  });
+
+  let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+  }
+
+  const areaD = `${d} L ${pts[pts.length - 1][0].toFixed(1)} ${h} L ${pts[0][0].toFixed(1)} ${h} Z`;
+  const midY = (h / 2).toFixed(1);
+
+  return `
+    <svg class="eq-curve-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="eqLineGrad" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#38bdf8"/>
+          <stop offset="55%" stop-color="#818cf8"/>
+          <stop offset="100%" stop-color="#c084fc"/>
+        </linearGradient>
+        <linearGradient id="eqFillGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="#a855f7" stop-opacity="0.01"/>
+        </linearGradient>
+        <filter id="eqGlow" x="-20%" y="-40%" width="140%" height="180%">
+          <feGaussianBlur stdDeviation="3" result="blur"/>
+          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <line x1="0" y1="${midY}" x2="${w}" y2="${midY}" stroke="currentColor" stroke-opacity="0.12" stroke-dasharray="4 4" stroke-width="1"/>
+      <path d="${areaD}" fill="url(#eqFillGrad)"/>
+      <path d="${d}" fill="none" stroke="url(#eqLineGrad)" stroke-width="2.6" stroke-linecap="round" filter="url(#eqGlow)"/>
+      ${pts.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.4" fill="#0b0d12" stroke="#38bdf8" stroke-width="1.8"/>`).join("")}
+    </svg>
+  `;
+}
+
+/* ============================================================
+   Command Overview Dashboard (Genel Bakış)
+   ============================================================ */
+async function openOverviewView() {
+  activeView = "__overview__";
+  renderSidebar();
+
+  document.getElementById("active-device-name").textContent = "Genel Bakış";
+  document.getElementById("active-device-meta").textContent = "Tüm ekipmanların anlık durumu ve hızlı kontroller";
+
+  const panel = document.getElementById("device-panel");
+  panel.innerHTML = `<div class="empty-state">Özet yükleniyor...</div>`;
+
+  let ov;
+  try {
+    ov = await window.pywebview.api.get_overview_state();
+  } catch (err) {
+    panel.innerHTML = `<div class="card"><div class="card-title">Yüklenemedi</div><p class="muted">${String(err)}</p></div>`;
+    return;
+  }
+  if (activeView !== "__overview__") return;
+
+  const g = ov.g733 || {};
+  const gBat = g.battery || {};
+  const gAud = g.audio || {};
+  const w = ov.w1 || {};
+  const wBat = w.battery || {};
+  const kb = ov.keyboard || {};
+  const profiles = ov.profiles || [];
+  const activePid = ov.active_profile_id || "default";
+  const game = (ov.game_status || {}).detected_game;
+
+  if (gBat.available && gBat.percent != null) cachedG733Battery = gBat;
+  if (wBat.available && wBat.percent != null) cachedW1Battery = wBat;
+  renderSidebar();
+
+  panel.innerHTML = `
+    <!-- Active Profile & Quick Actions -->
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Hızlı Komutlar</div>
+          <div class="muted">
+            Aktif Profil: <strong style="color: var(--text);">${ov.active_profile_name}</strong>
+            ${game ? ` · Algılanan oyun: <strong style="color: var(--success);">${game}</strong>` : ""}
+          </div>
+        </div>
+        <div class="pill-group">
+          ${profiles.slice(0, 4).map((p) => `
+            <button class="pill ov-prof-btn ${p.id === activePid ? "active" : ""}" data-id="${p.id}">${p.name}</button>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="quick-actions-grid">
+        <button id="qa-mic-mute" class="quick-action-btn ${gAud.mic_muted ? "active" : ""}">
+          <span>Mikrofon</span>
+          <span class="quick-action-sub">${gAud.mic_muted ? "Sessizde · Açmak için tıkla" : "Açık · Susturmak için tıkla"}</span>
+        </button>
+        <button id="qa-night" class="quick-action-btn ${activePid === "night" ? "active" : ""}">
+          <span>Gece Modu</span>
+          <span class="quick-action-sub">G733 ışıklarını kapat</span>
+        </button>
+        <button id="qa-fps" class="quick-action-btn ${activePid === "fps" ? "active" : ""}">
+          <span>FPS Modu</span>
+          <span class="quick-action-sub">Ayak sesi EQ + Oyun Modu</span>
+        </button>
+        <button id="qa-winlock" class="quick-action-btn ${kb.win_key_lock ? "active" : ""}">
+          <span>Windows Tuşu Kilidi</span>
+          <span class="quick-action-sub">${kb.win_key_lock ? "Kilitli · Açmak için tıkla" : "Açık · Kilitlemek için tıkla"}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 3-Device Live Status Cards with Studio Renders -->
+    <div class="overview-grid">
+      <div class="overview-card" id="ov-card-g733">
+        <div class="overview-thumb">
+          <img data-device-img="logitech-g733" src="${getDeviceAsset("logitech-g733")}" alt="Logitech G733" onerror="this.style.display='none';" />
+        </div>
+        <div class="card-header">
+          <div class="card-title">Logitech G733</div>
+          <span class="badge ${gBat.available ? "green" : ""}">${gBat.available && gBat.percent != null ? `%${gBat.percent}${gBat.charging ? " ⚡" : ""}` : "Beklemede"}</span>
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat">
+            <span class="hero-stat-label">Ses</span>
+            <span class="hero-stat-val">${gAud.output_volume ?? "—"}%</span>
+          </div>
+          <div class="hero-stat">
+            <span class="hero-stat-label">Mikrofon</span>
+            <span class="hero-stat-val">${gAud.mic_muted ? "Kapalı" : `${gAud.mic_volume ?? 0}%`}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="overview-card" id="ov-card-w1">
+        <div class="overview-thumb">
+          <img data-device-img="wraith-w1" src="${getDeviceAsset("wraith-w1")}" alt="Wraith W1 Freestyle" onerror="this.style.display='none';" />
+        </div>
+        <div class="card-header">
+          <div class="card-title">Wraith W1 Freestyle</div>
+          <span class="badge green">${wBat.available && wBat.percent != null ? `%${wBat.percent}` : "8K Wireless"}</span>
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat">
+            <span class="hero-stat-label">Polling</span>
+            <span class="hero-stat-val">${w.polling_hz ? `${w.polling_hz >= 1000 ? (w.polling_hz / 1000) + "K" : w.polling_hz} Hz` : "—"}</span>
+          </div>
+          <div class="hero-stat">
+            <span class="hero-stat-label">DPI</span>
+            <span class="hero-stat-val">${w.active_dpi ?? "—"}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="overview-card" id="ov-card-kb">
+        <div class="overview-thumb">
+          <img data-device-img="gamepower-kb" src="${getDeviceAsset("gamepower-kb")}" alt="Gamepower Klavye" onerror="this.style.display='none';" />
+        </div>
+        <div class="card-header">
+          <div class="card-title">Gamepower Klavye</div>
+          <span class="badge ${kb.win_key_lock ? "accent" : "green"}">${kb.win_key_lock ? "Oyun Modu" : "Bağlı"}</span>
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat">
+            <span class="hero-stat-label">Win Kilidi</span>
+            <span class="hero-stat-val">${kb.win_key_lock ? "Kilitli" : "Açık"}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("ov-card-g733").onclick = () => selectDevice("logitech-g733");
+  document.getElementById("ov-card-w1").onclick = () => selectDevice("wraith-w1");
+  document.getElementById("ov-card-kb").onclick = () => selectDevice("gamepower-kb");
+
+  panel.querySelectorAll(".ov-prof-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const res = await window.pywebview.api.apply_profile(btn.dataset.id);
+      if (res.ok) {
+        showToast(`${res.profile.name} uygulandı`);
+        await openOverviewView();
+      }
+    };
+  });
+
+  document.getElementById("qa-mic-mute").onclick = async () => {
+    const nextMute = !gAud.mic_muted;
+    await window.pywebview.api.g733_set_mic_mute(nextMute);
+    showToast(nextMute ? "Mikrofon susturuldu" : "Mikrofon açıldı");
+    await openOverviewView();
+  };
+
+  document.getElementById("qa-night").onclick = async () => {
+    await window.pywebview.api.apply_profile("night");
+    showToast("Gece Modu aktif");
+    await openOverviewView();
+  };
+
+  document.getElementById("qa-fps").onclick = async () => {
+    await window.pywebview.api.apply_profile("fps");
+    showToast("FPS Modu aktif");
+    await openOverviewView();
+  };
+
+  document.getElementById("qa-winlock").onclick = async () => {
+    const next = !kb.win_key_lock;
+    await window.pywebview.api.kb_set_win_key_lock(next);
+    showToast(next ? "Windows tuşu kilitlendi" : "Windows tuşu açıldı");
+    await openOverviewView();
+  };
+}
+
+/* ============================================================
+   Dedicated Vertical Studio Audio Mixer View
+   ============================================================ */
+async function openMixerView() {
+  activeView = "__mixer__";
+  renderSidebar();
+
+  document.getElementById("active-device-name").textContent = "Ses Mikseri";
+  document.getElementById("active-device-meta").textContent = "Ana çıkış, mikrofon ve aktif uygulamaların dikey stüdyo kontrolü";
+
+  const panel = document.getElementById("device-panel");
+  panel.innerHTML = `<div class="empty-state">Ses kanalları yükleniyor...</div>`;
+
+  let master = { output_volume: 50, output_muted: false, mic_volume: 80, mic_muted: false };
+  let sessions = [];
+  try {
+    [master, sessions] = await Promise.all([
+      window.pywebview.api.get_master_audio(),
+      window.pywebview.api.get_audio_mixer(),
+    ]);
+  } catch (_) {}
+  if (activeView !== "__mixer__") return;
+
+  const outVol = master.output_volume ?? 50;
+  const outMuted = Boolean(master.output_muted);
+  const micVol = master.mic_volume ?? 80;
+  const micMuted = Boolean(master.mic_muted);
+
+  panel.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Stüdyo Ses Mikseri</div>
+          <div class="muted">Gereksiz arka plan servisleri gizlendi · Yalnızca aktif ses kaynakları gösterilir</div>
+        </div>
+        <button id="btn-mixer-refresh" class="btn-secondary">↻ Kanalları Yenile</button>
+      </div>
+
+      <div class="mixer-console">
+        <!-- Master Output Channel -->
+        <div class="mixer-channel master-channel">
+          <div class="mixer-ch-head">
+            <div class="mixer-ch-name" title="Ana Çıkış">Ana Ses</div>
+            <div class="mixer-ch-tag">Hoparlör</div>
+          </div>
+          <div id="mx-master-out-val" class="mixer-ch-val">${outVol}%</div>
+          <div class="mixer-fader-wrap">
+            <input id="mx-master-out" class="mixer-fader" type="range" min="0" max="100" value="${outVol}" />
+          </div>
+          <button id="mx-master-out-mute" class="mute-btn mixer-ch-mute ${outMuted ? "muted" : ""}">
+            ${outMuted ? "Sessiz" : "Açık"}
+          </button>
+        </div>
+
+        <!-- Master Mic Channel -->
+        <div class="mixer-channel master-channel">
+          <div class="mixer-ch-head">
+            <div class="mixer-ch-name" title="Mikrofon">Mikrofon</div>
+            <div class="mixer-ch-tag">Giriş</div>
+          </div>
+          <div id="mx-master-mic-val" class="mixer-ch-val">${micVol}%</div>
+          <div class="mixer-fader-wrap">
+            <input id="mx-master-mic" class="mixer-fader" type="range" min="0" max="100" value="${micVol}" />
+          </div>
+          <button id="mx-master-mic-mute" class="mute-btn mixer-ch-mute ${micMuted ? "muted" : ""}">
+            ${micMuted ? "Sessiz" : "Açık"}
+          </button>
+        </div>
+
+        <!-- Per-App Vertical Channels -->
+        ${sessions.map((s, idx) => `
+          <div class="mixer-channel">
+            <div class="mixer-ch-head">
+              <div class="mixer-ch-name" title="${s.name}">${s.name}</div>
+              <div class="mixer-ch-tag">Uygulama</div>
+            </div>
+            <div id="mx-app-val-${idx}" class="mixer-ch-val">${s.volume}%</div>
+            <div class="mixer-fader-wrap">
+              <input class="mixer-fader mx-app-fader" data-proc="${s.process}" data-idx="${idx}" type="range" min="0" max="100" value="${s.volume}" />
+            </div>
+            <button class="mute-btn mixer-ch-mute mx-app-mute ${s.muted ? "muted" : ""}" data-proc="${s.process}" data-muted="${s.muted ? "1" : "0"}">
+              ${s.muted ? "Sessiz" : "Açık"}
+            </button>
+          </div>
+        `).join("")}
+      </div>
+
+      ${sessions.length === 0 ? `<div class="muted" style="font-size: 12px;">Şu an aktif ses çıkaran ek bir uygulama yok (Spotify, Discord, tarayıcı veya oyun açıldığında burada yeni kanal olarak belirir).</div>` : ""}
+    </div>
+  `;
+
+  document.getElementById("btn-mixer-refresh").onclick = openMixerView;
+
+  let mOutMuted = outMuted;
+  let mMicMuted = micMuted;
+
+  document.getElementById("mx-master-out").oninput = (e) => {
+    document.getElementById("mx-master-out-val").textContent = `${e.target.value}%`;
+  };
+  document.getElementById("mx-master-out").onchange = (e) => {
+    window.pywebview.api.set_master_volume(Number(e.target.value));
+  };
+  document.getElementById("mx-master-out-mute").onclick = async (e) => {
+    mOutMuted = !mOutMuted;
+    await window.pywebview.api.set_master_mute(mOutMuted);
+    e.target.classList.toggle("muted", mOutMuted);
+    e.target.textContent = mOutMuted ? "Sessiz" : "Açık";
+  };
+
+  document.getElementById("mx-master-mic").oninput = (e) => {
+    document.getElementById("mx-master-mic-val").textContent = `${e.target.value}%`;
+  };
+  document.getElementById("mx-master-mic").onchange = (e) => {
+    window.pywebview.api.set_master_mic_volume(Number(e.target.value));
+  };
+  document.getElementById("mx-master-mic-mute").onclick = async (e) => {
+    mMicMuted = !mMicMuted;
+    await window.pywebview.api.set_master_mic_mute(mMicMuted);
+    e.target.classList.toggle("muted", mMicMuted);
+    e.target.textContent = mMicMuted ? "Sessiz" : "Açık";
+  };
+
+  panel.querySelectorAll(".mx-app-fader").forEach((sl) => {
+    sl.oninput = (e) => {
+      document.getElementById(`mx-app-val-${e.target.dataset.idx}`).textContent = `${e.target.value}%`;
+    };
+    sl.onchange = (e) => {
+      window.pywebview.api.set_app_volume(e.target.dataset.proc, Number(e.target.value));
+    };
+  });
+
+  panel.querySelectorAll(".mx-app-mute").forEach((b) => {
+    b.onclick = async () => {
+      const next = b.dataset.muted !== "1";
+      await window.pywebview.api.set_app_mute(b.dataset.proc, next);
+      b.dataset.muted = next ? "1" : "0";
+      b.classList.toggle("muted", next);
+      b.textContent = next ? "Sessiz" : "Açık";
+    };
+  });
+}
+
+/* ============================================================
+   Logitech G733 Panel
+   ============================================================ */
+function renderG733Panel(panel, state) {
+  const bat = state.battery || {};
+  const audio = state.audio || {};
+  const eq = state.eq || {};
+  const syncZones = Boolean(state.sync_zones);
+  const rgb = state.rgb || {
+    1: { mode: "fixed", color: "#00e5ff", brightness: 100, speed: 2000 },
+    0: { mode: "fixed", color: "#7c3aed", brightness: 100, speed: 2000 },
+  };
+  const gains = eq.gains && eq.gains.length === 10 ? [...eq.gains] : new Array(10).fill(0);
+
+  const batPct = bat.available && bat.percent != null ? bat.percent : null;
+  const estHours = batPct != null ? Math.max(1, Math.round((batPct / 100) * 29)) : null;
+  const batBadge = batPct != null ? `%${batPct}${bat.charging ? " · Şarj Oluyor" : ""}` : "Kapalı / Beklemede";
+  const topCfg = rgb[1] || rgb["1"] || { mode: "fixed", color: "#00e5ff", brightness: 100, speed: 2000 };
+  const botCfg = rgb[0] || rgb["0"] || { mode: "fixed", color: "#7c3aed", brightness: 100, speed: 2000 };
+  const topGlow = topCfg.mode === "off" ? "transparent" : `${topCfg.color || "#00e5ff"}44`;
+  const botGlow = botCfg.mode === "off" ? "transparent" : `${botCfg.color || "#7c3aed"}44`;
+
+  if (state.colorway) currentG733Colorway = state.colorway;
+  panel.innerHTML = `
+    <!-- OLED Hero Product Showcase -->
+    <div id="g733-oled-hero" class="oled-hero" style="--glow-top: ${topGlow}; --glow-bot: ${botGlow};">
+      <div class="oled-hero-glow"></div>
+      <div class="oled-hero-header">
+        <div class="oled-hero-title">LOGITECH G733 LIGHTSPEED</div>
+        <div class="oled-hero-sub">Kablosuz Oyuncu Kulaklığı · HID++ 2.0 Donanım Kontrolü</div>
+      </div>
+      <div class="oled-hero-media">
+        <img id="g733-hero-img" data-device-img="logitech-g733" class="oled-hero-img" src="${getDeviceAsset("logitech-g733")}" alt="Logitech G733" onerror="this.style.display='none';" />
+      </div>
+      <div class="colorway-bar" title="Kulaklık Gövde Rengi">
+        <span class="colorway-label">Gövde Rengi</span>
+        ${G733_COLORWAYS.map((cw) => `
+          <button class="colorway-dot ${currentG733Colorway === cw.id ? "active" : ""}" data-cw="${cw.id}" title="${cw.label}" style="background: ${cw.swatch};"></button>
+        `).join("")}
+      </div>
+      <div class="oled-callouts">
+        <div class="callout-pill">
+          <span id="callout-dot-1" class="callout-dot" style="background: ${topCfg.mode === "off" ? "#52525b" : (topCfg.color || "#00e5ff")}; color: ${topCfg.color || "#00e5ff"};"></span>
+          <span>Üst Bölge (Zone 1)</span>
+        </div>
+        <div class="callout-pill">
+          <span id="callout-dot-0" class="callout-dot" style="background: ${botCfg.mode === "off" ? "#52525b" : (botCfg.color || "#7c3aed")}; color: ${botCfg.color || "#7c3aed"};"></span>
+          <span>Alt Bölge (Zone 2)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Telemetry Strip -->
+    <div class="telemetry-strip">
+      <div class="telemetry-pill">🔋 <strong id="g733-bat-badge">${batBadge}</strong></div>
+      <div class="telemetry-pill">⚡ <strong id="g733-bat-volt">${bat.voltage_mv ? `${bat.voltage_mv} mV` : "Beklemede"}</strong></div>
+      <div class="telemetry-pill">🔊 Ses: <strong id="g733-hero-vol">${audio.output_volume ?? 0}%</strong></div>
+      <div class="telemetry-pill">🎙️ Mikrofon: <strong>${audio.mic_muted ? "Sessizde" : `%${audio.mic_volume ?? 0}`}</strong></div>
+      <div class="telemetry-pill">🎧 Sidetone: <strong id="g733-hero-side">${state.sidetone ?? 0}%</strong></div>
+    </div>
+
+    <!-- Bento Control Deck (Matching OLED Carbon Screenshot) -->
+    <div class="bento-3">
+      <!-- Left: 10-Band Glowing Pro EQ -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">EQUALIZER</div>
+            <div class="muted">10-Bant Donanımsal Pro EQ</div>
+          </div>
+        </div>
+        <div class="pill-group" id="eq-presets">
+          ${Object.keys(EQ_PRESETS).map((name) => `<button class="pill eq-preset-btn" data-preset="${name}">${name}</button>`).join("")}
+        </div>
+        <div id="g733-eq-curve" class="eq-curve-wrap">
+          ${renderEqCurveSvg(gains)}
+        </div>
+        <div class="eq-grid">
+          ${EQ_FREQS.map((freq, idx) => `
+            <div class="eq-band">
+              <span class="eq-val" id="eq-val-${idx}">${gains[idx] > 0 ? "+" : ""}${gains[idx]}</span>
+              <div class="eq-slider-wrap">
+                <input class="eq-slider" id="eq-band-${idx}" type="range" min="-12" max="12" step="1" value="${gains[idx]}" data-idx="${idx}" />
+              </div>
+              <span class="eq-freq">${freq.replace("Hz", "")}</span>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+
+      <!-- Center: LIGHTSYNC RGB -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">LIGHTSYNC RGB</div>
+          <button id="btn-sync-zones" class="pill ${syncZones ? "active" : ""}">
+            ${syncZones ? "Eşitli" : "Eşitle"}
+          </button>
+        </div>
+
+        ${[1, 0].map((z) => {
+          const zCfg = rgb[z] || rgb[String(z)] || { mode: "fixed", color: "#00e5ff", brightness: 100, speed: 2000 };
+          const hexUpper = (zCfg.color || "#00e5ff").toUpperCase();
+          return `
+          <div id="rgb-zone-box-${z}" class="sub-box" style="${z === 0 && syncZones ? "opacity: 0.4; pointer-events: none;" : ""}">
+            <div class="rgb-row">
+              <strong style="font-size: 12.5px;">${z === 1 ? "Zone 1 · Üst" : "Zone 2 · Alt"}</strong>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <span id="hex-pill-${z}" class="hex-pill" style="background: ${hexUpper};">${hexUpper}</span>
+                <input id="rgb-color-${z}" type="color" value="${zCfg.color || "#00e5ff"}" />
+              </div>
+            </div>
+            <div class="pill-group" data-zone="${z}">
+              ${[
+                ["fixed", "Sabit"],
+                ["breathing", "Nefes"],
+                ["cycle", "Gökkuşağı"],
+                ["off", "Kapalı"],
+              ].map(([m, label]) => `
+                <button class="pill rgb-mode-btn ${zCfg.mode === m ? "active" : ""}" data-zone="${z}" data-mode="${m}">${label}</button>
+              `).join("")}
+            </div>
+            <div class="control-row">
+              <div class="control-label"><span>Parlaklık</span><strong id="lbl-bright-${z}" class="tabular">${zCfg.brightness ?? 100}%</strong></div>
+              <input id="rgb-bright-${z}" type="range" min="5" max="100" value="${zCfg.brightness ?? 100}" />
+            </div>
+            <div class="control-row">
+              <div class="control-label"><span>Efekt Hızı</span><strong id="lbl-speed-${z}" class="tabular">${((zCfg.speed ?? 2000) / 1000).toFixed(1)}s</strong></div>
+              <input id="rgb-speed-${z}" type="range" min="1000" max="10000" step="500" value="${zCfg.speed ?? 2000}" />
+            </div>
+          </div>
+          `;
+        }).join("")}
+      </div>
+
+      <!-- Right Stack: Audio/Mic + Battery -->
+      <div style="display: flex; flex-direction: column; gap: 14px;">
+        <div class="card" style="flex: 1;">
+          <div class="card-header">
+            <div class="card-title">SES & MİKROFON</div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Hoparlör · <strong id="lbl-out-vol" class="tabular">${audio.output_volume ?? 0}%</strong></span>
+              <button id="btn-out-mute" class="mute-btn ${audio.output_muted ? "muted" : ""}">
+                ${audio.output_muted ? "Sessiz" : "Açık"}
+              </button>
+            </div>
+            <input id="rng-out-vol" type="range" min="0" max="100" value="${audio.output_volume ?? 50}" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Mikrofon · <strong id="lbl-mic-vol" class="tabular">${audio.mic_volume ?? 0}%</strong></span>
+              <button id="btn-mic-mute" class="mute-btn ${audio.mic_muted ? "muted" : ""}">
+                ${audio.mic_muted ? "Sessiz" : "Açık"}
+              </button>
+            </div>
+            <input id="rng-mic-vol" type="range" min="0" max="100" value="${audio.mic_volume ?? 80}" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Sidetone · <strong id="lbl-sidetone" class="tabular">${state.sidetone ?? 0}%</strong></span>
+            </div>
+            <input id="rng-sidetone" type="range" min="0" max="100" value="${state.sidetone ?? 0}" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">PİL DURUMU</div>
+            <span class="badge green">${batPct != null ? `%${batPct}` : "—"}</span>
+          </div>
+          <div class="battery-bar-wrap">
+            <div id="g733-bat-fill" class="battery-bar-fill" style="width: ${batPct ?? 0}%"></div>
+          </div>
+          <div class="muted">${estHours != null ? `Tahmini ~${estHours} saat kullanım süresi` : "Kulaklık beklemede"}</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Wire G733 Colorway Picker
+  panel.querySelectorAll(".colorway-dot").forEach((dot) => {
+    dot.onclick = async () => {
+      const cw = dot.dataset.cw;
+      currentG733Colorway = cw;
+      panel.querySelectorAll(".colorway-dot").forEach((d) => d.classList.toggle("active", d.dataset.cw === cw));
+      refreshVisibleProductImages();
+      await window.pywebview.api.g733_set_colorway(cw);
+      const cwObj = G733_COLORWAYS.find((x) => x.id === cw);
+      showToast(`G733 rengi: ${cwObj ? cwObj.label : cw}`);
+    };
+  });
+
+  // Wire audio
+  let outMuted = Boolean(audio.output_muted);
+  let micMuted = Boolean(audio.mic_muted);
+
+  const rngOut = document.getElementById("rng-out-vol");
+  rngOut.oninput = (e) => {
+    document.getElementById("lbl-out-vol").textContent = `${e.target.value}%`;
+    const hv = document.getElementById("g733-hero-vol");
+    if (hv) hv.textContent = `${e.target.value}%`;
+  };
+  rngOut.onchange = async (e) => {
+    await window.pywebview.api.g733_set_volume(Number(e.target.value));
+    showToast(`Ses: %${e.target.value}`);
+  };
+
+  const btnOutMute = document.getElementById("btn-out-mute");
+  btnOutMute.onclick = async () => {
+    outMuted = !outMuted;
+    await window.pywebview.api.g733_set_mute(outMuted);
+    btnOutMute.classList.toggle("muted", outMuted);
+    btnOutMute.textContent = outMuted ? "Sessizde" : "Açık";
+    showToast(outMuted ? "Hoparlör sessize alındı" : "Hoparlör açıldı");
+  };
+
+  const rngMic = document.getElementById("rng-mic-vol");
+  rngMic.oninput = (e) => (document.getElementById("lbl-mic-vol").textContent = `${e.target.value}%`);
+  rngMic.onchange = async (e) => {
+    await window.pywebview.api.g733_set_mic_volume(Number(e.target.value));
+    showToast(`Mikrofon: %${e.target.value}`);
+  };
+
+  const btnMicMute = document.getElementById("btn-mic-mute");
+  btnMicMute.onclick = async () => {
+    micMuted = !micMuted;
+    await window.pywebview.api.g733_set_mic_mute(micMuted);
+    btnMicMute.classList.toggle("muted", micMuted);
+    btnMicMute.textContent = micMuted ? "Sessizde" : "Açık";
+    showToast(micMuted ? "Mikrofon sessize alındı" : "Mikrofon açıldı");
+  };
+
+  const rngSidetone = document.getElementById("rng-sidetone");
+  rngSidetone.oninput = (e) => {
+    document.getElementById("lbl-sidetone").textContent = `${e.target.value}%`;
+    const hs = document.getElementById("g733-hero-side");
+    if (hs) hs.textContent = `${e.target.value}%`;
+  };
+  rngSidetone.onchange = async (e) => {
+    const res = await window.pywebview.api.g733_set_sidetone(Number(e.target.value));
+    showToast(res.ok ? `Sidetone: %${e.target.value}` : (res.error || "Sidetone hatası"));
+  };
+
+  function refreshG733StagePreview() {
+    const heroEl = document.getElementById("g733-oled-hero");
+    const cTop = document.getElementById("rgb-color-1").value;
+    const cBot = document.getElementById("rgb-color-0").value;
+    const mTop = zoneModes[1];
+    const mBot = zoneModes[0];
+    if (heroEl) {
+      heroEl.style.setProperty("--glow-top", mTop === "off" ? "transparent" : `${cTop}44`);
+      heroEl.style.setProperty("--glow-bot", mBot === "off" ? "transparent" : `${cBot}44`);
+    }
+    const dot1 = document.getElementById("callout-dot-1");
+    const dot0 = document.getElementById("callout-dot-0");
+    if (dot1) {
+      dot1.style.background = mTop === "off" ? "#52525b" : cTop;
+      dot1.style.color = cTop;
+    }
+    if (dot0) {
+      dot0.style.background = mBot === "off" ? "#52525b" : cBot;
+      dot0.style.color = cBot;
+    }
+    const hp1 = document.getElementById("hex-pill-1");
+    const hp0 = document.getElementById("hex-pill-0");
+    if (hp1) { hp1.textContent = cTop.toUpperCase(); hp1.style.background = cTop; }
+    if (hp0) { hp0.textContent = cBot.toUpperCase(); hp0.style.background = cBot; }
+  }
+
+  // Wire RGB
+  let isSynced = syncZones;
+  const zoneModes = {
+    1: (rgb[1] || rgb["1"] || {}).mode || "fixed",
+    0: (rgb[0] || rgb["0"] || {}).mode || "fixed",
+  };
+
+  function mirrorTopToBottomUi(color, bright, speed, mode) {
+    zoneModes[0] = mode;
+    document.getElementById("rgb-color-0").value = color;
+    document.getElementById("rgb-bright-0").value = bright;
+    document.getElementById("lbl-bright-0").textContent = `${bright}%`;
+    document.getElementById("rgb-speed-0").value = speed;
+    document.getElementById("lbl-speed-0").textContent = `${(speed / 1000).toFixed(1)}s`;
+    panel.querySelectorAll('.rgb-mode-btn[data-zone="0"]').forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === mode);
+    });
+  }
+
+  async function applyRgb(zone) {
+    const color = document.getElementById(`rgb-color-${zone}`).value;
+    const bright = Number(document.getElementById(`rgb-bright-${zone}`).value);
+    const speed = Number(document.getElementById(`rgb-speed-${zone}`).value);
+    const mode = zoneModes[zone];
+    const res = await window.pywebview.api.g733_set_rgb(zone, mode, color, bright, speed);
+
+    if (isSynced && zone === 1) {
+      mirrorTopToBottomUi(color, bright, speed, mode);
+      refreshG733StagePreview();
+      await window.pywebview.api.g733_set_rgb(0, mode, color, bright, speed);
+      showToast(res.ok ? "Her iki bölge eşitlendi" : (res.error || "RGB hatası"));
+      return;
+    }
+    refreshG733StagePreview();
+    showToast(res.ok ? `${zone === 1 ? "Üst" : "Alt"} bölge güncellendi` : (res.error || "RGB hatası"));
+  }
+
+  const btnSync = document.getElementById("btn-sync-zones");
+  btnSync.onclick = async () => {
+    isSynced = !isSynced;
+    await window.pywebview.api.g733_set_sync_zones(isSynced);
+    btnSync.classList.toggle("active", isSynced);
+    btnSync.textContent = isSynced ? "Bölgeler Eşitli" : "İki Bölgeyi Eşitle";
+    const bottomBox = document.getElementById("rgb-zone-box-0");
+    bottomBox.style.opacity = isSynced ? "0.4" : "1";
+    bottomBox.style.pointerEvents = isSynced ? "none" : "auto";
+    if (isSynced) await applyRgb(1);
+    else showToast("Bölgeler bağımsız");
+  };
+
+  for (const z of [1, 0]) {
+    document.getElementById(`rgb-color-${z}`).onchange = () => applyRgb(z);
+    const bSlider = document.getElementById(`rgb-bright-${z}`);
+    bSlider.oninput = (e) => (document.getElementById(`lbl-bright-${z}`).textContent = `${e.target.value}%`);
+    bSlider.onchange = () => applyRgb(z);
+    const sSlider = document.getElementById(`rgb-speed-${z}`);
+    sSlider.oninput = (e) => (document.getElementById(`lbl-speed-${z}`).textContent = `${(Number(e.target.value) / 1000).toFixed(1)}s`);
+    sSlider.onchange = () => applyRgb(z);
+  }
+
+  panel.querySelectorAll(".rgb-mode-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const z = Number(btn.dataset.zone);
+      zoneModes[z] = btn.dataset.mode;
+      panel.querySelectorAll(`.rgb-mode-btn[data-zone="${z}"]`).forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      await applyRgb(z);
+    };
+  });
+
+  // Wire EQ
+  async function pushEq() {
+    const res = await window.pywebview.api.g733_set_eq(gains);
+    showToast(res.ok ? "Ekolayzır uygulandı" : (res.error || "EQ hatası"));
+  }
+
+  panel.querySelectorAll(".eq-slider").forEach((slider) => {
+    slider.oninput = (e) => {
+      const idx = Number(e.target.dataset.idx);
+      const val = Number(e.target.value);
+      gains[idx] = val;
+      document.getElementById(`eq-val-${idx}`).textContent = `${val > 0 ? "+" : ""}${val} dB`;
+      const curveEl = document.getElementById("g733-eq-curve");
+      if (curveEl) curveEl.innerHTML = renderEqCurveSvg(gains);
+    };
+    slider.onchange = pushEq;
+  });
+
+  panel.querySelectorAll(".eq-preset-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const preset = EQ_PRESETS[btn.dataset.preset];
+      preset.forEach((v, i) => {
+        gains[i] = v;
+        document.getElementById(`eq-band-${i}`).value = v;
+        document.getElementById(`eq-val-${i}`).textContent = `${v > 0 ? "+" : ""}${v} dB`;
+      });
+      const curveEl = document.getElementById("g733-eq-curve");
+      if (curveEl) curveEl.innerHTML = renderEqCurveSvg(gains);
+      await pushEq();
+    };
+  });
+}
+
+/* ============================================================
+   Wraith W1 Freestyle Panel
+   ============================================================ */
+function renderWraithW1Panel(panel, dev, state) {
+  const hw = state.hw || {};
+  const bat = state.battery || {};
+  const dpiSlots = state.dpi_slots || [
+    { slot: 0, dpi: 400 },
+    { slot: 1, dpi: 800 },
+    { slot: 2, dpi: 1600 },
+    { slot: 3, dpi: 3200 },
+  ];
+  let activeSlot = Number(state.active_dpi_slot ?? 0);
+  const maxDpi = Number(hw.max_dpi || 30000);
+  const pollingHz = Number(state.polling_hz || 1000);
+  const lodMm = Number(state.lod_mm ?? 1);
+  const debounce = Number(state.debounce ?? 2);
+  const sleepTimer = Number(state.sleep_timer ?? 300);
+
+  const pollingRates = hw.is_8k ? [125, 250, 500, 1000, 2000, 4000, 8000] : [125, 250, 500, 1000];
+  const sleepOptions = [
+    [30, "30 sn"],
+    [60, "1 dk"],
+    [180, "3 dk"],
+    [300, "5 dk"],
+    [600, "10 dk"],
+    [900, "15 dk"],
+  ];
+
+  const batBadge = bat.available && bat.percent != null
+    ? `%${bat.percent}${bat.charging ? " ⚡" : ""}`
+    : "8K Wireless";
+  const activeDpiObj = dpiSlots.find((s) => s.slot === activeSlot) || dpiSlots[0];
+
+  panel.innerHTML = `
+    <!-- OLED Hero Showcase: Wraith W1 -->
+    <div class="oled-hero" style="--glow-top: rgba(56, 189, 248, 0.22); --glow-bot: rgba(99, 102, 241, 0.16);">
+      <div class="oled-hero-glow"></div>
+      <div class="oled-hero-header">
+        <div class="oled-hero-title">WRAITH W1 FREESTYLE</div>
+        <div class="oled-hero-sub">${hw.sensor || "PAW3950 30K"} · 8K Kablosuz Espor Faresi</div>
+      </div>
+      <div class="oled-hero-media">
+        <img data-device-img="wraith-w1" class="oled-hero-img" src="${getDeviceAsset("wraith-w1")}" alt="Wraith W1 Freestyle" onerror="this.style.display='none';" />
+      </div>
+      <div class="oled-callouts">
+        <div class="callout-pill">
+          <span class="callout-dot" style="background: #38bdf8; color: #38bdf8;"></span>
+          <span>Sensör: ${hw.sensor || "PAW3950 30K"}</span>
+        </div>
+        <div class="callout-pill">
+          <span class="callout-dot" style="background: #22c55e; color: #22c55e;"></span>
+          <span id="w1-bat-badge">${batBadge}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Telemetry Strip -->
+    <div class="telemetry-strip">
+      <div class="telemetry-pill">⚡ Polling: <strong id="w1-hero-poll">${pollingHz >= 1000 ? `${pollingHz / 1000}K Hz` : `${pollingHz} Hz`}</strong></div>
+      <div class="telemetry-pill">🎯 Aktif DPI: <strong id="w1-hero-dpi">${activeDpiObj ? activeDpiObj.dpi : 1600}</strong></div>
+      <div class="telemetry-pill">📏 LOD: <strong id="w1-hero-lod">${lodMm} mm</strong></div>
+      <div class="telemetry-pill">⏱️ Debounce: <strong>${debounce} ms</strong></div>
+      <div class="telemetry-pill">💤 Uyku: <strong>${sleepTimer} sn</strong></div>
+    </div>
+
+    <div class="grid-2">
+      <!-- 4-Stage DPI -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">4 Kademeli DPI Kontrolü</div>
+            <div class="muted">${hw.sensor || "PAW3950"} · 50 – ${maxDpi.toLocaleString("tr-TR")} DPI</div>
+          </div>
+          <span class="badge">Kademe ${activeSlot + 1}</span>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          ${dpiSlots.map((s) => `
+            <div class="sub-box" id="w1-slot-box-${s.slot}" style="border-color: ${s.slot === activeSlot ? "var(--accent)" : "var(--border)"};">
+              <div class="control-label">
+                <span><strong>Kademe ${s.slot + 1}</strong> · <strong id="lbl-w1-dpi-${s.slot}">${s.dpi} DPI</strong></span>
+                <button class="pill w1-slot-activate ${s.slot === activeSlot ? "active" : ""}" data-slot="${s.slot}">
+                  ${s.slot === activeSlot ? "Aktif" : "Aktif Yap"}
+                </button>
+              </div>
+              <input class="w1-dpi-slider" id="rng-w1-dpi-${s.slot}" data-slot="${s.slot}" type="range" min="100" max="12800" step="50" value="${Math.min(12800, s.dpi)}" />
+            </div>
+          `).join("")}
+        </div>
+      </div>
+
+      <!-- Polling & Sensor -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Polling Rate & Sensör</div>
+          <span id="w1-poll-badge" class="badge accent">${pollingHz} Hz</span>
+        </div>
+
+        <div class="control-row">
+          <div class="control-label"><span>Polling Rate (Bildirim Hızı)</span></div>
+          <div class="pill-group">
+            ${pollingRates.map((hz) => `
+              <button class="pill w1-poll-btn ${hz === pollingHz ? "active" : ""}" data-hz="${hz}">
+                ${hz >= 1000 ? `${hz / 1000}K Hz` : `${hz} Hz`}
+              </button>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="control-row">
+          <div class="control-label"><span>Lift-Off Distance (LOD)</span></div>
+          <div class="pill-group">
+            ${[0.7, 1, 2].map((mm) => `
+              <button class="pill w1-lod-btn ${mm === lodMm ? "active" : ""}" data-lod="${mm}">${mm} mm</button>
+            `).join("")}
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Motion Sync</div>
+            <div class="muted" style="font-size: 11.5px;">Sensör verisini USB polling ile senkronize eder</div>
+          </div>
+          ${renderToggle("chk-w1-motion", state.motion_sync)}
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Ripple Control</div>
+            <div class="muted" style="font-size: 11.5px;">Yüksek DPI'da titremeyi yumuşatır</div>
+          </div>
+          ${renderToggle("chk-w1-ripple", state.ripple)}
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Angle Snapping</div>
+            <div class="muted" style="font-size: 11.5px;">FPS oyunları için kapalı önerilir</div>
+          </div>
+          ${renderToggle("chk-w1-angle", state.angle_snap)}
+        </div>
+
+        <div class="control-row" style="margin-top: 2px;">
+          <div class="control-label">
+            <span>Debounce Süresi</span><strong id="lbl-w1-debounce">${debounce} ms</strong>
+          </div>
+          <input id="rng-w1-debounce" type="range" min="0" max="20" step="1" value="${debounce}" />
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Uyku Zamanlayıcısı</div>
+          <span id="w1-sleep-badge" class="badge">${sleepTimer} sn</span>
+        </div>
+        <div class="pill-group">
+          ${sleepOptions.map(([sec, label]) => `
+            <button class="pill w1-sleep-btn ${sec === sleepTimer ? "active" : ""}" data-sec="${sec}">${label}</button>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Windows Fare Ayarları</div>
+          <button id="btn-open-w1-web" class="btn-ghost" style="padding: 4px 10px; font-size: 11.5px;">w1.software</button>
+        </div>
+        <div class="control-row">
+          <div class="control-label">
+            <span>İşaretçi Hızı</span><strong id="lbl-w1-speed">${state.pointer_speed ?? 10} / 20</strong>
+          </div>
+          <input id="rng-w1-speed" type="range" min="1" max="20" value="${state.pointer_speed ?? 10}" />
+        </div>
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">İşaretçi Hassasiyetini Artır (İvme)</div>
+            <div class="muted" style="font-size: 11.5px;">FPS oyunları için kapalı olması önerilir</div>
+          </div>
+          ${renderToggle("chk-w1-epp", state.enhance_precision)}
+        </div>
+      </div>
+    </div>
+
+    <div id="w1-macro-studio"></div>
+  `;
+
+  mountMouseMacroStudio("w1-macro-studio");
+
+  // Wire W1
+  panel.querySelectorAll(".w1-dpi-slider").forEach((slider) => {
+    slider.oninput = (e) => {
+      const slot = Number(e.target.dataset.slot);
+      document.getElementById(`lbl-w1-dpi-${slot}`).textContent = `${e.target.value} DPI`;
+    };
+    slider.onchange = async (e) => {
+      const slot = Number(e.target.dataset.slot);
+      const dpi = Number(e.target.value);
+      const res = await window.pywebview.api.w1_set_dpi(slot, dpi);
+      showToast(res.ok ? `Kademe ${slot + 1}: ${dpi} DPI` : (res.error || "DPI hatası"));
+    };
+  });
+
+  panel.querySelectorAll(".w1-slot-activate").forEach((btn) => {
+    btn.onclick = async () => {
+      const slot = Number(btn.dataset.slot);
+      activeSlot = slot;
+      await window.pywebview.api.w1_switch_dpi_slot(slot);
+      panel.querySelectorAll(".w1-slot-activate").forEach((b) => {
+        const s = Number(b.dataset.slot);
+        b.classList.toggle("active", s === slot);
+        b.textContent = s === slot ? "Aktif" : "Aktif Yap";
+        const box = document.getElementById(`w1-slot-box-${s}`);
+        if (box) box.style.borderColor = s === slot ? "var(--accent)" : "var(--border)";
+      });
+      showToast(`Aktif kademe: ${slot + 1}`);
+    };
+  });
+
+  panel.querySelectorAll(".w1-poll-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const hz = Number(btn.dataset.hz);
+      const res = await window.pywebview.api.w1_set_polling_rate(hz);
+      if (res.ok) {
+        panel.querySelectorAll(".w1-poll-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("w1-poll-badge").textContent = `${hz} Hz`;
+        showToast(`Polling Rate: ${hz} Hz`);
+      }
+    };
+  });
+
+  panel.querySelectorAll(".w1-lod-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const lod = Number(btn.dataset.lod);
+      const res = await window.pywebview.api.w1_set_lod(lod);
+      if (res.ok) {
+        panel.querySelectorAll(".w1-lod-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        showToast(`LOD: ${lod} mm`);
+      }
+    };
+  });
+
+  document.getElementById("chk-w1-motion").onchange = async (e) => {
+    await window.pywebview.api.w1_set_motion_sync(e.target.checked);
+    showToast(e.target.checked ? "Motion Sync açıldı" : "Motion Sync kapatıldı");
+  };
+  document.getElementById("chk-w1-ripple").onchange = async (e) => {
+    await window.pywebview.api.w1_set_ripple(e.target.checked);
+    showToast(e.target.checked ? "Ripple Control açıldı" : "Ripple Control kapatıldı");
+  };
+  document.getElementById("chk-w1-angle").onchange = async (e) => {
+    await window.pywebview.api.w1_set_angle_snap(e.target.checked);
+    showToast(e.target.checked ? "Angle Snapping açıldı" : "Angle Snapping kapatıldı");
+  };
+
+  const rngDeb = document.getElementById("rng-w1-debounce");
+  rngDeb.oninput = (e) => (document.getElementById("lbl-w1-debounce").textContent = `${e.target.value} ms`);
+  rngDeb.onchange = async (e) => {
+    await window.pywebview.api.w1_set_debounce(Number(e.target.value));
+    showToast(`Debounce: ${e.target.value} ms`);
+  };
+
+  panel.querySelectorAll(".w1-sleep-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const sec = Number(btn.dataset.sec);
+      const res = await window.pywebview.api.w1_set_sleep_timer(sec);
+      if (res.ok) {
+        panel.querySelectorAll(".w1-sleep-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("w1-sleep-badge").textContent = `${sec} sn`;
+        showToast(`Uyku süresi: ${btn.textContent}`);
+      }
+    };
+  });
+
+  const rngSpeed = document.getElementById("rng-w1-speed");
+  rngSpeed.oninput = (e) => (document.getElementById("lbl-w1-speed").textContent = `${e.target.value} / 20`);
+  rngSpeed.onchange = async (e) => {
+    await window.pywebview.api.w1_set_pointer_speed(Number(e.target.value));
+    showToast(`İşaretçi hızı: ${e.target.value}/20`);
+  };
+
+  document.getElementById("chk-w1-epp").onchange = async (e) => {
+    await window.pywebview.api.w1_set_enhance_precision(e.target.checked);
+    showToast(e.target.checked ? "Fare ivmesi açıldı" : "Fare ivmesi kapatıldı");
+  };
+
+  document.getElementById("btn-open-w1-web").onclick = () => {
+    window.pywebview.api.open_url("https://www.w1.software/");
+  };
+}
+
+/* ============================================================
+   Gamepower Keyboard Panel
+   ============================================================ */
+function renderKeyboardPanel(panel, dev, state) {
+  panel.innerHTML = `
+    <!-- OLED Hero Showcase: Gamepower Keyboard -->
+    <div class="oled-hero" style="--glow-top: rgba(148, 163, 184, 0.2); --glow-bot: rgba(56, 189, 248, 0.14);">
+      <div class="oled-hero-glow"></div>
+      <div class="oled-hero-header">
+        <div class="oled-hero-title">GAMEPOWER MEKANİK KLAVYE</div>
+        <div class="oled-hero-sub">${state.usb_product || "Gaming KB"} · ${dev.vendor_id}:${dev.product_id}</div>
+      </div>
+      <div class="oled-hero-media">
+        <img data-device-img="gamepower-kb" class="oled-hero-img" src="${getDeviceAsset("gamepower-kb")}" alt="Gamepower Klavye" onerror="this.style.display='none';" />
+      </div>
+      <div class="oled-callouts">
+        <div class="callout-pill">
+          <span id="kb-callout-dot" class="callout-dot" style="background: ${state.win_key_lock ? "#ef4444" : "#22c55e"}; color: ${state.win_key_lock ? "#ef4444" : "#22c55e"};"></span>
+          <span id="kb-hero-lock">Oyun Modu: ${state.win_key_lock ? "Kilitli" : "Açık"}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="telemetry-strip">
+      <div class="telemetry-pill">⌨️ Kontrolcü: <strong>Sino Wealth</strong></div>
+      <div class="telemetry-pill">🔌 Durum: <strong>USB Bağlı</strong></div>
+      <div class="telemetry-pill">🎮 Win Kilidi: <strong>${state.win_key_lock ? "Aktif" : "Kapalı"}</strong></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Oyun Modu (Windows Tuşu Kilidi)</div>
+          <span id="kb-lock-badge" class="badge ${state.win_key_lock ? "green" : ""}">
+            ${state.win_key_lock ? "Kilitli" : "Açık"}
+          </span>
+        </div>
+        <p class="muted" style="line-height: 1.5;">
+          Oyun sırasında yanlışlıkla Windows tuşuna basıp masaüstüne düşmeni engeller. FPS Modu profili açıldığında otomatik devreye girer.
+        </p>
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Sol & Sağ Windows Tuşlarını Kilitle</div>
+            <div class="muted" style="font-size: 11.5px;">Perixis kapandığında kilit otomatik kalkar</div>
+          </div>
+          ${renderToggle("chk-kb-winlock", state.win_key_lock)}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Hızlı Medya Kontrolleri</div>
+          <span class="badge">Sistem</span>
+        </div>
+        <p class="muted" style="line-height: 1.5;">Spotify, YouTube veya tarayıcıdaki medyayı tek tıkla kontrol et.</p>
+        <div class="pill-group" style="margin-top: 4px;">
+          <button class="btn-secondary kb-media-btn" data-action="prev">Önceki</button>
+          <button class="btn-primary kb-media-btn" data-action="play_pause">Oynat / Duraklat</button>
+          <button class="btn-secondary kb-media-btn" data-action="next">Sonraki</button>
+          <button class="btn-ghost kb-media-btn" data-action="mute">Sessiz</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Donanım Bilgisi</div>
+        <span class="badge green">Bağlı</span>
+      </div>
+      <p class="muted" style="line-height: 1.6;">
+        USB Ürün Adı: <strong>${state.usb_product || "Gaming KB"}</strong> (${dev.vendor_id}:${dev.product_id}) · Sino Wealth kontrolcü.<br/>
+        Bu model driver'sız olduğu için dahili aydınlatma klavye üzerindeki <code>Fn</code> kombinasyonlarıyla yönetilir.
+      </p>
+    </div>
+  `;
+
+  document.getElementById("chk-kb-winlock").onchange = async (e) => {
+    const res = await window.pywebview.api.kb_set_win_key_lock(e.target.checked);
+    const badge = document.getElementById("kb-lock-badge");
+    badge.textContent = res.win_key_lock ? "Kilitli" : "Açık";
+    badge.className = `badge ${res.win_key_lock ? "green" : ""}`;
+    const heroLock = document.getElementById("kb-hero-lock");
+    if (heroLock) heroLock.textContent = res.win_key_lock ? "Kilitli" : "Açık";
+    const stagePrev = document.getElementById("kb-stage-preview");
+    if (stagePrev) stagePrev.innerHTML = buildKeyboardStageSvg(res.win_key_lock);
+    showToast(res.win_key_lock ? "Windows tuşu kilitlendi" : "Windows tuşu kilidi açıldı");
+  };
+
+  panel.querySelectorAll(".kb-media-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      await window.pywebview.api.kb_media(btn.dataset.action);
+      showToast(`Medya: ${btn.textContent.trim()}`);
+    };
+  });
+}
+
+/* ============================================================
+   Profiles & Auto Game Detection View
+   ============================================================ */
+async function openProfilesView() {
+  activeView = "__profiles__";
+  renderSidebar();
+
+  document.getElementById("active-device-name").textContent = "Profiller & Oyun Modu";
+  document.getElementById("active-device-meta").textContent = "Tek tıkla tüm ekipmanları (G733, Wraith W1, Klavye) yönet";
+
+  const panel = document.getElementById("device-panel");
+  const data = await window.pywebview.api.get_profiles_state();
+  const profiles = data.profiles || [];
+  const activeId = data.active_profile_id || "default";
+  const autoGame = Boolean(data.auto_game_profiles);
+  const gameStatus = data.game_status || {};
+
+  panel.innerHTML = `
+    <div class="card">
+      <div class="switch-row">
+        <div>
+          <div class="card-title">Otomatik Oyun Algılama</div>
+          <div class="muted" style="margin-top: 2px;">
+            ${gameStatus.detected_game
+              ? `Algılanan oyun: <strong style="color: var(--success);">${gameStatus.detected_game}</strong>`
+              : "Tetikleyici (.exe) tanımlı bir oyun açıldığında ilgili profil otomatik uygulanır, kapanınca eskiye döner."}
+          </div>
+        </div>
+        ${renderToggle("chk-auto-game", autoGame)}
+      </div>
+    </div>
+
+    <div class="grid-2">
+      ${profiles.map((p) => {
+        const isActive = p.id === activeId;
+        const g = p.g733 || {};
+        const w = p.w1 || {};
+        const kb = p.keyboard || {};
+        const triggers = (p.exe_triggers || []).join(", ");
+        return `
+        <div class="card" style="border-color: ${isActive ? "var(--accent)" : "var(--border)"};">
+          <div class="card-header">
+            <div class="card-title">${p.name}</div>
+            ${isActive ? `<span class="badge accent">Aktif</span>` : `<span class="badge">${p.builtin ? "Hazır" : "Özel"}</span>`}
+          </div>
+          <div class="muted" style="font-size: 12px; line-height: 1.7;">
+            G733: RGB <strong>${g.rgb_mode || "fixed"}</strong> · Sidetone <strong>%${g.sidetone ?? 0}</strong><br/>
+            Wraith W1: <strong>${w.polling_hz ? w.polling_hz + " Hz" : "Değiştirme"}</strong>${w.dpi_slot != null ? ` · <strong>Kademe ${w.dpi_slot + 1}</strong>` : ""}<br/>
+            Klavye: Win Tuşu Kilidi <strong>${kb.win_key_lock ? "Açık" : "Kapalı"}</strong>
+            ${triggers ? `<br/>Otomatik: <code>${triggers}</code>` : ""}
+          </div>
+          <div style="display: flex; gap: 8px; margin-top: 2px;">
+            <button class="${isActive ? "btn-secondary" : "btn-primary"} profile-apply-btn" data-id="${p.id}" style="flex: 1;">
+              ${isActive ? "Yeniden Uygula" : "Profili Aktif Et"}
+            </button>
+            <button class="btn-secondary profile-edit-btn" data-id="${p.id}">Düzenle</button>
+            <button class="btn-ghost profile-exp-btn" data-id="${p.id}" title="JSON Olarak Dışa Aktar">Paylaş</button>
+            ${!p.builtin ? `<button class="btn-ghost profile-del-btn" data-id="${p.id}">Sil</button>` : ""}
+          </div>
+        </div>
+        `;
+      }).join("")}
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Mevcut Ayarlardan Yeni Profil Oluştur</div>
+        <span class="badge">G733 + W1 + Klavye</span>
+      </div>
+      <div class="grid-2">
+        <div class="control-row">
+          <label class="muted">Profil Adı</label>
+          <input id="inp-prof-name" class="field-input" type="text" placeholder="Örn: Valorant Rank" />
+        </div>
+        <div class="control-row">
+          <label class="muted">Otomatik Oyun (.exe, virgülle ayır)</label>
+          <input id="inp-prof-exes" class="field-input" type="text" placeholder="Örn: VALORANT-Win64-Shipping.exe, cs2.exe" />
+        </div>
+      </div>
+      <div class="grid-2" style="align-items: center;">
+        <div class="control-row">
+          <label class="muted">Wraith W1 Polling Rate</label>
+          <select id="sel-prof-poll" class="field-input">
+            <option value="1000">1000 Hz</option>
+            <option value="2000">2000 Hz</option>
+            <option value="4000">4000 Hz</option>
+            <option value="8000">8000 Hz</option>
+          </select>
+        </div>
+        <div class="switch-row" style="padding-top: 18px;">
+          <span style="font-size: 13px; font-weight: 600;">Win Tuşu Kilidi (Oyun Modu)</span>
+          ${renderToggle("chk-prof-winlock", false)}
+        </div>
+      </div>
+      <button id="btn-create-profile" class="btn-primary">Profili Kaydet</button>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Profil İçe Aktar (Paylaşılan Profil)</div>
+        <span class="badge">JSON</span>
+      </div>
+      <textarea id="inp-import-json" class="field-input" rows="3" placeholder="Arkadaşından veya GitHub'dan aldığın Perixis profil JSON kodunu buraya yapıştır..."></textarea>
+      <button id="btn-import-profile" class="btn-secondary">Profili İçe Aktar</button>
+    </div>
+  `;
+
+  document.getElementById("chk-auto-game").onchange = async (e) => {
+    await window.pywebview.api.set_app_setting("auto_game_profiles", e.target.checked);
+    showToast(e.target.checked ? "Otomatik oyun algılama açıldı" : "Otomatik oyun algılama kapatıldı");
+  };
+
+  panel.querySelectorAll(".profile-apply-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const res = await window.pywebview.api.apply_profile(btn.dataset.id);
+      if (res.ok) {
+        showToast(`${res.profile.name} uygulandı`);
+        await openProfilesView();
+      } else {
+        showToast(res.error || "Profil uygulanamadı");
+      }
+    };
+  });
+
+  panel.querySelectorAll(".profile-edit-btn").forEach((btn) => {
+    btn.onclick = () => {
+      const target = profiles.find((p) => p.id === btn.dataset.id);
+      if (target) openProfileEditor(target);
+    };
+  });
+
+  panel.querySelectorAll(".profile-del-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      await window.pywebview.api.delete_profile(btn.dataset.id);
+      showToast("Profil silindi");
+      await openProfilesView();
+    };
+  });
+
+  panel.querySelectorAll(".profile-exp-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const res = await window.pywebview.api.export_profile_json(btn.dataset.id);
+      if (res.ok) {
+        try {
+          await navigator.clipboard.writeText(res.json);
+          showToast("Profil JSON olarak panoya kopyalandı!");
+        } catch (_) {
+          showToast("Profil dışa aktarıldı");
+        }
+      }
+    };
+  });
+
+  document.getElementById("btn-import-profile").onclick = async () => {
+    const raw = document.getElementById("inp-import-json").value;
+    const res = await window.pywebview.api.import_profile_json(raw);
+    if (res.ok) {
+      showToast(`'${res.profile.name}' içe aktarıldı!`);
+      await openProfilesView();
+    } else {
+      showToast(res.error || "İçe aktarılamadı");
+    }
+  };
+
+  document.getElementById("btn-create-profile").onclick = async () => {
+    const name = document.getElementById("inp-prof-name").value;
+    const exes = document.getElementById("inp-prof-exes").value;
+    const poll = Number(document.getElementById("sel-prof-poll").value);
+    const winLock = document.getElementById("chk-prof-winlock").checked;
+    const res = await window.pywebview.api.create_profile(name, "", exes, poll, winLock);
+    if (res.ok) {
+      showToast(`'${res.profile.name}' oluşturuldu`);
+      await openProfilesView();
+    } else {
+      showToast(res.error || "Profil oluşturulamadı");
+    }
+  };
+}
+
+function openProfileEditor(profile) {
+  const g = profile.g733 || {};
+  const w = profile.w1 || {};
+  const kb = profile.keyboard || {};
+  const gains = Array.isArray(g.eq) && g.eq.length === 10 ? [...g.eq] : new Array(10).fill(0);
+  let rgbMode = g.rgb_mode || "fixed";
+
+  document.getElementById("active-device-name").textContent = `Profil Düzenle · ${profile.name}`;
+  document.getElementById("active-device-meta").textContent = "Değişiklikler kaydedilir ve profil aktifse anında ekipmanlara uygulanır";
+
+  const panel = document.getElementById("device-panel");
+  panel.innerHTML = `
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <button id="btn-back-profiles" class="btn-ghost">← Profillere Dön</button>
+      <button id="btn-save-profile" class="btn-primary">Değişiklikleri Kaydet</button>
+    </div>
+
+    <!-- General & Mouse/Keyboard -->
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">Genel & Otomatik Oyun Algılama</div>
+        <div class="control-row">
+          <label class="muted">Profil Adı</label>
+          <input id="ed-name" class="field-input" type="text" value="${profile.name || ""}" />
+        </div>
+        <div class="control-row">
+          <label class="muted">Otomatik Oyun Tetikleyicileri (.exe, virgülle ayır)</label>
+          <input id="ed-exes" class="field-input" type="text" value="${(profile.exe_triggers || []).join(", ")}" placeholder="Örn: VALORANT-Win64-Shipping.exe, cs2.exe" />
+        </div>
+        <hr class="divider" />
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Klavye Oyun Modu (Win Tuşu Kilidi)</div>
+            <div class="muted" style="font-size: 11.5px;">Bu profil aktifken Windows tuşunu kilitler</div>
+          </div>
+          ${renderToggle("ed-winlock", Boolean(kb.win_key_lock))}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Wraith W1 Freestyle Ayarları</div>
+        <div class="control-row">
+          <label class="muted">Polling Rate</label>
+          <select id="ed-w1-poll" class="field-input">
+            <option value="none" ${w.polling_hz == null ? "selected" : ""}>Değiştirme (Mevcut kalsın)</option>
+            ${[125, 250, 500, 1000, 2000, 4000, 8000].map((hz) => `
+              <option value="${hz}" ${Number(w.polling_hz) === hz ? "selected" : ""}>${hz >= 1000 ? `${hz / 1000}K Hz (${hz})` : `${hz} Hz`}</option>
+            `).join("")}
+          </select>
+        </div>
+        <div class="control-row">
+          <label class="muted">Aktif DPI Kademesi</label>
+          <select id="ed-w1-slot" class="field-input">
+            <option value="none" ${w.dpi_slot == null ? "selected" : ""}>Değiştirme (Mevcut kalsın)</option>
+            ${[0, 1, 2, 3].map((s) => `
+              <option value="${s}" ${w.dpi_slot != null && Number(w.dpi_slot) === s ? "selected" : ""}>Kademe ${s + 1}</option>
+            `).join("")}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- G733 Lighting & Sidetone -->
+    <div class="card">
+      <div class="card-title">Logitech G733 · Aydınlatma & Sidetone</div>
+      <div class="grid-2">
+        <div class="control-row">
+          <span class="muted">RGB Modu</span>
+          <div class="pill-group">
+            ${[
+              ["fixed", "Sabit"],
+              ["breathing", "Nefes"],
+              ["cycle", "Gökkuşağı"],
+              ["off", "Kapalı"],
+            ].map(([m, label]) => `
+              <button class="pill ed-rgb-mode ${rgbMode === m ? "active" : ""}" data-mode="${m}">${label}</button>
+            `).join("")}
+          </div>
+        </div>
+        <div class="grid-2" style="gap: 10px;">
+          <div class="rgb-row sub-box" style="flex-direction: row;">
+            <span style="font-size: 12.5px; font-weight: 600;">Üst Renk</span>
+            <input id="ed-c-top" type="color" value="${g.color_top || "#00e5ff"}" />
+          </div>
+          <div class="rgb-row sub-box" style="flex-direction: row;">
+            <span style="font-size: 12.5px; font-weight: 600;">Alt Renk</span>
+            <input id="ed-c-bot" type="color" value="${g.color_bottom || "#7c3aed"}" />
+          </div>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top: 4px;">
+        <div class="control-row">
+          <div class="control-label"><span>RGB Parlaklık</span><strong id="lbl-ed-bright">${g.brightness ?? 100}%</strong></div>
+          <input id="ed-bright" type="range" min="5" max="100" value="${g.brightness ?? 100}" />
+        </div>
+        <div class="control-row">
+          <div class="control-label"><span>Sidetone (Kendi Sesini Duyma)</span><strong id="lbl-ed-side">${g.sidetone ?? 0}%</strong></div>
+          <input id="ed-side" type="range" min="0" max="100" value="${g.sidetone ?? 0}" />
+        </div>
+      </div>
+    </div>
+
+    <!-- G733 10-Band EQ -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Logitech G733 · 10-Bant Ekolayzır</div>
+        <div class="pill-group">
+          ${Object.keys(EQ_PRESETS).map((name) => `<button class="pill ed-eq-preset" data-preset="${name}">${name}</button>`).join("")}
+        </div>
+      </div>
+      <div class="eq-grid">
+        ${EQ_FREQS.map((freq, idx) => `
+          <div class="eq-band">
+            <span class="eq-val" id="ed-eq-val-${idx}">${gains[idx] > 0 ? "+" : ""}${gains[idx]} dB</span>
+            <div class="eq-slider-wrap">
+              <input class="eq-slider ed-eq-slider" id="ed-eq-band-${idx}" type="range" min="-12" max="12" step="1" value="${gains[idx]}" data-idx="${idx}" />
+            </div>
+            <span class="eq-freq">${freq}</span>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
+
+  document.getElementById("btn-back-profiles").onclick = openProfilesView;
+
+  panel.querySelectorAll(".ed-rgb-mode").forEach((btn) => {
+    btn.onclick = () => {
+      rgbMode = btn.dataset.mode;
+      panel.querySelectorAll(".ed-rgb-mode").forEach((b) => b.classList.toggle("active", b.dataset.mode === rgbMode));
+    };
+  });
+
+  document.getElementById("ed-bright").oninput = (e) => (document.getElementById("lbl-ed-bright").textContent = `${e.target.value}%`);
+  document.getElementById("ed-side").oninput = (e) => (document.getElementById("lbl-ed-side").textContent = `${e.target.value}%`);
+
+  panel.querySelectorAll(".ed-eq-slider").forEach((s) => {
+    s.oninput = (e) => {
+      const idx = Number(e.target.dataset.idx);
+      const val = Number(e.target.value);
+      gains[idx] = val;
+      document.getElementById(`ed-eq-val-${idx}`).textContent = `${val > 0 ? "+" : ""}${val} dB`;
+    };
+  });
+
+  panel.querySelectorAll(".ed-eq-preset").forEach((btn) => {
+    btn.onclick = () => {
+      const preset = EQ_PRESETS[btn.dataset.preset];
+      preset.forEach((v, i) => {
+        gains[i] = v;
+        document.getElementById(`ed-eq-band-${i}`).value = v;
+        document.getElementById(`ed-eq-val-${i}`).textContent = `${v > 0 ? "+" : ""}${v} dB`;
+      });
+    };
+  });
+
+  document.getElementById("btn-save-profile").onclick = async () => {
+    const pollVal = document.getElementById("ed-w1-poll").value;
+    const slotVal = document.getElementById("ed-w1-slot").value;
+    const payload = {
+      name: document.getElementById("ed-name").value,
+      exe_triggers: document.getElementById("ed-exes").value,
+      g733: {
+        rgb_mode: rgbMode,
+        color_top: document.getElementById("ed-c-top").value,
+        color_bottom: document.getElementById("ed-c-bot").value,
+        brightness: Number(document.getElementById("ed-bright").value),
+        speed: g.speed ?? 2000,
+        sidetone: Number(document.getElementById("ed-side").value),
+        eq: gains,
+      },
+      w1: {
+        polling_hz: pollVal === "none" ? null : Number(pollVal),
+        dpi_slot: slotVal === "none" ? null : Number(slotVal),
+      },
+      keyboard: {
+        win_key_lock: document.getElementById("ed-winlock").checked,
+      },
+    };
+    const res = await window.pywebview.api.update_profile(profile.id, payload);
+    if (res.ok) {
+      showToast(`'${res.profile.name}' kaydedildi`);
+      await openProfilesView();
+    } else {
+      showToast(res.error || "Kaydedilemedi");
+    }
+  };
+}
+
+/* ============================================================
+   Multi-Brand Family Panels (SteelSeries/HyperX/Corsair/Razer & Logitech/Compx Mice)
+   ============================================================ */
+function renderFamilyHeadsetPanel(panel, dev, state) {
+  const bat = state.battery || {};
+  const audio = state.audio || {};
+  const pct = bat.available && bat.percent != null ? bat.percent : null;
+
+  panel.innerHTML = `
+    <div class="telemetry-strip">
+      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : "Beklemede"}</strong></div>
+      <div class="telemetry-pill">🔊 Ses: <strong id="fh-out-pill">${audio.output_volume ?? 0}%</strong></div>
+      <div class="telemetry-pill">🎙️ Mikrofon: <strong>${audio.mic_muted ? "Sessiz" : `%${audio.mic_volume ?? 0}`}</strong></div>
+      <div class="telemetry-pill">🎧 Sidetone: <strong id="fh-side-pill">${state.sidetone ?? 0}%</strong></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">SES & MİKROFON</div>
+          <span class="badge accent">${dev.brand}</span>
+        </div>
+        <div class="control-row">
+          <div class="control-label">
+            <span>Hoparlör · <strong id="fh-out-lbl">${audio.output_volume ?? 50}%</strong></span>
+            <button id="fh-out-mute" class="mute-btn ${audio.output_muted ? "muted" : ""}">${audio.output_muted ? "Sessiz" : "Açık"}</button>
+          </div>
+          <input id="fh-out-vol" type="range" min="0" max="100" value="${audio.output_volume ?? 50}" />
+        </div>
+        <div class="control-row">
+          <div class="control-label">
+            <span>Mikrofon · <strong id="fh-mic-lbl">${audio.mic_volume ?? 80}%</strong></span>
+            <button id="fh-mic-mute" class="mute-btn ${audio.mic_muted ? "muted" : ""}">${audio.mic_muted ? "Sessiz" : "Açık"}</button>
+          </div>
+          <input id="fh-mic-vol" type="range" min="0" max="100" value="${audio.mic_volume ?? 80}" />
+        </div>
+        <div class="control-row">
+          <div class="control-label"><span>Sidetone · <strong id="fh-side-lbl">${state.sidetone ?? 0}%</strong></span></div>
+          <input id="fh-side" type="range" min="0" max="100" value="${state.sidetone ?? 0}" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">PİL & DONANIM</div>
+          <span class="badge green">${pct != null ? `%${pct}` : "Bağlı"}</span>
+        </div>
+        <div class="battery-bar-wrap">
+          <div class="battery-bar-fill" style="width: ${pct ?? 0}%"></div>
+        </div>
+        <div class="muted">${dev.name} (${dev.vendor_id}:${dev.product_id}) · Protokol: <code>${state.family}</code></div>
+      </div>
+    </div>
+  `;
+
+  let om = Boolean(audio.output_muted);
+  let mm = Boolean(audio.mic_muted);
+  document.getElementById("fh-out-vol").oninput = (e) => {
+    document.getElementById("fh-out-lbl").textContent = `${e.target.value}%`;
+    document.getElementById("fh-out-pill").textContent = `${e.target.value}%`;
+  };
+  document.getElementById("fh-out-vol").onchange = (e) => window.pywebview.api.family_headset_set(dev.id, "out_vol", Number(e.target.value));
+  document.getElementById("fh-out-mute").onclick = async (e) => { om = !om; await window.pywebview.api.family_headset_set(dev.id, "out_mute", om); e.target.textContent = om ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", om); };
+  document.getElementById("fh-mic-vol").oninput = (e) => (document.getElementById("fh-mic-lbl").textContent = `${e.target.value}%`);
+  document.getElementById("fh-mic-vol").onchange = (e) => window.pywebview.api.family_headset_set(dev.id, "mic_vol", Number(e.target.value));
+  document.getElementById("fh-mic-mute").onclick = async (e) => { mm = !mm; await window.pywebview.api.family_headset_set(dev.id, "mic_mute", mm); e.target.textContent = mm ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", mm); };
+  document.getElementById("fh-side").oninput = (e) => {
+    document.getElementById("fh-side-lbl").textContent = `${e.target.value}%`;
+    document.getElementById("fh-side-pill").textContent = `${e.target.value}%`;
+  };
+  document.getElementById("fh-side").onchange = (e) => window.pywebview.api.family_headset_set(dev.id, "sidetone", Number(e.target.value));
+}
+
+function renderFamilyMousePanel(panel, dev, state) {
+  const bat = state.battery || {};
+  const pct = bat.available && bat.percent != null ? bat.percent : null;
+  const isLogi = state.family === "logitech_hidpp_mouse";
+  const pollList = isLogi ? [125, 250, 500, 1000] : [125, 250, 500, 1000, 2000, 4000];
+
+  panel.innerHTML = `
+    <div class="telemetry-strip">
+      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : "Bağlı"}</strong></div>
+      ${isLogi ? `<div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${state.dpi ?? 800}</strong></div>` : ""}
+      <div class="telemetry-pill">⚡ Polling: <strong id="fm-poll-pill">${state.polling_hz ?? 1000} Hz</strong></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">DONANIM AYARLARI</div>
+          <span class="badge accent">${dev.brand}</span>
+        </div>
+        ${isLogi ? `
+          <div class="control-row">
+            <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${state.dpi ?? 800} DPI</strong></div>
+            <input id="fm-dpi" type="range" min="100" max="12800" step="50" value="${Math.min(12800, state.dpi ?? 800)}" />
+          </div>
+        ` : ""}
+        <div class="control-row">
+          <div class="control-label"><span>Polling Rate</span></div>
+          <div class="pill-group">
+            ${pollList.map((hz) => `<button class="pill fm-poll-btn ${Number(state.polling_hz) === hz ? "active" : ""}" data-hz="${hz}">${hz >= 1000 ? `${hz / 1000}K Hz` : `${hz} Hz`}</button>`).join("")}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">WINDOWS FARE AYARLARI</div>
+          <span class="badge">${dev.vendor_id}:${dev.product_id}</span>
+        </div>
+        <div class="control-row">
+          <div class="control-label"><span>İşaretçi Hızı</span><strong id="fm-spd-lbl">${state.pointer_speed ?? 10} / 20</strong></div>
+          <input id="fm-spd" type="range" min="1" max="20" value="${state.pointer_speed ?? 10}" />
+        </div>
+        <div class="switch-row">
+          <span style="font-size: 13px; font-weight: 600;">İşaretçi Hassasiyetini Artır (İvme)</span>
+          ${renderToggle("fm-epp", Boolean(state.enhance_precision))}
+        </div>
+      </div>
+    </div>
+
+    <div id="fm-macro-studio"></div>
+  `;
+
+  mountMouseMacroStudio("fm-macro-studio");
+
+  if (isLogi) {
+    document.getElementById("fm-dpi").oninput = (e) => {
+      document.getElementById("fm-dpi-lbl").textContent = `${e.target.value} DPI`;
+      document.getElementById("fm-dpi-pill").textContent = e.target.value;
+    };
+    document.getElementById("fm-dpi").onchange = async (e) => {
+      await window.pywebview.api.family_mouse_set(dev.id, "dpi", Number(e.target.value));
+      showToast(`DPI: ${e.target.value}`);
+    };
+  }
+  panel.querySelectorAll(".fm-poll-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const hz = Number(btn.dataset.hz);
+      await window.pywebview.api.family_mouse_set(dev.id, "polling", hz);
+      panel.querySelectorAll(".fm-poll-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("fm-poll-pill").textContent = `${hz} Hz`;
+      showToast(`Polling Rate: ${hz} Hz`);
+    };
+  });
+  document.getElementById("fm-spd").oninput = (e) => (document.getElementById("fm-spd-lbl").textContent = `${e.target.value} / 20`);
+  document.getElementById("fm-spd").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "speed", Number(e.target.value));
+  document.getElementById("fm-epp").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "epp", e.target.checked);
+}
+
+const MACRO_TRIGGER_LABELS = {
+  mouse_x1: "Yan Geri Tuş (Mouse 4)",
+  mouse_x2: "Yan İleri Tuş (Mouse 5)",
+  mouse_middle: "Orta Tuş (Tekerlek)",
+};
+
+const MACRO_TEMPLATES = {
+  double_click: {
+    name: "Hızlı Çift Tık",
+    steps: [
+      { type: "click", value: "left" },
+      { type: "delay", value: 40 },
+      { type: "click", value: "left" },
+    ],
+  },
+  copy_paste: {
+    name: "Kopyala (Ctrl+C)",
+    steps: [{ type: "key", value: "CTRL+C" }],
+  },
+  paste: {
+    name: "Yapıştır (Ctrl+V)",
+    steps: [{ type: "key", value: "CTRL+V" }],
+  },
+  discord_mute: {
+    name: "Discord Sustur",
+    steps: [{ type: "key", value: "CTRL+SHIFT+M" }],
+  },
+};
+
+function formatMacroSteps(steps) {
+  return (steps || [])
+    .map((s) => {
+      if (s.type === "delay") return `${s.value}ms`;
+      if (s.type === "click") return s.value === "right" ? "Sağ Tık" : s.value === "middle" ? "Orta Tık" : "Sol Tık";
+      return String(s.value || "").toUpperCase();
+    })
+    .join(" → ");
+}
+
+async function mountMouseMacroStudio(containerId) {
+  const root = document.getElementById(containerId);
+  if (!root) return;
+
+  let macros = [];
+  try {
+    macros = await window.pywebview.api.get_macros();
+  } catch (_) {}
+
+  let draftSteps = [
+    { type: "click", value: "left" },
+    { type: "delay", value: 45 },
+    { type: "click", value: "left" },
+  ];
+
+  function render() {
+    root.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Mouse Makro Stüdyosu</div>
+            <div class="muted">Yan tuşlara (Mouse 4 / 5) veya orta tuşa özel tuş, tıklama ve gecikme dizileri ata</div>
+          </div>
+          <span class="badge accent">${macros.filter((m) => m.enabled).length} Aktif</span>
+        </div>
+
+        ${macros.length === 0 ? `<div class="muted">Henüz kayıtlı makro yok. Aşağıdan ilk makronu oluşturabilirsin.</div>` : `
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            ${macros.map((m) => `
+              <div class="sub-box" style="flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; border-color: ${m.enabled ? "var(--accent-border)" : "var(--border)"};">
+                <div style="min-width: 0; flex: 1;">
+                  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <strong style="font-size: 13px;">${escapeHtml(m.name)}</strong>
+                    <span class="badge">${MACRO_TRIGGER_LABELS[m.trigger] || m.trigger}</span>
+                    ${m.repeat > 1 ? `<span class="badge">${m.repeat}x</span>` : ""}
+                  </div>
+                  <div class="muted" style="font-size: 11.5px; margin-top: 3px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                    ${escapeHtml(formatMacroSteps(m.steps))}
+                  </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                  <button class="btn-ghost mc-test-btn" data-id="${escapeHtml(m.id)}" style="padding: 4px 9px;">Test</button>
+                  <button class="btn-ghost mc-del-btn" data-id="${escapeHtml(m.id)}" style="padding: 4px 9px;">Sil</button>
+                  ${renderToggle(`mc-tog-${escapeHtml(m.id)}`, Boolean(m.enabled))}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        `}
+
+        <hr class="divider" />
+
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <strong style="font-size: 12.5px;">Yeni Makro Oluştur</strong>
+            <div class="pill-group">
+              <button class="pill mc-tpl-btn" data-tpl="double_click">Çift Tık</button>
+              <button class="pill mc-tpl-btn" data-tpl="copy_paste">Ctrl+C</button>
+              <button class="pill mc-tpl-btn" data-tpl="paste">Ctrl+V</button>
+              <button class="pill mc-tpl-btn" data-tpl="discord_mute">Discord Sustur</button>
+            </div>
+          </div>
+
+          <div class="grid-2" style="gap: 8px;">
+            <input id="${containerId}-name" class="field-input" type="text" placeholder="Makro adı (Örn: Hızlı Silah Değiştir)" />
+            <div style="display: flex; gap: 8px;">
+              <select id="${containerId}-trigger" class="field-input" style="flex: 1;">
+                <option value="mouse_x2">Yan İleri Tuş (Mouse 5)</option>
+                <option value="mouse_x1">Yan Geri Tuş (Mouse 4)</option>
+                <option value="mouse_middle">Orta Tuş (Tekerlek)</option>
+              </select>
+              <select id="${containerId}-repeat" class="field-input" style="width: 78px;">
+                <option value="1">1x</option>
+                <option value="2">2x</option>
+                <option value="3">3x</option>
+                <option value="5">5x</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="sub-box" style="gap: 8px;">
+            <div class="control-label">
+              <span>Adımlar</span>
+              <button id="${containerId}-clear-steps" class="btn-ghost" style="padding: 2px 8px; font-size: 11px;">Temizle</button>
+            </div>
+            <div id="${containerId}-steps-view" style="font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary);">
+              ${draftSteps.length ? escapeHtml(formatMacroSteps(draftSteps)) : "Henüz adım eklenmedi"}
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <input id="${containerId}-key-inp" class="field-input" style="width: 150px;" type="text" placeholder="Tuş (örn: CTRL+C, R)" />
+              <button id="${containerId}-add-key" class="btn-secondary">+ Tuş</button>
+              <button id="${containerId}-add-lclick" class="btn-secondary">+ Sol Tık</button>
+              <button id="${containerId}-add-rclick" class="btn-secondary">+ Sağ Tık</button>
+              <button id="${containerId}-add-delay" class="btn-secondary">+ 50ms Bekle</button>
+            </div>
+          </div>
+
+          <button id="${containerId}-save" class="btn-primary">Makroyu Kaydet & Aktif Et</button>
+        </div>
+      </div>
+    `;
+
+    // Wire toggles, tests, deletes
+    macros.forEach((m) => {
+      const tog = document.getElementById(`mc-tog-${m.id}`);
+      if (tog) {
+        tog.onchange = async (e) => {
+          const res = await window.pywebview.api.toggle_macro(m.id, e.target.checked);
+          if (res.ok) {
+            macros = res.macros;
+            render();
+            showToast(e.target.checked ? `'${m.name}' aktif edildi` : `'${m.name}' kapatıldı`);
+          }
+        };
+      }
+    });
+
+    root.querySelectorAll(".mc-test-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        const res = await window.pywebview.api.test_macro(btn.dataset.id);
+        showToast(res.ok ? "Makro test edildi!" : (res.error || "Test hatası"));
+      };
+    });
+
+    root.querySelectorAll(".mc-del-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        const res = await window.pywebview.api.delete_macro(btn.dataset.id);
+        if (res.ok) {
+          macros = res.macros;
+          render();
+          showToast("Makro silindi");
+        }
+      };
+    });
+
+    // Wire templates
+    root.querySelectorAll(".mc-tpl-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const tpl = MACRO_TEMPLATES[btn.dataset.tpl];
+        if (!tpl) return;
+        document.getElementById(`${containerId}-name`).value = tpl.name;
+        draftSteps = tpl.steps.map((s) => ({ ...s }));
+        document.getElementById(`${containerId}-steps-view`).textContent = formatMacroSteps(draftSteps);
+      };
+    });
+
+    const updateStepsLabel = () => {
+      document.getElementById(`${containerId}-steps-view`).textContent = draftSteps.length
+        ? formatMacroSteps(draftSteps)
+        : "Henüz adım eklenmedi";
+    };
+
+    document.getElementById(`${containerId}-clear-steps`).onclick = () => {
+      draftSteps = [];
+      updateStepsLabel();
+    };
+    document.getElementById(`${containerId}-add-key`).onclick = () => {
+      const inp = document.getElementById(`${containerId}-key-inp`);
+      const val = inp.value.trim().toUpperCase();
+      if (!val) return;
+      draftSteps.push({ type: "key", value: val });
+      inp.value = "";
+      updateStepsLabel();
+    };
+    document.getElementById(`${containerId}-add-lclick`).onclick = () => {
+      draftSteps.push({ type: "click", value: "left" });
+      updateStepsLabel();
+    };
+    document.getElementById(`${containerId}-add-rclick`).onclick = () => {
+      draftSteps.push({ type: "click", value: "right" });
+      updateStepsLabel();
+    };
+    document.getElementById(`${containerId}-add-delay`).onclick = () => {
+      draftSteps.push({ type: "delay", value: 50 });
+      updateStepsLabel();
+    };
+
+    document.getElementById(`${containerId}-save`).onclick = async () => {
+      const name = document.getElementById(`${containerId}-name`).value.trim();
+      const trigger = document.getElementById(`${containerId}-trigger`).value;
+      const repeat = Number(document.getElementById(`${containerId}-repeat`).value);
+      const res = await window.pywebview.api.save_macro({
+        name,
+        trigger,
+        repeat,
+        enabled: true,
+        block_original: true,
+        steps: draftSteps,
+      });
+      if (res.ok) {
+        macros = res.macros;
+        render();
+        showToast(`'${res.macro.name}' kaydedildi ve atandı!`);
+      } else {
+        showToast(res.error || "Makro kaydedilemedi");
+      }
+    };
+  }
+
+  render();
+}
+
+function renderGamepadPanel(panel, dev, state) {
+  const bat = state.battery || {};
+  const pct = bat.available && bat.percent != null ? bat.percent : null;
+  const hasLightbar = state.kind === "dualsense" || state.kind === "ds4";
+
+  panel.innerHTML = `
+    <div class="telemetry-strip">
+      <div class="telemetry-pill">🎮 <strong>${dev.name}</strong></div>
+      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : (bat.charging ? "Kablolu / Şarj" : "Bağlı")}</strong></div>
+      <div class="telemetry-pill">🏷️ <strong>${dev.brand}</strong></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">TİTREŞİM & TEST</div>
+          <span class="badge accent">XInput / HID</span>
+        </div>
+        <p class="muted" style="line-height: 1.5;">
+          Sol ve sağ titreşim motorlarını yarım saniyelik darbe ile test et.
+        </p>
+        <button id="gp-test-vib" class="btn-primary">Titreşim Motoru Testi</button>
+      </div>
+
+      ${hasLightbar ? `
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">LIGHTBAR RGB</div>
+            <span id="gp-hex-pill" class="hex-pill" style="background: ${state.lightbar || "#38bdf8"};">${(state.lightbar || "#38bdf8").toUpperCase()}</span>
+          </div>
+          <p class="muted" style="line-height: 1.5;">
+            DualSense / DualShock 4 üzerindeki ışıklı şeridin rengini USB üzerinden canlı değiştir.
+          </p>
+          <div class="rgb-row">
+            <span style="font-size: 12.5px; font-weight: 600;">Lightbar Rengi</span>
+            <input id="gp-lightbar-color" type="color" value="${state.lightbar || "#38bdf8"}" />
+          </div>
+        </div>
+      ` : `
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">DONANIM BİLGİSİ</div>
+            <span class="badge green">Bağlı</span>
+          </div>
+          <p class="muted" style="line-height: 1.6;">
+            Kimlik: <code>${dev.vendor_id}:${dev.product_id}</code> · Marka: <strong>${dev.brand}</strong><br/>
+            Windows XInput / HID oyun kumandası olarak algılandı.
+          </p>
+        </div>
+      `}
+    </div>
+  `;
+
+  document.getElementById("gp-test-vib").onclick = async () => {
+    const res = await window.pywebview.api.gamepad_test_vibration(dev.id);
+    showToast(res.ok ? "Titreşim motorları test edildi!" : (res.error || "Test başarısız"));
+  };
+
+  const colorInp = document.getElementById("gp-lightbar-color");
+  if (colorInp) {
+    colorInp.onchange = async (e) => {
+      const hex = e.target.value;
+      const pill = document.getElementById("gp-hex-pill");
+      if (pill) {
+        pill.style.background = hex;
+        pill.textContent = hex.toUpperCase();
+      }
+      const res = await window.pywebview.api.gamepad_set_lightbar(dev.id, hex);
+      showToast(res.ok ? `Lightbar: ${hex.toUpperCase()}` : (res.error || "Renk değiştirilemedi"));
+    };
+  }
+}
+
+/* ============================================================
+   Generic / Manually Added Device Panel & USB Discovery View
+   ============================================================ */
+function renderGenericDevicePanel(panel, dev, state) {
+  const isManual = Boolean(dev.extra && dev.extra.manual);
+  const cat = dev.category || "other";
+
+  let controlsHtml = `<div class="muted">Bu USB cihaz genel modda bağlı. Geliştirici raporunu kullanarak tam donanım protokolü eklenebilir.</div>`;
+  if (cat === "headset" && state.audio) {
+    const a = state.audio;
+    controlsHtml = `
+      <div class="control-row">
+        <div class="control-label">
+          <span>Hoparlör · <strong id="gen-out-lbl">${a.output_volume ?? 50}%</strong></span>
+          <button id="gen-out-mute" class="mute-btn ${a.output_muted ? "muted" : ""}">${a.output_muted ? "Sessiz" : "Açık"}</button>
+        </div>
+        <input id="gen-out-vol" type="range" min="0" max="100" value="${a.output_volume ?? 50}" />
+      </div>
+      <div class="control-row">
+        <div class="control-label">
+          <span>Mikrofon · <strong id="gen-mic-lbl">${a.mic_volume ?? 80}%</strong></span>
+          <button id="gen-mic-mute" class="mute-btn ${a.mic_muted ? "muted" : ""}">${a.mic_muted ? "Sessiz" : "Açık"}</button>
+        </div>
+        <input id="gen-mic-vol" type="range" min="0" max="100" value="${a.mic_volume ?? 80}" />
+      </div>
+    `;
+  } else if (cat === "mouse") {
+    controlsHtml = `
+      <div class="control-row">
+        <div class="control-label"><span>Windows İşaretçi Hızı</span><strong id="gen-spd-lbl">${state.pointer_speed ?? 10} / 20</strong></div>
+        <input id="gen-spd" type="range" min="1" max="20" value="${state.pointer_speed ?? 10}" />
+      </div>
+      <div class="switch-row">
+        <span style="font-size: 13px; font-weight: 600;">İşaretçi Hassasiyetini Artır (İvme)</span>
+        ${renderToggle("gen-epp", Boolean(state.enhance_precision))}
+      </div>
+    `;
+  } else if (cat === "keyboard") {
+    controlsHtml = `
+      <div class="switch-row">
+        <span style="font-size: 13px; font-weight: 600;">Oyun Modu (Windows Tuşu Kilidi)</span>
+        ${renderToggle("gen-winlock", Boolean(state.win_key_lock))}
+      </div>
+      <div class="pill-group" style="margin-top: 6px;">
+        <button class="btn-secondary gen-media" data-act="prev">Önceki</button>
+        <button class="btn-primary gen-media" data-act="play_pause">Oynat / Duraklat</button>
+        <button class="btn-secondary gen-media" data-act="next">Sonraki</button>
+      </div>
+    `;
+  }
+
+  panel.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">${dev.name}</div>
+          <div class="muted">${dev.brand} · ${dev.vendor_id}:${dev.product_id} · Protokol: ${state.protocol || "generic"}</div>
+        </div>
+        ${isManual ? `<button id="btn-remove-manual" class="btn-ghost">Cihazı Kaldır</button>` : `<span class="badge green">Bağlı</span>`}
+      </div>
+      ${controlsHtml}
+    </div>
+  `;
+
+  const btnRm = document.getElementById("btn-remove-manual");
+  if (btnRm) {
+    btnRm.onclick = async () => {
+      await window.pywebview.api.remove_manual_device(dev.id);
+      showToast("Cihaz kaldırıldı");
+      activeView = null;
+      await loadDevices();
+    };
+  }
+  if (cat === "headset" && state.audio) {
+    let om = Boolean(state.audio.output_muted);
+    let mm = Boolean(state.audio.mic_muted);
+    document.getElementById("gen-out-vol").oninput = (e) => (document.getElementById("gen-out-lbl").textContent = `${e.target.value}%`);
+    document.getElementById("gen-out-vol").onchange = (e) => window.pywebview.api.generic_set_audio(dev.id, "out_vol", Number(e.target.value));
+    document.getElementById("gen-out-mute").onclick = async (e) => { om = !om; await window.pywebview.api.generic_set_audio(dev.id, "out_mute", om); e.target.textContent = om ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", om); };
+    document.getElementById("gen-mic-vol").oninput = (e) => (document.getElementById("gen-mic-lbl").textContent = `${e.target.value}%`);
+    document.getElementById("gen-mic-vol").onchange = (e) => window.pywebview.api.generic_set_audio(dev.id, "mic_vol", Number(e.target.value));
+    document.getElementById("gen-mic-mute").onclick = async (e) => { mm = !mm; await window.pywebview.api.generic_set_audio(dev.id, "mic_mute", mm); e.target.textContent = mm ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", mm); };
+  } else if (cat === "mouse") {
+    document.getElementById("gen-spd").oninput = (e) => (document.getElementById("gen-spd-lbl").textContent = `${e.target.value} / 20`);
+    document.getElementById("gen-spd").onchange = (e) => window.pywebview.api.generic_set_mouse(dev.id, "speed", Number(e.target.value));
+    document.getElementById("gen-epp").onchange = (e) => window.pywebview.api.generic_set_mouse(dev.id, "epp", e.target.checked);
+  } else if (cat === "keyboard") {
+    document.getElementById("gen-winlock").onchange = (e) => window.pywebview.api.generic_set_keyboard(dev.id, "win_lock", e.target.checked);
+    panel.querySelectorAll(".gen-media").forEach((b) => (b.onclick = () => window.pywebview.api.generic_set_keyboard(dev.id, "media", b.dataset.act)));
+  }
+}
+
+async function openDiscoveryView() {
+  activeView = "__discovery__";
+  renderSidebar();
+
+  document.getElementById("active-device-name").textContent = "Cihaz Keşfi & Manuel Ekleme";
+  document.getElementById("active-device-meta").textContent = "Otomatik tanınmayan USB cihazları test et, manuel ekle veya HID geliştirici raporu al";
+
+  const panel = document.getElementById("device-panel");
+  panel.innerHTML = `<div class="empty-state">USB portları taranıyor...</div>`;
+
+  let unknown = [];
+  try {
+    unknown = await window.pywebview.api.discover_unknown_devices();
+  } catch (err) {
+    panel.innerHTML = `<div class="card"><div class="card-title">Tarama Hatası</div><p class="muted">${String(err)}</p></div>`;
+    return;
+  }
+  if (activeView !== "__discovery__") return;
+
+  panel.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Bağlı Ama Henüz Tanınmayan USB Cihazlar</div>
+          <div class="muted">Perixis kataloğundaki tüm cihazlar otomatik eklenir. Aşağıdakileri tek tıkla test edip manuel ekleyebilir veya geliştirici HID raporunu kopyalayabilirsin.</div>
+        </div>
+        <button id="btn-disc-refresh" class="btn-secondary">↻ Yeniden Tara</button>
+      </div>
+    </div>
+
+    ${unknown.length === 0 ? `
+      <div class="card">
+        <div class="card-title">Tüm Desteklenebilir Ekipmanlar Tanındı</div>
+        <p class="muted">Şu an bilgisayarında Perixis'e eklenmemiş ek bir harici USB HID cihaz görünmüyor. Yeni bir kulaklık, mouse veya klavye taktığında burada otomatik listelenir.</p>
+      </div>
+    ` : `
+      <div class="grid-2">
+        ${unknown.map((u, idx) => `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">${u.product}</div>
+                <div class="muted">${u.manufacturer} · <code>${u.vid}:${u.pid}</code> · ${u.interface_count} HID kanalı</div>
+              </div>
+              <span class="badge">${categoryLabel(u.category_guess)}</span>
+            </div>
+            <div class="muted" style="font-size: 12px;">
+              Protokol Tahmini: <strong style="color: var(--text);">${u.protocol_label}</strong>
+            </div>
+            <div class="grid-2" style="gap: 8px;">
+              <input id="man-name-${idx}" class="field-input" type="text" value="${u.product}" placeholder="Cihaz adı" />
+              <select id="man-cat-${idx}" class="field-input">
+                <option value="headset" ${u.category_guess === "headset" ? "selected" : ""}>Kulaklık</option>
+                <option value="mouse" ${u.category_guess === "mouse" ? "selected" : ""}>Mouse</option>
+                <option value="keyboard" ${u.category_guess === "keyboard" ? "selected" : ""}>Klavye</option>
+                <option value="other" ${u.category_guess === "other" ? "selected" : ""}>Diğer</option>
+              </select>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button class="btn-primary disc-add-btn" data-idx="${idx}" style="flex: 1;">+ Perixis'e Ekle</button>
+              <button class="btn-secondary disc-copy-btn" data-idx="${idx}">HID Raporu Kopyala</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `}
+  `;
+
+  document.getElementById("btn-disc-refresh").onclick = openDiscoveryView;
+
+  panel.querySelectorAll(".disc-add-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const idx = Number(btn.dataset.idx);
+      const u = unknown[idx];
+      const name = document.getElementById(`man-name-${idx}`).value;
+      const cat = document.getElementById(`man-cat-${idx}`).value;
+      const res = await window.pywebview.api.add_manual_device(u.vid, u.pid, name, u.manufacturer, cat, u.protocol_guess || "generic");
+      if (res.ok) {
+        showToast(`${res.device.name} eklendi`);
+        await loadDevices();
+        await openDiscoveryView();
+      }
+    };
+  });
+
+  panel.querySelectorAll(".disc-copy-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const u = unknown[Number(btn.dataset.idx)];
+      const report = JSON.stringify(u, null, 2);
+      try {
+        await navigator.clipboard.writeText(report);
+        showToast("HID geliştirici raporu panoya kopyalandı");
+      } catch (_) {
+        showToast(`${u.vid}:${u.pid} (${u.interface_count} kanal)`);
+      }
+    };
+  });
+}
+
+/* ============================================================
+   Settings & Theme View
+   ============================================================ */
+async function openSettingsView() {
+  activeView = "__settings__";
+  renderSidebar();
+
+  document.getElementById("active-device-name").textContent = "Ayarlar & Tema";
+  document.getElementById("active-device-meta").textContent = "Görünüm, renk teması, başlangıç ve otomasyon ayarları";
+
+  const panel = document.getElementById("device-panel");
+  const cfg = await window.pywebview.api.get_settings();
+  const hotkeysInfo = await window.pywebview.api.get_hotkeys_info();
+  const catInfo = await window.pywebview.api.get_catalog_info();
+  const appCfg = cfg.app || {};
+  const threshold = Number(appCfg.low_battery_threshold ?? 15);
+  const theme = appCfg.theme || currentTheme;
+  const accent = appCfg.accent || currentAccent;
+
+  panel.innerHTML = `
+    <!-- Appearance & Theme Card -->
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Görünüm & Tema</div>
+          <div class="muted">Varsayılan olarak koyuda saf siyah, açıkta saf beyaz kullanılır; her renk iki temayla da uyumludur.</div>
+        </div>
+        <div class="pill-group">
+          <button class="pill theme-mode-btn ${theme === "dark" ? "active" : ""}" data-theme="dark">Koyu Tema</button>
+          <button class="pill theme-mode-btn ${theme === "light" ? "active" : ""}" data-theme="light">Açık Tema</button>
+        </div>
+      </div>
+
+      <div class="control-row">
+        <div class="control-label"><span>Renk Teması</span></div>
+        <div class="swatch-grid">
+          ${ACCENT_OPTIONS.map((opt) => `
+            <button class="swatch-btn ${accent === opt.id ? "active" : ""}" data-accent="${opt.id}">
+              <span class="swatch-dot" style="background: ${opt.dot};"></span>
+              <span>${opt.label}</span>
+            </button>
+          `).join("")}
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Otomasyon & Başlangıç</div>
+          <span class="badge">Arka Plan</span>
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Kulaklık açılınca ayarları otomatik uygula</div>
+            <div class="muted" style="font-size: 11.5px;">G733 açıldığında kayıtlı RGB, EQ ve Sidetone yüklenir</div>
+          </div>
+          ${renderToggle("chk-auto-reapply", appCfg.auto_reapply)}
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Windows başlangıcında başlat</div>
+            <div class="muted" style="font-size: 11.5px;">Sistem tepsisinde sessizce başlar</div>
+          </div>
+          ${renderToggle("chk-autostart", appCfg.start_with_windows)}
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Görev çubuğunda ayrı pil yüzdesi ikonları</div>
+            <div class="muted" style="font-size: 11.5px;">Her kablosuz cihaz için görev çubuğunda canlı sayısal pil simgesi gösterir</div>
+          </div>
+          ${renderToggle("chk-tray-bats", appCfg.tray_battery_icons !== false)}
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Oyun içi / profil geçiş bildirimleri</div>
+            <div class="muted" style="font-size: 11.5px;">Kapalıyken tüm profil ve kısayol geçişleri tamamen sessiz yapılır</div>
+          </div>
+          ${renderToggle("chk-osd", Boolean(appCfg.osd_notifications))}
+        </div>
+
+        <button id="btn-reapply-now" class="btn-secondary" style="margin-top: 4px;">Kayıtlı G733 Ayarlarını Şimdi Uygula</button>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Global Kısayollar</div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button id="btn-reset-hotkeys" class="btn-ghost" style="padding: 4px 8px; font-size: 11px;">Sıfırla</button>
+            ${renderToggle("chk-hotkeys", appCfg.hotkeys_enabled !== false)}
+          </div>
+        </div>
+        <div class="muted" style="font-size: 11.5px;">Her kısayola tıklayıp istediğin tuş kombinasyonunu atayabilirsin (ESC ile iptal):</div>
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          ${(hotkeysInfo || []).map((hk) => `
+            <div class="rgb-row" style="padding: 6px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);">
+              <span style="font-size: 12px; font-weight: 600;">${hk.label}</span>
+              <button class="pill hk-bind-btn" data-action="${hk.action}" style="font-family: var(--font-mono); font-size: 11px;">${hk.combo}</button>
+            </div>
+          `).join("")}
+        </div>
+
+        <hr class="divider" />
+        <div class="card-header">
+          <div class="card-title">Düşük Pil Bildirimi</div>
+          <span class="badge green">Aktif</span>
+        </div>
+        <div class="pill-group">
+          ${[10, 15, 20, 25].map((val) => `
+            <button class="pill low-bat-btn ${threshold === val ? "active" : ""}" data-val="${val}">%${val}</button>
+          `).join("")}
+        </div>
+      </div>
+    </div>
+
+    <!-- Clean Version & Update Check Footer Card -->
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Perixis · v${catInfo.app_version}</div>
+          <div class="muted">Cihaz Kataloğu v${catInfo.catalog_version} · ${catInfo.device_count} cihaz · Güncelleme olduğunda sol menüde yeşil uyarı görünür.</div>
+        </div>
+        <button id="btn-check-update" class="btn-secondary">Güncellemeyi Kontrol Et</button>
+      </div>
+    </div>
+  `;
+
+  // Wire Theme & Accent
+  panel.querySelectorAll(".theme-mode-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const nextTheme = btn.dataset.theme;
+      applyThemeToDom(nextTheme, currentAccent);
+      await window.pywebview.api.set_app_setting("theme", nextTheme);
+      panel.querySelectorAll(".theme-mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.theme === nextTheme));
+      showToast(nextTheme === "dark" ? "Koyu tema aktif" : "Açık tema aktif");
+    };
+  });
+
+  panel.querySelectorAll(".swatch-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const nextAccent = btn.dataset.accent;
+      applyThemeToDom(currentTheme, nextAccent);
+      await window.pywebview.api.set_app_setting("accent", nextAccent);
+      panel.querySelectorAll(".swatch-btn").forEach((b) => b.classList.toggle("active", b.dataset.accent === nextAccent));
+      showToast("Tema rengi güncellendi");
+    };
+  });
+
+  document.getElementById("chk-auto-reapply").onchange = async (e) => {
+    await window.pywebview.api.set_app_setting("auto_reapply", e.target.checked);
+    showToast(e.target.checked ? "Otomatik uygulama açıldı" : "Otomatik uygulama kapatıldı");
+  };
+
+  document.getElementById("chk-autostart").onchange = async (e) => {
+    const res = await window.pywebview.api.set_app_setting("start_with_windows", e.target.checked);
+    showToast(res.start_with_windows ? "Windows başlangıcına eklendi" : "Windows başlangıcından kaldırıldı");
+  };
+
+  document.getElementById("chk-tray-bats").onchange = async (e) => {
+    await window.pywebview.api.set_app_setting("tray_battery_icons", e.target.checked);
+    showToast(e.target.checked ? "Görev çubuğu pil ikonları açıldı" : "Görev çubuğu pil ikonları kapatıldı");
+  };
+
+  document.getElementById("chk-osd").onchange = async (e) => {
+    await window.pywebview.api.set_app_setting("osd_notifications", e.target.checked);
+    showToast(e.target.checked ? "Profil/kısayol bildirimleri açıldı" : "Sessiz mod: bildirimler kapatıldı");
+  };
+
+  document.getElementById("btn-check-update").onclick = async () => {
+    showToast("Güncellemeler kontrol ediliyor...");
+    const res = await window.pywebview.api.check_app_update(null);
+    if (!res.ok) {
+      showToast(res.error || "GitHub bağlantısı henüz tanımlanmadı");
+      return;
+    }
+    if (res.update_available) {
+      showSidebarUpdateButton(res);
+      showToast(`Yeni sürüm bulundu: v${res.latest_version}`);
+    } else {
+      showToast(`Perixis en güncel sürümde (v${res.current_version})`);
+    }
+  };
+
+  document.getElementById("chk-hotkeys").onchange = async (e) => {
+    await window.pywebview.api.set_app_setting("hotkeys_enabled", e.target.checked);
+    showToast(e.target.checked ? "Global kısayollar açıldı" : "Global kısayollar kapatıldı");
+  };
+
+  document.getElementById("btn-reset-hotkeys").onclick = async () => {
+    await window.pywebview.api.reset_hotkey_bindings();
+    showToast("Kısayollar varsayılana sıfırlandı");
+    await openSettingsView();
+  };
+
+  let activeRecorderCleanup = null;
+  panel.querySelectorAll(".hk-bind-btn").forEach((btn) => {
+    btn.onclick = () => {
+      if (activeRecorderCleanup) activeRecorderCleanup();
+      const origText = btn.textContent;
+      const action = btn.dataset.action;
+      btn.classList.add("active");
+      btn.textContent = "Tuşlara bas...";
+
+      const onKeyDown = async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.key === "Escape") {
+          cleanup();
+          btn.textContent = origText;
+          return;
+        }
+        // Ignore pure modifier presses
+        if (["Control", "Alt", "Shift", "Meta"].includes(ev.key)) return;
+
+        const parts = [];
+        if (ev.ctrlKey) parts.push("Ctrl");
+        if (ev.altKey) parts.push("Alt");
+        if (ev.shiftKey) parts.push("Shift");
+
+        let keyName = ev.key.toUpperCase();
+        if (ev.code && ev.code.startsWith("Digit")) keyName = ev.code.replace("Digit", "");
+        else if (ev.code && ev.code.startsWith("Key")) keyName = ev.code.replace("Key", "");
+        else if (ev.code && ev.code.startsWith("Numpad")) keyName = "NUM" + ev.code.replace("Numpad", "");
+        else if (ev.key === " ") keyName = "SPACE";
+        else if (ev.key.startsWith("Arrow")) keyName = ev.key.replace("Arrow", "").toUpperCase();
+
+        parts.push(keyName);
+        const combo = parts.join("+");
+        cleanup();
+
+        const res = await window.pywebview.api.set_hotkey_binding(action, combo);
+        if (res.ok) {
+          btn.textContent = combo;
+          showToast(`Kısayol güncellendi: ${combo}`);
+        } else {
+          btn.textContent = origText;
+          showToast(res.error || "Geçersiz kombinasyon");
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("keydown", onKeyDown, true);
+        btn.classList.remove("active");
+        activeRecorderCleanup = null;
+      };
+      activeRecorderCleanup = cleanup;
+      window.addEventListener("keydown", onKeyDown, true);
+    };
+  });
+
+  document.getElementById("btn-reapply-now").onclick = async () => {
+    const res = await window.pywebview.api.g733_reapply_saved();
+    showToast(res.ok ? "Kayıtlı G733 ayarları uygulandı" : (res.error || "Uygulanamadı"));
+  };
+
+  panel.querySelectorAll(".low-bat-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const val = Number(btn.dataset.val);
+      await window.pywebview.api.set_app_setting("low_battery_threshold", val);
+      panel.querySelectorAll(".low-bat-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      showToast(`Düşük pil eşiği: %${val}`);
+    };
+  });
+}
+
+// Topbar quick theme toggle
+document.getElementById("btn-quick-theme").onclick = async () => {
+  const nextTheme = currentTheme === "dark" ? "light" : "dark";
+  applyThemeToDom(nextTheme, currentAccent);
+  await window.pywebview.api.set_app_setting("theme", nextTheme);
+  if (activeView === "__settings__") {
+    await openSettingsView();
+  }
+  showToast(nextTheme === "dark" ? "Koyu tema" : "Açık tema");
+};
+
+document.getElementById("btn-overview").onclick = openOverviewView;
+document.getElementById("btn-mixer").onclick = openMixerView;
+document.getElementById("btn-profiles").onclick = openProfilesView;
+document.getElementById("btn-discovery").onclick = openDiscoveryView;
+document.getElementById("btn-settings").onclick = openSettingsView;
+document.getElementById("btn-rescan").onclick = loadDevices;
+document.getElementById("btn-spatial").onclick = () => window.pywebview.api.open_url("ms-settings:sound");
+
+function showSidebarUpdateButton(res) {
+  const btn = document.getElementById("btn-sidebar-update");
+  const lbl = document.getElementById("lbl-sidebar-update");
+  if (!btn || !lbl) return;
+  lbl.textContent = `Güncelleme var (v${res.latest_version}) · Güncelle`;
+  btn.classList.remove("hidden");
+  btn.onclick = async () => {
+    if (!res.download_url) {
+      if (res.html_url) window.pywebview.api.open_url(res.html_url);
+      return;
+    }
+    lbl.textContent = "Güncelleniyor...";
+    btn.disabled = true;
+    const ires = await window.pywebview.api.install_app_update(res.download_url);
+    if (!ires.ok) {
+      showToast(ires.error || "Güncelleme başarısız");
+      lbl.textContent = `Güncelleme var (v${res.latest_version}) · Güncelle`;
+      btn.disabled = false;
+    } else {
+      showToast("Güncelleme indirildi! Perixis yeniden başlatılıyor...");
+    }
+  };
+}
+
+async function checkStartupUpdateBadge() {
+  try {
+    const res = await window.pywebview.api.check_app_update(null);
+    if (res && res.ok && res.update_available) {
+      showSidebarUpdateButton(res);
+    }
+  } catch (_) {}
+}
+
+window.addEventListener("pywebviewready", async () => {
+  await initThemeFromConfig();
+  await loadDevices();
+  startBatteryAutoRefresh();
+  setTimeout(checkStartupUpdateBadge, 3000);
+});

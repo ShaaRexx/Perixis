@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "logitech-g733",
+      "name": "Logitech G733",
+      "brand": "Logitech",
+      "category": "headset",
+      "vid": "0x046D",
+      "pids": ["0x0AB5", "0x0AFE", "0x0B1F"],
+      "protocol": "logitech_g733"
+    },
+    {
+      "id": "logitech-g535",
+      "name": "Logitech G535 Wireless",
+      "brand": "Logitech",
+      "category": "headset",
+      "vid": "0x046D",
+      "pids": ["0x0AC4"],
+      "protocol": "logitech_hidpp_headset"
+    },
+    {
+      "id": "logitech-g435",
+      "name": "Logitech G435 Wireless",
+      "brand": "Logitech",
+      "category": "headset",
+      "vid": "0x046D",
+      "pids": ["0x0ADF"],
+      "protocol": "logitech_hidpp_headset"
+    },
+    {
+      "id": "logitech-g533",
+      "name": "Logitech G533 Wireless",
+      "brand": "Logitech",
+      "category": "headset",
+      "vid": "0x046D",
+      "pids": ["0x0A66"],
+      "protocol": "logitech_hidpp_headset"
+    },
+    {
+      "id": "logitech-gprox-wireless",
+      "name": "Logitech G PRO X Wireless",
+      "brand": "Logitech",
+      "category": "headset",
+      "vid": "0x046D",
+      "pids": ["0x0ABA", "0x0AF7"],
+      "protocol": "logitech_hidpp_headset"
+    },
+    {
+      "id": "logitech-g935",
+      "name": "Logitech G935 Wireless",
+      "brand": "Logitech",
+      "category": "headset",
+      "vid": "0x046D",
+      "pids": ["0x0A87"],
+      "protocol": "logitech_hidpp_headset"
+    },
+    {
+      "id": "logitech-gpx-superlight",
+      "name": "Logitech G PRO X Superlight",
+      "brand": "Logitech",
+      "category": "mouse",
+      "vid": "0x046D",
+      "pids": ["0xC547", "0xC094", "0xC54D"],
+      "protocol": "logitech_hidpp_mouse"
+    },
+    {
+      "id": "logitech-g305",
+      "name": "Logitech G305 Lightspeed",
+      "brand": "Logitech",
+      "category": "mouse",
+      "vid": "0x046D",
+      "pids": ["0xC53F"],
+      "protocol": "logitech_hidpp_mouse"
+    },
+    {
+      "id": "logitech-g502x",
+      "name": "Logitech G502 X Lightspeed",
+      "brand": "Logitech",
+      "category": "mouse",
+      "vid": "0x046D",
+      "pids": ["0xC545", "0xC095"],
+      "protocol": "logitech_hidpp_mouse"
+    },
+    {
+      "id": "wraith-w1",
+      "name": "Wraith W1 Freestyle",
+      "brand": "Wraith / PixArt",
+      "category": "mouse",
+      "vid": "0x093A",
+      "pids": ["0x522C", "0x622C"],
+      "protocol": "wraith_w1"
+    },
+    {
+      "id": "gamepower-kb",
+      "name": "Gamepower Klavye",
+      "brand": "Gamepower (Sino Wealth)",
+      "category": "keyboard",
+      "vid": "0x258A",
+      "pids": ["0x002A"],
+      "protocol": "gamepower_kb"
+    },
+    {
+      "id": "wraith-w75",
+      "name": "Wraith W75 (Hall Effect)",
+      "brand": "Wraith Esports",
+      "category": "keyboard",
+      "vid": "0x2E3C",
+      "pids": ["0xC368"],
+      "protocol": "wraith_he_kb"
+    }
+  ]
+}
