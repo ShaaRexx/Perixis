@@ -156,6 +156,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "profiles": DEFAULT_PROFILES,
     "custom_devices": [],
     "macros": DEFAULT_MACROS,
+    "device_colorways": {},
 }
 
 
@@ -427,3 +428,16 @@ class ConfigManager:
         if deleted:
             self.save()
         return deleted
+
+    # --- Universal Device Colorways ---
+    def get_device_colorways(self) -> dict[str, str]:
+        with self._lock:
+            raw = self.data.get("device_colorways")
+            return copy.deepcopy(raw) if isinstance(raw, dict) else {}
+
+    def set_device_colorway(self, device_id: str, colorway: str) -> dict[str, str]:
+        with self._lock:
+            mapping = self.data.setdefault("device_colorways", {})
+            mapping[str(device_id)] = str(colorway)
+        self.save()
+        return self.get_device_colorways()

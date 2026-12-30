@@ -388,7 +388,17 @@ class GearHubAPI:
 
     def g733_set_colorway(self, colorway: str) -> dict[str, Any]:
         val = self.config.set_g733_colorway(colorway)
+        self.config.set_device_colorway("logitech-g733", val)
         return {"ok": True, "colorway": val}
+
+    def get_device_colorways(self) -> dict[str, str]:
+        return self.config.get_device_colorways()
+
+    def set_device_colorway(self, device_id: str, colorway: str) -> dict[str, Any]:
+        if device_id == "logitech-g733":
+            self.config.set_g733_colorway(colorway)
+        mapping = self.config.set_device_colorway(device_id, colorway)
+        return {"ok": True, "colorways": mapping, "colorway": colorway}
 
     def g733_set_sidetone(self, level: int) -> dict[str, Any]:
         dev = self._get_g733()

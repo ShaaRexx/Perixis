@@ -137,6 +137,7 @@ async function initThemeFromConfig() {
     const appCfg = cfg.app || {};
     const gCfg = cfg.g733 || {};
     currentG733Colorway = gCfg.colorway || "white";
+    window.deviceColorways = cfg.device_colorways || {};
     applyLanguageToStaticDom(appCfg.language || "tr");
     applyThemeToDom(appCfg.theme || "dark", appCfg.accent || "neutral");
   } catch (_) {
@@ -1003,17 +1004,18 @@ function renderWraithW1Panel(panel, dev, state) {
     ? `%${bat.percent}${bat.charging ? " ⚡" : ""}`
     : "8K Wireless";
   const activeDpiObj = dpiSlots.find((s) => s.slot === activeSlot) || dpiSlots[0];
+  const w1Cw = getActiveColorwayObj(dev);
 
   panel.innerHTML = `
     <!-- OLED Hero Showcase: Wraith W1 -->
-    <div class="oled-hero" style="--glow-top: rgba(56, 189, 248, 0.22); --glow-bot: rgba(99, 102, 241, 0.16);">
+    <div id="w1-hero" class="oled-hero" style="--glow-top: ${w1Cw.glow || "rgba(56, 189, 248, 0.22)"}; --glow-bot: rgba(99, 102, 241, 0.16);">
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">WRAITH W1 FREESTYLE</div>
         <div class="oled-hero-sub">${hw.sensor || "PAW3950 30K"} · 8K Kablosuz Espor Faresi</div>
       </div>
       <div class="oled-hero-media">
-        <img data-device-img="wraith-w1" class="oled-hero-img" src="${getDeviceAsset("wraith-w1")}" alt="Wraith W1 Freestyle" onerror="this.style.display='none';" />
+        <img id="w1-hero-img" data-device-img="wraith-w1" class="oled-hero-img" src="${getDeviceAsset("wraith-w1")}" alt="Wraith W1 Freestyle" style="filter: ${w1Cw.filter || "none"};" onerror="this.style.display='none';" />
       </div>
       <div class="oled-callouts">
         <div class="callout-pill">
@@ -1025,6 +1027,7 @@ function renderWraithW1Panel(panel, dev, state) {
           <span id="w1-bat-badge">${batBadge}</span>
         </div>
       </div>
+      ${renderColorwayPickerHtml(dev, "w1")}
     </div>
 
     <!-- Telemetry Strip -->
@@ -1163,6 +1166,13 @@ function renderWraithW1Panel(panel, dev, state) {
 
   mountMouseMacroStudio("w1-macro-studio");
 
+  wireColorwayPicker(panel, dev, "w1", (cwObj) => {
+    const hero = document.getElementById("w1-hero");
+    const img = document.getElementById("w1-hero-img");
+    if (hero) hero.style.setProperty("--glow-top", cwObj.glow || "rgba(56, 189, 248, 0.22)");
+    if (img) img.style.filter = cwObj.filter || "none";
+  });
+
   // Wire W1
   panel.querySelectorAll(".w1-dpi-slider").forEach((slider) => {
     slider.oninput = (e) => {
@@ -1272,16 +1282,17 @@ function renderWraithW1Panel(panel, dev, state) {
    Gamepower Keyboard Panel
    ============================================================ */
 function renderKeyboardPanel(panel, dev, state) {
+  const kbCw = getActiveColorwayObj(dev);
   panel.innerHTML = `
     <!-- OLED Hero Showcase: Gamepower Keyboard -->
-    <div class="oled-hero" style="--glow-top: rgba(148, 163, 184, 0.2); --glow-bot: rgba(56, 189, 248, 0.14);">
+    <div id="kb-hero" class="oled-hero" style="--glow-top: ${kbCw.glow || "rgba(148, 163, 184, 0.2)"}; --glow-bot: rgba(56, 189, 248, 0.14);">
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">GAMEPOWER MEKANİK KLAVYE</div>
         <div class="oled-hero-sub">${state.usb_product || "Gaming KB"} · ${dev.vendor_id}:${dev.product_id}</div>
       </div>
       <div class="oled-hero-media">
-        <img data-device-img="gamepower-kb" class="oled-hero-img" src="${getDeviceAsset("gamepower-kb")}" alt="Gamepower Klavye" onerror="this.style.display='none';" />
+        <img id="kb-hero-img" data-device-img="gamepower-kb" class="oled-hero-img" src="${getDeviceAsset("gamepower-kb")}" alt="Gamepower Klavye" style="filter: ${kbCw.filter || "none"};" onerror="this.style.display='none';" />
       </div>
       <div class="oled-callouts">
         <div class="callout-pill">
@@ -1289,6 +1300,7 @@ function renderKeyboardPanel(panel, dev, state) {
           <span id="kb-hero-lock">Oyun Modu: ${state.win_key_lock ? "Kilitli" : "Açık"}</span>
         </div>
       </div>
+      ${renderColorwayPickerHtml(dev, "kb")}
     </div>
 
     <div class="telemetry-strip">
@@ -1343,6 +1355,13 @@ function renderKeyboardPanel(panel, dev, state) {
       </p>
     </div>
   `;
+
+  wireColorwayPicker(panel, dev, "kb", (cwObj) => {
+    const hero = document.getElementById("kb-hero");
+    const img = document.getElementById("kb-hero-img");
+    if (hero) hero.style.setProperty("--glow-top", cwObj.glow || "rgba(148, 163, 184, 0.2)");
+    if (img) img.style.filter = cwObj.filter || "none";
+  });
 
   document.getElementById("chk-kb-winlock").onchange = async (e) => {
     const res = await window.pywebview.api.kb_set_win_key_lock(e.target.checked);
@@ -1739,8 +1758,21 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
   const bat = state.battery || {};
   const audio = state.audio || {};
   const pct = bat.available && bat.percent != null ? bat.percent : null;
+  const cw = getActiveColorwayObj(dev);
 
   panel.innerHTML = `
+    <div id="fh-hero" class="oled-hero" style="--glow-top: ${cw.glow || "rgba(56, 189, 248, 0.24)"}; --glow-bot: rgba(124, 58, 237, 0.16);">
+      <div class="oled-hero-glow"></div>
+      <div class="oled-hero-header">
+        <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
+        <div class="oled-hero-sub">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id}</div>
+      </div>
+      <div id="fh-hero-svg" class="oled-hero-media">
+        ${renderCategoryHardwareSvg("headset", cw.swatch)}
+      </div>
+      ${renderColorwayPickerHtml(dev, "fh")}
+    </div>
+
     <div class="telemetry-strip">
       <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : "Beklemede"}</strong></div>
       <div class="telemetry-pill">🔊 Ses: <strong id="fh-out-pill">${audio.output_volume ?? 0}%</strong></div>
@@ -1787,6 +1819,13 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
     </div>
   `;
 
+  wireColorwayPicker(panel, dev, "fh", (cwObj) => {
+    const hero = document.getElementById("fh-hero");
+    const svg = document.getElementById("fh-hero-svg");
+    if (hero) hero.style.setProperty("--glow-top", cwObj.glow || "rgba(56, 189, 248, 0.24)");
+    if (svg) svg.innerHTML = renderCategoryHardwareSvg("headset", cwObj.swatch);
+  });
+
   let om = Boolean(audio.output_muted);
   let mm = Boolean(audio.mic_muted);
   document.getElementById("fh-out-vol").oninput = (e) => {
@@ -1810,8 +1849,21 @@ function renderFamilyMousePanel(panel, dev, state) {
   const pct = bat.available && bat.percent != null ? bat.percent : null;
   const isLogi = state.family === "logitech_hidpp_mouse";
   const pollList = isLogi ? [125, 250, 500, 1000] : [125, 250, 500, 1000, 2000, 4000];
+  const cw = getActiveColorwayObj(dev);
 
   panel.innerHTML = `
+    <div id="fm-hero" class="oled-hero" style="--glow-top: ${cw.glow || "rgba(56, 189, 248, 0.24)"}; --glow-bot: rgba(99, 102, 241, 0.16);">
+      <div class="oled-hero-glow"></div>
+      <div class="oled-hero-header">
+        <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
+        <div class="oled-hero-sub">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id}</div>
+      </div>
+      <div id="fm-hero-svg" class="oled-hero-media">
+        ${renderCategoryHardwareSvg("mouse", cw.swatch)}
+      </div>
+      ${renderColorwayPickerHtml(dev, "fm")}
+    </div>
+
     <div class="telemetry-strip">
       <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : "Bağlı"}</strong></div>
       ${isLogi ? `<div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${state.dpi ?? 800}</strong></div>` : ""}
@@ -1859,6 +1911,13 @@ function renderFamilyMousePanel(panel, dev, state) {
 
   mountMouseMacroStudio("fm-macro-studio");
 
+  wireColorwayPicker(panel, dev, "fm", (cwObj) => {
+    const hero = document.getElementById("fm-hero");
+    const svg = document.getElementById("fm-hero-svg");
+    if (hero) hero.style.setProperty("--glow-top", cwObj.glow || "rgba(56, 189, 248, 0.24)");
+    if (svg) svg.innerHTML = renderCategoryHardwareSvg("mouse", cwObj.swatch);
+  });
+
   if (isLogi) {
     document.getElementById("fm-dpi").oninput = (e) => {
       document.getElementById("fm-dpi-lbl").textContent = `${e.target.value} DPI`;
@@ -1888,8 +1947,21 @@ function renderGamepadPanel(panel, dev, state) {
   const bat = state.battery || {};
   const pct = bat.available && bat.percent != null ? bat.percent : null;
   const hasLightbar = state.kind === "dualsense" || state.kind === "ds4";
+  const cw = getActiveColorwayObj(dev);
 
   panel.innerHTML = `
+    <div id="gp-hero" class="oled-hero" style="--glow-top: ${cw.glow || "rgba(34, 197, 94, 0.24)"}; --glow-bot: rgba(56, 189, 248, 0.16);">
+      <div class="oled-hero-glow"></div>
+      <div class="oled-hero-header">
+        <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
+        <div class="oled-hero-sub">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id}</div>
+      </div>
+      <div id="gp-hero-svg" class="oled-hero-media">
+        ${renderCategoryHardwareSvg("gamepad", cw.swatch)}
+      </div>
+      ${renderColorwayPickerHtml(dev, "gp")}
+    </div>
+
     <div class="telemetry-strip">
       <div class="telemetry-pill">🎮 <strong>${dev.name}</strong></div>
       <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : (bat.charging ? "Kablolu / Şarj" : "Bağlı")}</strong></div>
@@ -1936,6 +2008,13 @@ function renderGamepadPanel(panel, dev, state) {
       `}
     </div>
   `;
+
+  wireColorwayPicker(panel, dev, "gp", (cwObj) => {
+    const hero = document.getElementById("gp-hero");
+    const svg = document.getElementById("gp-hero-svg");
+    if (hero) hero.style.setProperty("--glow-top", cwObj.glow || "rgba(34, 197, 94, 0.24)");
+    if (svg) svg.innerHTML = renderCategoryHardwareSvg("gamepad", cwObj.swatch);
+  });
 
   document.getElementById("gp-test-vib").onclick = async () => {
     const res = await window.pywebview.api.gamepad_test_vibration(dev.id);
