@@ -6,11 +6,55 @@ which peripheral each tray battery indicator belongs to.
 """
 from __future__ import annotations
 
+import ctypes
 import threading
+import uuid
 from typing import Callable
 
 import pystray
 from PIL import Image, ImageDraw, ImageFont
+
+try:
+    from pystray._util import win32 as _pystray_win32
+except Exception:
+    _pystray_win32 = None
+
+NIF_GUID = 0x00000020
+PERIXIS_TRAY_NAMESPACE = uuid.UUID("7a4c9f10-3c4b-4d8a-9b62-5e1f8c2a4d01")
+
+
+def _make_win32_guid(stable_key: str):
+    """Build a deterministic Windows GUID so Windows 11 treats each tray icon independently."""
+    if _pystray_win32 is None:
+        return None
+    u = uuid.uuid5(PERIXIS_TRAY_NAMESPACE, stable_key)
+    d1, d2, d3 = u.fields[0], u.fields[1], u.fields[2]
+    d4 = (ctypes.c_ubyte * 8)(*u.bytes[8:])
+    return _pystray_win32.NOTIFYICONDATAW.GUID(d1, d2, d3, d4)
+
+
+class GuidTrayIcon(pystray.Icon):
+    """pystray.Icon subclass with a stable per-icon Win32 GUID (independent taskbar pinning)."""
+
+    def __init__(self, name: str, *args, guid_key: str | None = None, **kwargs):
+        super().__init__(name, *args, **kwargs)
+        self._win32_guid = _make_win32_guid(guid_key or name)
+
+    def _message(self, code, flags, **kwargs):
+        if _pystray_win32 is not None and self._win32_guid is not None:
+            _pystray_win32.Shell_NotifyIcon(
+                code,
+                _pystray_win32.NOTIFYICONDATAW(
+                    cbSize=ctypes.sizeof(_pystray_win32.NOTIFYICONDATAW),
+                    hWnd=self._hwnd,
+                    uID=0,
+                    uFlags=flags | NIF_GUID,
+                    guidItem=self._win32_guid,
+                    **kwargs,
+                ),
+            )
+            return
+        super()._message(code, flags, **kwargs)
 
 
 def _load_bold_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -146,11 +190,12 @@ class BatteryTrayIcon:
                 pystray.MenuItem("Perixis'i Aç", lambda _i, _m: self.on_click(), default=True),
             )
             title = self._format_title(percent, charging)
-            icon = pystray.Icon(
+            icon = GuidTrayIcon(
                 self.name,
                 render_battery_badge_image(percent, charging, self.category),
                 title,
                 menu,
+                guid_key=self.name,
             )
             self._icon = icon
             try:

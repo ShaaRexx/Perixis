@@ -19,7 +19,7 @@ import webview
 from PIL import Image, ImageDraw
 
 from core.audio_manager import AudioManager, get_app_audio_sessions, set_app_audio_mute, set_app_audio_volume
-from core.battery_tray import BatteryTrayIcon
+from core.battery_tray import BatteryTrayIcon, GuidTrayIcon
 from core.catalog_updater import APP_VERSION, load_effective_catalog, update_catalog_from_url
 from core.config_manager import ConfigManager
 from core.hotkeys import GlobalHotkeyManager, parse_combo
@@ -969,7 +969,7 @@ def main() -> None:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Çıkış", quit_app),
         )
-        icon = pystray.Icon("Perixis", _create_tray_icon_image(), "Perixis", menu)
+        icon = GuidTrayIcon("Perixis", _create_tray_icon_image(), "Perixis", menu, guid_key="Perixis-Main")
         tray_icon_holder["icon"] = icon
         icon.run()
 
