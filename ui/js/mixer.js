@@ -11,7 +11,8 @@ function stopMixerAutoRefresh() {
 }
 
 async function openMixerView(silent = false) {
-  if (!silent) {
+  const isSilent = silent === true;
+  if (!isSilent) {
     activeView = "__mixer__";
     renderSidebar();
     document.getElementById("active-device-name").textContent = t("mixer_title");
@@ -19,7 +20,7 @@ async function openMixerView(silent = false) {
   }
 
   const panel = document.getElementById("device-panel");
-  if (!silent && !panel.querySelector(".mixer-console")) {
+  if (!isSilent && !panel.querySelector(".mixer-console")) {
     panel.innerHTML = `<div class="empty-state">${t("scanning")}</div>`;
   }
 
@@ -42,7 +43,7 @@ async function openMixerView(silent = false) {
     s: sessions.map((x) => [x.process, x.volume, x.muted]),
     l: window.currentLang,
   });
-  if (silent && (_mixerDragging || sig === _lastMixerSig)) {
+  if (isSilent && (_mixerDragging || sig === _lastMixerSig)) {
     return;
   }
   _lastMixerSig = sig;

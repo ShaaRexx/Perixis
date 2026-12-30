@@ -2290,17 +2290,6 @@ async function openSettingsView() {
         </div>
       </div>
     </div>
-
-    <!-- Clean Version & Update Check Footer Card -->
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <div class="card-title">Perixis · v${catInfo.app_version}</div>
-          <div class="muted">Cihaz Kataloğu v${catInfo.catalog_version} · ${catInfo.device_count} cihaz · Güncelleme olduğunda sol menüde yeşil uyarı görünür.</div>
-        </div>
-        <button id="btn-check-update" class="btn-secondary">Güncellemeyi Kontrol Et</button>
-      </div>
-    </div>
   `;
 
   // Wire Theme & Accent
@@ -2342,21 +2331,6 @@ async function openSettingsView() {
   document.getElementById("chk-osd").onchange = async (e) => {
     await window.pywebview.api.set_app_setting("osd_notifications", e.target.checked);
     showToast(e.target.checked ? "Profil/kısayol bildirimleri açıldı" : "Sessiz mod: bildirimler kapatıldı");
-  };
-
-  document.getElementById("btn-check-update").onclick = async () => {
-    showToast("Güncellemeler kontrol ediliyor...");
-    const res = await window.pywebview.api.check_app_update(null);
-    if (!res.ok) {
-      showToast(res.error || "GitHub bağlantısı henüz tanımlanmadı");
-      return;
-    }
-    if (res.update_available) {
-      showSidebarUpdateButton(res);
-      showToast(`Yeni sürüm bulundu: v${res.latest_version}`);
-    } else {
-      showToast(`Perixis en güncel sürümde (v${res.current_version})`);
-    }
   };
 
   panel.querySelectorAll(".lang-btn").forEach((btn) => {
@@ -2486,7 +2460,7 @@ document.getElementById("btn-quick-theme").onclick = async () => {
 };
 
 document.getElementById("btn-overview").onclick = openOverviewView;
-document.getElementById("btn-mixer").onclick = openMixerView;
+document.getElementById("btn-mixer").onclick = () => openMixerView(false);
 document.getElementById("btn-profiles").onclick = openProfilesView;
 document.getElementById("btn-discovery").onclick = openDiscoveryView;
 document.getElementById("btn-settings").onclick = openSettingsView;
