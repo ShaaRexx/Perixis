@@ -21,22 +21,17 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 ## Uygulama İçi Görünüm
 
 <div align="center">
-  <table>
-    <tr>
-      <td align="center" width="33%">
-        <img src="ui/assets/g733-white-dark.jpg" alt="Logitech G733 Kontrolü" width="260" /><br/>
-        <sub><strong>Kulaklık Kontrolü</strong><br/>Canlı pil, 10-bant EQ, çift bölge RGB & Sidetone</sub>
-      </td>
-      <td align="center" width="33%">
-        <img src="ui/assets/wraith-w1-dark.jpg" alt="Wraith W1 Kontrolü" width="260" /><br/>
-        <sub><strong>Mouse & Makro Stüdyosu</strong><br/>DPI, 8K Hz Polling, LOD, sensör & makro</sub>
-      </td>
-      <td align="center" width="33%">
-        <img src="ui/assets/gamepower-kb-dark.jpg" alt="Klavye & Oyun Modu" width="260" /><br/>
-        <sub><strong>Klavye & Oyun Modu</strong><br/>Windows tuşu kilidi & hızlı medya tuşları</sub>
-      </td>
-    </tr>
-  </table>
+
+<img src="docs/screenshots/perixis-headset.jpg" alt="Perixis — Kulaklık Kontrol Paneli" width="100%" />
+
+<sub><strong>Kulaklık Paneli:</strong> 10-bant donanımsal EQ, çift bölge LIGHTSYNC RGB, gövde rengi seçimi, canlı pil ve ses/mikrofon kontrolü</sub>
+
+<br/><br/>
+
+<img src="docs/screenshots/perixis-mouse.jpg" alt="Perixis — Mouse & Sensör Kontrol Paneli" width="100%" />
+
+<sub><strong>Mouse Paneli:</strong> Canlı pil yüzdesi, 4 kademeli DPI, 8K Hz'e kadar Polling Rate, LOD, sensör ayarları ve Makro Stüdyosu</sub>
+
 </div>
 
 ---
