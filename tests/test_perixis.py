@@ -1,0 +1,91 @@
+"""Automated test suite for Perixis core, security, macros, and device catalogs."""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from core.catalog_updater import APP_VERSION, load_effective_catalog, update_catalog_from_url
+from core.config_manager import ConfigManager
+from core.macro_engine import VK_MAP
+from core.updater import _is_trusted_github_url, _parse_ver, _safe_extract_zip
+from devices.compx_mouse import COMPX_MICE
+from devices.gamepad_family import GAMEPAD_BRAND_VIDS, GAMEPAD_MODELS
+from devices.headset_family import HEADSET_MODELS
+from devices.logitech_mouse import LOGITECH_MICE
+
+
+class TestPerixisSecurity(unittest.TestCase):
+    def test_trusted_github_urls(self):
+        self.assertTrue(_is_trusted_github_url("https://github.com/ShaaRexx/Perixis/releases/download/v1.6.0/Perixis-Windows.zip"))
+        self.assertTrue(_is_trusted_github_url("https://objects.githubusercontent.com/abc/Perixis.zip"))
+        self.assertTrue(_is_trusted_github_url("https://release-assets.githubusercontent.com/xyz/Perixis.zip"))
+        self.assertFalse(_is_trusted_github_url("http://github.com/ShaaRexx/Perixis/a.zip"))
+        self.assertFalse(_is_trusted_github_url("https://evil.example.com/Perixis.zip"))
+        self.assertFalse(_is_trusted_github_url("file:///C:/Windows/cmd.exe"))
+
+    def test_version_comparison(self):
+        self.assertGreater(_parse_ver("1.7.0"), _parse_ver("1.6.0"))
+        self.assertGreater(_parse_ver("2.0.0"), _parse_ver("1.9.9"))
+        self.assertEqual(_parse_ver("v1.6.0"), _parse_ver("1.6.0"))
+        self.assertTrue(len(APP_VERSION.split(".")) >= 2)
+
+    def test_zip_slip_blocked(self):
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "bad.zip"
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("../../evil.txt", "blocked")
+            with self.assertRaises(ValueError):
+                _safe_extract_zip(zpath, out_dir)
+
+    def test_catalog_updater_rejects_http(self):
+        res = update_catalog_from_url("http://example.com/catalog.json")
+        self.assertFalse(res["ok"])
+
+
+class TestPerixisCore(unittest.TestCase):
+    def test_catalog_loads_valid_json(self):
+        cat = load_effective_catalog()
+        self.assertIn("devices", cat)
+        self.assertIsInstance(cat["devices"], list)
+        self.assertGreaterEqual(len(cat["devices"]), 5)
+
+    def test_device_registries_populated(self):
+        self.assertGreaterEqual(len(HEADSET_MODELS), 15)
+        self.assertGreaterEqual(len(LOGITECH_MICE), 5)
+        self.assertGreaterEqual(len(COMPX_MICE), 10)
+        self.assertGreaterEqual(len(GAMEPAD_MODELS), 5)
+        self.assertIn(0x37D7, GAMEPAD_BRAND_VIDS)  # Flydigi
+        self.assertIn(0x2DC8, GAMEPAD_BRAND_VIDS)  # 8BitDo
+        self.assertIn(0x3537, GAMEPAD_BRAND_VIDS)  # GameSir
+
+    def test_macro_vk_map_basics(self):
+        for key in ("CTRL", "SHIFT", "ALT", "SPACE", "ENTER", "C", "V", "F1", "F12"):
+            self.assertIn(key, VK_MAP)
+
+    def test_config_manager_macros_and_language(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = ConfigManager(path=Path(td) / "config.json")
+            self.assertEqual(cfg.get_all()["app"]["language"], "tr")
+            cfg.set_app_setting("language", "en")
+            self.assertEqual(cfg.get_all()["app"]["language"], "en")
+
+            cfg.upsert_macro({
+                "id": "m1",
+                "name": "Test Macro",
+                "trigger": "mouse_x2",
+                "enabled": True,
+                "repeat": 2,
+                "steps": [{"type": "key", "value": "CTRL+C"}],
+            })
+            macros = cfg.get_macros()
+            self.assertTrue(any(m["id"] == "m1" for m in macros))
+            self.assertTrue(cfg.delete_macro("m1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

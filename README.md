@@ -6,6 +6,8 @@
 
 **Kulaklık, mouse, klavye ve gamepad — hepsi tek bir yerde.**
 
+**🇹🇷 Türkçe** · [🇬🇧 English](README.en.md)
+
 Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan ve bunların arka planda şişip donmasından sıkıldığım için yaptığım, hafif ve açık kaynaklı bir Windows kontrol uygulaması.
 
 <br/>
@@ -72,7 +74,16 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 | **Klavyeler** | Gamepower Mekanik Klavyeler, Wraith W75 (Hall Effect) ve manuel eklenen USB klavyeler |
 | **Gamepad'ler** | Sony DualSense (PS5) / Edge & DualShock 4 (titreşim + Lightbar RGB), Xbox Series / One / 360, Flydigi, 8BitDo, GameSir |
 
-> Listede olmayan bir ekipmanın varsa uygulama içindeki **Cihaz Keşfi & Manuel Ekle** sekmesinden ekleyebilir veya HID raporunu kopyalayıp Issue açarak destek eklenmesini isteyebilirsin.
+> Listede olmayan bir ekipmanın varsa uygulama içindeki **Cihaz Keşfi & Manuel Ekle** sekmesinden ekleyebilirsin.
+
+---
+
+## Yeni Cihaz İsteği & Hata Bildirimi
+
+Kullandığın bir kulaklık, mouse, klavye veya gamepad'in Perixis'e eklenmesini istiyorsan ya da uygulamada bir hata fark ettiysen **[Issues (Sorunlar & İstekler)](https://github.com/ShaaRexx/Perixis/issues/new/choose)** sayfasından bize yazabilirsin:
+
+- **Yeni Cihaz Ekleme:** Uygulamadaki *Cihaz Keşfi & Manuel Ekle* sekmesinden **"HID Raporu Kopyala"** tuşuna basıp **Yeni Cihaz Desteği** formuna yapıştırman yeterli.
+- **Hata Bildirimi:** Kullandığın sürümü ve ne olduğunu kısaca yazman çözüm için fazlasıyla yeterli olur.
 
 ---
 

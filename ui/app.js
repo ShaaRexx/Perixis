@@ -112,11 +112,11 @@ function categorySvg(cat) {
 }
 
 function categoryLabel(cat) {
-  if (cat === "headset") return "Kulaklık";
-  if (cat === "mouse") return "Mouse";
-  if (cat === "keyboard") return "Klavye";
-  if (cat === "gamepad") return "Gamepad";
-  return "Cihaz";
+  if (cat === "headset") return t("cat_headset");
+  if (cat === "mouse") return t("cat_mouse");
+  if (cat === "keyboard") return t("cat_keyboard");
+  if (cat === "gamepad") return t("cat_gamepad");
+  return t("cat_other");
 }
 
 function updateNavActiveStates() {
@@ -136,8 +136,10 @@ async function initThemeFromConfig() {
     const appCfg = cfg.app || {};
     const gCfg = cfg.g733 || {};
     currentG733Colorway = gCfg.colorway || "white";
+    applyLanguageToStaticDom(appCfg.language || "tr");
     applyThemeToDom(appCfg.theme || "dark", appCfg.accent || "neutral");
   } catch (_) {
+    applyLanguageToStaticDom("tr");
     applyThemeToDom("dark", "neutral");
   }
 }
@@ -153,8 +155,16 @@ async function loadDevices() {
   }
 
   if (!devices.length) {
-    listEl.innerHTML = `<div class="loading-hint">Desteklenen cihaz bulunamadı.</div>`;
-    document.getElementById("device-panel").innerHTML = `<div class="empty-state">Bağlı ekipman bulunamadı.</div>`;
+    listEl.innerHTML = `<div class="loading-hint">${t("no_devices_title")}</div>`;
+    document.getElementById("device-panel").innerHTML = `
+      <div class="card" style="max-width: 560px; margin: 24px auto; text-align: center; align-items: center; padding: 28px;">
+        <div class="card-title" style="font-size: 16px;">${t("no_devices_title")}</div>
+        <p class="muted" style="line-height: 1.6;">${t("no_devices_desc")}</p>
+        <button id="btn-empty-discovery" class="btn-primary" style="margin-top: 6px;">${t("no_devices_btn")}</button>
+      </div>
+    `;
+    const btnEmpty = document.getElementById("btn-empty-discovery");
+    if (btnEmpty) btnEmpty.onclick = openDiscoveryView;
     return;
   }
 
@@ -431,33 +441,32 @@ async function openOverviewView() {
   activeView = "__overview__";
   renderSidebar();
 
-  document.getElementById("active-device-name").textContent = "Genel Bakış";
-  document.getElementById("active-device-meta").textContent = "Tüm ekipmanların anlık durumu ve hızlı kontroller";
+  document.getElementById("active-device-name").textContent = t("overview_title");
+  document.getElementById("active-device-meta").textContent = t("overview_sub");
 
   const panel = document.getElementById("device-panel");
-  panel.innerHTML = `<div class="empty-state">Özet yükleniyor...</div>`;
+  panel.innerHTML = `<div class="empty-state">${t("scanning")}</div>`;
 
   let ov;
   try {
     ov = await window.pywebview.api.get_overview_state();
   } catch (err) {
-    panel.innerHTML = `<div class="card"><div class="card-title">Yüklenemedi</div><p class="muted">${String(err)}</p></div>`;
+    panel.innerHTML = `<div class="card"><div class="card-title">Error</div><p class="muted">${escapeHtml(String(err))}</p></div>`;
     return;
   }
   if (activeView !== "__overview__") return;
 
-  const g = ov.g733 || {};
-  const gBat = g.battery || {};
-  const gAud = g.audio || {};
-  const w = ov.w1 || {};
-  const wBat = w.battery || {};
-  const kb = ov.keyboard || {};
+  const devsSummary = ov.devices_summary || [];
+  const aud = ov.master_audio || {};
+  const winLocked = Boolean(ov.win_key_lock);
   const profiles = ov.profiles || [];
   const activePid = ov.active_profile_id || "default";
   const game = (ov.game_status || {}).detected_game;
 
-  if (gBat.available && gBat.percent != null) cachedG733Battery = gBat;
-  if (wBat.available && wBat.percent != null) cachedW1Battery = wBat;
+  for (const d of devsSummary) {
+    if (d.id === "logitech-g733" && d.battery && d.battery.available) cachedG733Battery = d.battery;
+    if (d.id === "wraith-w1" && d.battery && d.battery.available) cachedW1Battery = d.battery;
+  }
   renderSidebar();
 
   panel.innerHTML = `
@@ -465,280 +474,121 @@ async function openOverviewView() {
     <div class="card">
       <div class="card-header">
         <div>
-          <div class="card-title">Hızlı Komutlar</div>
+          <div class="card-title">${t("quick_cmds")}</div>
           <div class="muted">
-            Aktif Profil: <strong style="color: var(--text);">${ov.active_profile_name}</strong>
-            ${game ? ` · Algılanan oyun: <strong style="color: var(--success);">${game}</strong>` : ""}
+            ${t("active_profile")}: <strong style="color: var(--text);">${escapeHtml(ov.active_profile_name)}</strong>
+            ${game ? ` · ${t("detected_game")}: <strong style="color: var(--success);">${escapeHtml(game)}</strong>` : ""}
           </div>
         </div>
         <div class="pill-group">
           ${profiles.slice(0, 4).map((p) => `
-            <button class="pill ov-prof-btn ${p.id === activePid ? "active" : ""}" data-id="${p.id}">${p.name}</button>
+            <button class="pill ov-prof-btn ${p.id === activePid ? "active" : ""}" data-id="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>
           `).join("")}
         </div>
       </div>
 
       <div class="quick-actions-grid">
-        <button id="qa-mic-mute" class="quick-action-btn ${gAud.mic_muted ? "active" : ""}">
-          <span>Mikrofon</span>
-          <span class="quick-action-sub">${gAud.mic_muted ? "Sessizde · Açmak için tıkla" : "Açık · Susturmak için tıkla"}</span>
+        <button id="qa-mic-mute" class="quick-action-btn ${aud.mic_muted ? "active" : ""}">
+          <span>${t("qa_mic")}</span>
+          <span class="quick-action-sub">${aud.mic_muted ? t("qa_mic_muted") : t("qa_mic_open")}</span>
         </button>
         <button id="qa-night" class="quick-action-btn ${activePid === "night" ? "active" : ""}">
-          <span>Gece Modu</span>
-          <span class="quick-action-sub">G733 ışıklarını kapat</span>
+          <span>${t("qa_night")}</span>
+          <span class="quick-action-sub">${t("qa_night_sub")}</span>
         </button>
         <button id="qa-fps" class="quick-action-btn ${activePid === "fps" ? "active" : ""}">
-          <span>FPS Modu</span>
-          <span class="quick-action-sub">Ayak sesi EQ + Oyun Modu</span>
+          <span>${t("qa_fps")}</span>
+          <span class="quick-action-sub">${t("qa_fps_sub")}</span>
         </button>
-        <button id="qa-winlock" class="quick-action-btn ${kb.win_key_lock ? "active" : ""}">
-          <span>Windows Tuşu Kilidi</span>
-          <span class="quick-action-sub">${kb.win_key_lock ? "Kilitli · Açmak için tıkla" : "Açık · Kilitlemek için tıkla"}</span>
+        <button id="qa-winlock" class="quick-action-btn ${winLocked ? "active" : ""}">
+          <span>${t("qa_winlock")}</span>
+          <span class="quick-action-sub">${winLocked ? t("qa_winlock_on") : t("qa_winlock_off")}</span>
         </button>
       </div>
     </div>
 
-    <!-- 3-Device Live Status Cards with Studio Renders -->
-    <div class="overview-grid">
-      <div class="overview-card" id="ov-card-g733">
-        <div class="overview-thumb">
-          <img data-device-img="logitech-g733" src="${getDeviceAsset("logitech-g733")}" alt="Logitech G733" onerror="this.style.display='none';" />
-        </div>
-        <div class="card-header">
-          <div class="card-title">Logitech G733</div>
-          <span class="badge ${gBat.available ? "green" : ""}">${gBat.available && gBat.percent != null ? `%${gBat.percent}${gBat.charging ? " ⚡" : ""}` : "Beklemede"}</span>
-        </div>
-        <div class="hero-stats">
-          <div class="hero-stat">
-            <span class="hero-stat-label">Ses</span>
-            <span class="hero-stat-val">${gAud.output_volume ?? "—"}%</span>
-          </div>
-          <div class="hero-stat">
-            <span class="hero-stat-label">Mikrofon</span>
-            <span class="hero-stat-val">${gAud.mic_muted ? "Kapalı" : `${gAud.mic_volume ?? 0}%`}</span>
-          </div>
-        </div>
+    <!-- Dynamic Connected Devices Grid -->
+    ${devsSummary.length === 0 ? `
+      <div class="card" style="text-align: center; align-items: center; padding: 24px;">
+        <div class="card-title">${t("no_devices_title")}</div>
+        <p class="muted">${t("no_devices_desc")}</p>
+        <button id="ov-open-disc" class="btn-primary">${t("no_devices_btn")}</button>
       </div>
-
-      <div class="overview-card" id="ov-card-w1">
-        <div class="overview-thumb">
-          <img data-device-img="wraith-w1" src="${getDeviceAsset("wraith-w1")}" alt="Wraith W1 Freestyle" onerror="this.style.display='none';" />
-        </div>
-        <div class="card-header">
-          <div class="card-title">Wraith W1 Freestyle</div>
-          <span class="badge green">${wBat.available && wBat.percent != null ? `%${wBat.percent}` : "8K Wireless"}</span>
-        </div>
-        <div class="hero-stats">
-          <div class="hero-stat">
-            <span class="hero-stat-label">Polling</span>
-            <span class="hero-stat-val">${w.polling_hz ? `${w.polling_hz >= 1000 ? (w.polling_hz / 1000) + "K" : w.polling_hz} Hz` : "—"}</span>
-          </div>
-          <div class="hero-stat">
-            <span class="hero-stat-label">DPI</span>
-            <span class="hero-stat-val">${w.active_dpi ?? "—"}</span>
-          </div>
-        </div>
+    ` : `
+      <div class="overview-grid">
+        ${devsSummary.map((d) => {
+          const b = d.battery || {};
+          const badgeText = b.available && b.percent != null
+            ? `%${b.percent}${b.charging ? " ⚡" : ""}`
+            : (d.id === "logitech-g733" ? t("standby") : t("connected"));
+          const badgeCls = (b.available || d.id !== "logitech-g733") ? "green" : "";
+          return `
+            <div class="overview-card ov-dyn-card" data-dev-id="${escapeHtml(d.id)}">
+              <div class="overview-thumb">
+                <img data-device-img="${escapeHtml(d.id)}" src="${getDeviceAsset(d.id)}" alt="${escapeHtml(d.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" />
+                <span style="display: none; place-items: center; color: var(--muted); transform: scale(1.8);">${categorySvg(d.category)}</span>
+              </div>
+              <div class="card-header">
+                <div class="card-title">${escapeHtml(d.name)}</div>
+                <span class="badge ${badgeCls}">${badgeText}</span>
+              </div>
+              <div class="hero-stats">
+                ${(d.stats || []).map((st) => `
+                  <div class="hero-stat">
+                    <span class="hero-stat-label">${escapeHtml(st.label)}</span>
+                    <span class="hero-stat-val">${escapeHtml(st.value)}</span>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          `;
+        }).join("")}
       </div>
-
-      <div class="overview-card" id="ov-card-kb">
-        <div class="overview-thumb">
-          <img data-device-img="gamepower-kb" src="${getDeviceAsset("gamepower-kb")}" alt="Gamepower Klavye" onerror="this.style.display='none';" />
-        </div>
-        <div class="card-header">
-          <div class="card-title">Gamepower Klavye</div>
-          <span class="badge ${kb.win_key_lock ? "accent" : "green"}">${kb.win_key_lock ? "Oyun Modu" : "Bağlı"}</span>
-        </div>
-        <div class="hero-stats">
-          <div class="hero-stat">
-            <span class="hero-stat-label">Win Kilidi</span>
-            <span class="hero-stat-val">${kb.win_key_lock ? "Kilitli" : "Açık"}</span>
-          </div>
-        </div>
-      </div>
-    </div>
+    `}
   `;
 
-  document.getElementById("ov-card-g733").onclick = () => selectDevice("logitech-g733");
-  document.getElementById("ov-card-w1").onclick = () => selectDevice("wraith-w1");
-  document.getElementById("ov-card-kb").onclick = () => selectDevice("gamepower-kb");
+  const ovDisc = document.getElementById("ov-open-disc");
+  if (ovDisc) ovDisc.onclick = openDiscoveryView;
+
+  panel.querySelectorAll(".ov-dyn-card").forEach((card) => {
+    card.onclick = () => selectDevice(card.dataset.devId);
+  });
 
   panel.querySelectorAll(".ov-prof-btn").forEach((btn) => {
     btn.onclick = async () => {
       const res = await window.pywebview.api.apply_profile(btn.dataset.id);
       if (res.ok) {
-        showToast(`${res.profile.name} uygulandı`);
+        showToast(`${res.profile.name} ✓`);
         await openOverviewView();
       }
     };
   });
 
   document.getElementById("qa-mic-mute").onclick = async () => {
-    const nextMute = !gAud.mic_muted;
-    await window.pywebview.api.g733_set_mic_mute(nextMute);
-    showToast(nextMute ? "Mikrofon susturuldu" : "Mikrofon açıldı");
+    const nextMute = !aud.mic_muted;
+    await window.pywebview.api.set_master_mic_mute(nextMute);
+    showToast(nextMute ? t("mixer_muted") : t("mixer_open"));
     await openOverviewView();
   };
 
   document.getElementById("qa-night").onclick = async () => {
     await window.pywebview.api.apply_profile("night");
-    showToast("Gece Modu aktif");
+    showToast(`${t("qa_night")} ✓`);
     await openOverviewView();
   };
 
   document.getElementById("qa-fps").onclick = async () => {
     await window.pywebview.api.apply_profile("fps");
-    showToast("FPS Modu aktif");
+    showToast(`${t("qa_fps")} ✓`);
     await openOverviewView();
   };
 
   document.getElementById("qa-winlock").onclick = async () => {
-    const next = !kb.win_key_lock;
-    await window.pywebview.api.kb_set_win_key_lock(next);
-    showToast(next ? "Windows tuşu kilitlendi" : "Windows tuşu açıldı");
+    const next = !winLocked;
+    await window.pywebview.api.set_any_win_key_lock(next);
+    showToast(next ? t("qa_winlock_on") : t("qa_winlock_off"));
     await openOverviewView();
   };
-}
-
-/* ============================================================
-   Dedicated Vertical Studio Audio Mixer View
-   ============================================================ */
-async function openMixerView() {
-  activeView = "__mixer__";
-  renderSidebar();
-
-  document.getElementById("active-device-name").textContent = "Ses Mikseri";
-  document.getElementById("active-device-meta").textContent = "Ana çıkış, mikrofon ve aktif uygulamaların dikey stüdyo kontrolü";
-
-  const panel = document.getElementById("device-panel");
-  panel.innerHTML = `<div class="empty-state">Ses kanalları yükleniyor...</div>`;
-
-  let master = { output_volume: 50, output_muted: false, mic_volume: 80, mic_muted: false };
-  let sessions = [];
-  try {
-    [master, sessions] = await Promise.all([
-      window.pywebview.api.get_master_audio(),
-      window.pywebview.api.get_audio_mixer(),
-    ]);
-  } catch (_) {}
-  if (activeView !== "__mixer__") return;
-
-  const outVol = master.output_volume ?? 50;
-  const outMuted = Boolean(master.output_muted);
-  const micVol = master.mic_volume ?? 80;
-  const micMuted = Boolean(master.mic_muted);
-
-  panel.innerHTML = `
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <div class="card-title">Stüdyo Ses Mikseri</div>
-          <div class="muted">Gereksiz arka plan servisleri gizlendi · Yalnızca aktif ses kaynakları gösterilir</div>
-        </div>
-        <button id="btn-mixer-refresh" class="btn-secondary">↻ Kanalları Yenile</button>
-      </div>
-
-      <div class="mixer-console">
-        <!-- Master Output Channel -->
-        <div class="mixer-channel master-channel">
-          <div class="mixer-ch-head">
-            <div class="mixer-ch-name" title="Ana Çıkış">Ana Ses</div>
-            <div class="mixer-ch-tag">Hoparlör</div>
-          </div>
-          <div id="mx-master-out-val" class="mixer-ch-val">${outVol}%</div>
-          <div class="mixer-fader-wrap">
-            <input id="mx-master-out" class="mixer-fader" type="range" min="0" max="100" value="${outVol}" />
-          </div>
-          <button id="mx-master-out-mute" class="mute-btn mixer-ch-mute ${outMuted ? "muted" : ""}">
-            ${outMuted ? "Sessiz" : "Açık"}
-          </button>
-        </div>
-
-        <!-- Master Mic Channel -->
-        <div class="mixer-channel master-channel">
-          <div class="mixer-ch-head">
-            <div class="mixer-ch-name" title="Mikrofon">Mikrofon</div>
-            <div class="mixer-ch-tag">Giriş</div>
-          </div>
-          <div id="mx-master-mic-val" class="mixer-ch-val">${micVol}%</div>
-          <div class="mixer-fader-wrap">
-            <input id="mx-master-mic" class="mixer-fader" type="range" min="0" max="100" value="${micVol}" />
-          </div>
-          <button id="mx-master-mic-mute" class="mute-btn mixer-ch-mute ${micMuted ? "muted" : ""}">
-            ${micMuted ? "Sessiz" : "Açık"}
-          </button>
-        </div>
-
-        <!-- Per-App Vertical Channels -->
-        ${sessions.map((s, idx) => `
-          <div class="mixer-channel">
-            <div class="mixer-ch-head">
-              <div class="mixer-ch-name" title="${s.name}">${s.name}</div>
-              <div class="mixer-ch-tag">Uygulama</div>
-            </div>
-            <div id="mx-app-val-${idx}" class="mixer-ch-val">${s.volume}%</div>
-            <div class="mixer-fader-wrap">
-              <input class="mixer-fader mx-app-fader" data-proc="${s.process}" data-idx="${idx}" type="range" min="0" max="100" value="${s.volume}" />
-            </div>
-            <button class="mute-btn mixer-ch-mute mx-app-mute ${s.muted ? "muted" : ""}" data-proc="${s.process}" data-muted="${s.muted ? "1" : "0"}">
-              ${s.muted ? "Sessiz" : "Açık"}
-            </button>
-          </div>
-        `).join("")}
-      </div>
-
-      ${sessions.length === 0 ? `<div class="muted" style="font-size: 12px;">Şu an aktif ses çıkaran ek bir uygulama yok (Spotify, Discord, tarayıcı veya oyun açıldığında burada yeni kanal olarak belirir).</div>` : ""}
-    </div>
-  `;
-
-  document.getElementById("btn-mixer-refresh").onclick = openMixerView;
-
-  let mOutMuted = outMuted;
-  let mMicMuted = micMuted;
-
-  document.getElementById("mx-master-out").oninput = (e) => {
-    document.getElementById("mx-master-out-val").textContent = `${e.target.value}%`;
-  };
-  document.getElementById("mx-master-out").onchange = (e) => {
-    window.pywebview.api.set_master_volume(Number(e.target.value));
-  };
-  document.getElementById("mx-master-out-mute").onclick = async (e) => {
-    mOutMuted = !mOutMuted;
-    await window.pywebview.api.set_master_mute(mOutMuted);
-    e.target.classList.toggle("muted", mOutMuted);
-    e.target.textContent = mOutMuted ? "Sessiz" : "Açık";
-  };
-
-  document.getElementById("mx-master-mic").oninput = (e) => {
-    document.getElementById("mx-master-mic-val").textContent = `${e.target.value}%`;
-  };
-  document.getElementById("mx-master-mic").onchange = (e) => {
-    window.pywebview.api.set_master_mic_volume(Number(e.target.value));
-  };
-  document.getElementById("mx-master-mic-mute").onclick = async (e) => {
-    mMicMuted = !mMicMuted;
-    await window.pywebview.api.set_master_mic_mute(mMicMuted);
-    e.target.classList.toggle("muted", mMicMuted);
-    e.target.textContent = mMicMuted ? "Sessiz" : "Açık";
-  };
-
-  panel.querySelectorAll(".mx-app-fader").forEach((sl) => {
-    sl.oninput = (e) => {
-      document.getElementById(`mx-app-val-${e.target.dataset.idx}`).textContent = `${e.target.value}%`;
-    };
-    sl.onchange = (e) => {
-      window.pywebview.api.set_app_volume(e.target.dataset.proc, Number(e.target.value));
-    };
-  });
-
-  panel.querySelectorAll(".mx-app-mute").forEach((b) => {
-    b.onclick = async () => {
-      const next = b.dataset.muted !== "1";
-      await window.pywebview.api.set_app_mute(b.dataset.proc, next);
-      b.dataset.muted = next ? "1" : "0";
-      b.classList.toggle("muted", next);
-      b.textContent = next ? "Sessiz" : "Açık";
-    };
-  });
 }
 
 /* ============================================================
@@ -2031,247 +1881,6 @@ function renderFamilyMousePanel(panel, dev, state) {
   document.getElementById("fm-epp").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "epp", e.target.checked);
 }
 
-const MACRO_TRIGGER_LABELS = {
-  mouse_x1: "Yan Geri Tuş (Mouse 4)",
-  mouse_x2: "Yan İleri Tuş (Mouse 5)",
-  mouse_middle: "Orta Tuş (Tekerlek)",
-};
-
-const MACRO_TEMPLATES = {
-  double_click: {
-    name: "Hızlı Çift Tık",
-    steps: [
-      { type: "click", value: "left" },
-      { type: "delay", value: 40 },
-      { type: "click", value: "left" },
-    ],
-  },
-  copy_paste: {
-    name: "Kopyala (Ctrl+C)",
-    steps: [{ type: "key", value: "CTRL+C" }],
-  },
-  paste: {
-    name: "Yapıştır (Ctrl+V)",
-    steps: [{ type: "key", value: "CTRL+V" }],
-  },
-  discord_mute: {
-    name: "Discord Sustur",
-    steps: [{ type: "key", value: "CTRL+SHIFT+M" }],
-  },
-};
-
-function formatMacroSteps(steps) {
-  return (steps || [])
-    .map((s) => {
-      if (s.type === "delay") return `${s.value}ms`;
-      if (s.type === "click") return s.value === "right" ? "Sağ Tık" : s.value === "middle" ? "Orta Tık" : "Sol Tık";
-      return String(s.value || "").toUpperCase();
-    })
-    .join(" → ");
-}
-
-async function mountMouseMacroStudio(containerId) {
-  const root = document.getElementById(containerId);
-  if (!root) return;
-
-  let macros = [];
-  try {
-    macros = await window.pywebview.api.get_macros();
-  } catch (_) {}
-
-  let draftSteps = [
-    { type: "click", value: "left" },
-    { type: "delay", value: 45 },
-    { type: "click", value: "left" },
-  ];
-
-  function render() {
-    root.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <div class="card-title">Mouse Makro Stüdyosu</div>
-            <div class="muted">Yan tuşlara (Mouse 4 / 5) veya orta tuşa özel tuş, tıklama ve gecikme dizileri ata</div>
-          </div>
-          <span class="badge accent">${macros.filter((m) => m.enabled).length} Aktif</span>
-        </div>
-
-        ${macros.length === 0 ? `<div class="muted">Henüz kayıtlı makro yok. Aşağıdan ilk makronu oluşturabilirsin.</div>` : `
-          <div style="display: flex; flex-direction: column; gap: 8px;">
-            ${macros.map((m) => `
-              <div class="sub-box" style="flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; border-color: ${m.enabled ? "var(--accent-border)" : "var(--border)"};">
-                <div style="min-width: 0; flex: 1;">
-                  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                    <strong style="font-size: 13px;">${escapeHtml(m.name)}</strong>
-                    <span class="badge">${MACRO_TRIGGER_LABELS[m.trigger] || m.trigger}</span>
-                    ${m.repeat > 1 ? `<span class="badge">${m.repeat}x</span>` : ""}
-                  </div>
-                  <div class="muted" style="font-size: 11.5px; margin-top: 3px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                    ${escapeHtml(formatMacroSteps(m.steps))}
-                  </div>
-                </div>
-                <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
-                  <button class="btn-ghost mc-test-btn" data-id="${escapeHtml(m.id)}" style="padding: 4px 9px;">Test</button>
-                  <button class="btn-ghost mc-del-btn" data-id="${escapeHtml(m.id)}" style="padding: 4px 9px;">Sil</button>
-                  ${renderToggle(`mc-tog-${escapeHtml(m.id)}`, Boolean(m.enabled))}
-                </div>
-              </div>
-            `).join("")}
-          </div>
-        `}
-
-        <hr class="divider" />
-
-        <div style="display: flex; flex-direction: column; gap: 10px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-            <strong style="font-size: 12.5px;">Yeni Makro Oluştur</strong>
-            <div class="pill-group">
-              <button class="pill mc-tpl-btn" data-tpl="double_click">Çift Tık</button>
-              <button class="pill mc-tpl-btn" data-tpl="copy_paste">Ctrl+C</button>
-              <button class="pill mc-tpl-btn" data-tpl="paste">Ctrl+V</button>
-              <button class="pill mc-tpl-btn" data-tpl="discord_mute">Discord Sustur</button>
-            </div>
-          </div>
-
-          <div class="grid-2" style="gap: 8px;">
-            <input id="${containerId}-name" class="field-input" type="text" placeholder="Makro adı (Örn: Hızlı Silah Değiştir)" />
-            <div style="display: flex; gap: 8px;">
-              <select id="${containerId}-trigger" class="field-input" style="flex: 1;">
-                <option value="mouse_x2">Yan İleri Tuş (Mouse 5)</option>
-                <option value="mouse_x1">Yan Geri Tuş (Mouse 4)</option>
-                <option value="mouse_middle">Orta Tuş (Tekerlek)</option>
-              </select>
-              <select id="${containerId}-repeat" class="field-input" style="width: 78px;">
-                <option value="1">1x</option>
-                <option value="2">2x</option>
-                <option value="3">3x</option>
-                <option value="5">5x</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="sub-box" style="gap: 8px;">
-            <div class="control-label">
-              <span>Adımlar</span>
-              <button id="${containerId}-clear-steps" class="btn-ghost" style="padding: 2px 8px; font-size: 11px;">Temizle</button>
-            </div>
-            <div id="${containerId}-steps-view" style="font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary);">
-              ${draftSteps.length ? escapeHtml(formatMacroSteps(draftSteps)) : "Henüz adım eklenmedi"}
-            </div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-              <input id="${containerId}-key-inp" class="field-input" style="width: 150px;" type="text" placeholder="Tuş (örn: CTRL+C, R)" />
-              <button id="${containerId}-add-key" class="btn-secondary">+ Tuş</button>
-              <button id="${containerId}-add-lclick" class="btn-secondary">+ Sol Tık</button>
-              <button id="${containerId}-add-rclick" class="btn-secondary">+ Sağ Tık</button>
-              <button id="${containerId}-add-delay" class="btn-secondary">+ 50ms Bekle</button>
-            </div>
-          </div>
-
-          <button id="${containerId}-save" class="btn-primary">Makroyu Kaydet & Aktif Et</button>
-        </div>
-      </div>
-    `;
-
-    // Wire toggles, tests, deletes
-    macros.forEach((m) => {
-      const tog = document.getElementById(`mc-tog-${m.id}`);
-      if (tog) {
-        tog.onchange = async (e) => {
-          const res = await window.pywebview.api.toggle_macro(m.id, e.target.checked);
-          if (res.ok) {
-            macros = res.macros;
-            render();
-            showToast(e.target.checked ? `'${m.name}' aktif edildi` : `'${m.name}' kapatıldı`);
-          }
-        };
-      }
-    });
-
-    root.querySelectorAll(".mc-test-btn").forEach((btn) => {
-      btn.onclick = async () => {
-        const res = await window.pywebview.api.test_macro(btn.dataset.id);
-        showToast(res.ok ? "Makro test edildi!" : (res.error || "Test hatası"));
-      };
-    });
-
-    root.querySelectorAll(".mc-del-btn").forEach((btn) => {
-      btn.onclick = async () => {
-        const res = await window.pywebview.api.delete_macro(btn.dataset.id);
-        if (res.ok) {
-          macros = res.macros;
-          render();
-          showToast("Makro silindi");
-        }
-      };
-    });
-
-    // Wire templates
-    root.querySelectorAll(".mc-tpl-btn").forEach((btn) => {
-      btn.onclick = () => {
-        const tpl = MACRO_TEMPLATES[btn.dataset.tpl];
-        if (!tpl) return;
-        document.getElementById(`${containerId}-name`).value = tpl.name;
-        draftSteps = tpl.steps.map((s) => ({ ...s }));
-        document.getElementById(`${containerId}-steps-view`).textContent = formatMacroSteps(draftSteps);
-      };
-    });
-
-    const updateStepsLabel = () => {
-      document.getElementById(`${containerId}-steps-view`).textContent = draftSteps.length
-        ? formatMacroSteps(draftSteps)
-        : "Henüz adım eklenmedi";
-    };
-
-    document.getElementById(`${containerId}-clear-steps`).onclick = () => {
-      draftSteps = [];
-      updateStepsLabel();
-    };
-    document.getElementById(`${containerId}-add-key`).onclick = () => {
-      const inp = document.getElementById(`${containerId}-key-inp`);
-      const val = inp.value.trim().toUpperCase();
-      if (!val) return;
-      draftSteps.push({ type: "key", value: val });
-      inp.value = "";
-      updateStepsLabel();
-    };
-    document.getElementById(`${containerId}-add-lclick`).onclick = () => {
-      draftSteps.push({ type: "click", value: "left" });
-      updateStepsLabel();
-    };
-    document.getElementById(`${containerId}-add-rclick`).onclick = () => {
-      draftSteps.push({ type: "click", value: "right" });
-      updateStepsLabel();
-    };
-    document.getElementById(`${containerId}-add-delay`).onclick = () => {
-      draftSteps.push({ type: "delay", value: 50 });
-      updateStepsLabel();
-    };
-
-    document.getElementById(`${containerId}-save`).onclick = async () => {
-      const name = document.getElementById(`${containerId}-name`).value.trim();
-      const trigger = document.getElementById(`${containerId}-trigger`).value;
-      const repeat = Number(document.getElementById(`${containerId}-repeat`).value);
-      const res = await window.pywebview.api.save_macro({
-        name,
-        trigger,
-        repeat,
-        enabled: true,
-        block_original: true,
-        steps: draftSteps,
-      });
-      if (res.ok) {
-        macros = res.macros;
-        render();
-        showToast(`'${res.macro.name}' kaydedildi ve atandı!`);
-      } else {
-        showToast(res.error || "Makro kaydedilemedi");
-      }
-    };
-  }
-
-  render();
-}
-
 function renderGamepadPanel(panel, dev, state) {
   const bat = state.battery || {};
   const pct = bat.available && bat.percent != null ? bat.percent : null;
@@ -2543,8 +2152,8 @@ async function openSettingsView() {
   activeView = "__settings__";
   renderSidebar();
 
-  document.getElementById("active-device-name").textContent = "Ayarlar & Tema";
-  document.getElementById("active-device-meta").textContent = "Görünüm, renk teması, başlangıç ve otomasyon ayarları";
+  document.getElementById("active-device-name").textContent = t("settings_title");
+  document.getElementById("active-device-meta").textContent = t("settings_sub");
 
   const panel = document.getElementById("device-panel");
   const cfg = await window.pywebview.api.get_settings();
@@ -2554,18 +2163,45 @@ async function openSettingsView() {
   const threshold = Number(appCfg.low_battery_threshold ?? 15);
   const theme = appCfg.theme || currentTheme;
   const accent = appCfg.accent || currentAccent;
+  const lang = appCfg.language || window.currentLang || "tr";
 
   panel.innerHTML = `
+    <!-- Language & Version Bar -->
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">${t("settings_lang_title")}</div>
+            <div class="muted">${t("settings_lang_sub")}</div>
+          </div>
+          <div class="pill-group">
+            <button class="pill lang-btn ${lang === "tr" ? "active" : ""}" data-lang="tr">🇹🇷 Türkçe</button>
+            <button class="pill lang-btn ${lang === "en" ? "active" : ""}" data-lang="en">🇬🇧 English</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">${t("settings_update_title")}</div>
+            <div id="lbl-manual-upd-status" class="muted">Perixis v${catInfo.app_version || "1.6.0"}</div>
+          </div>
+          <button id="btn-manual-check-upd" class="btn-secondary">${t("settings_update_btn")}</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Appearance & Theme Card -->
     <div class="card">
       <div class="card-header">
         <div>
-          <div class="card-title">Görünüm & Tema</div>
-          <div class="muted">Varsayılan olarak koyuda saf siyah, açıkta saf beyaz kullanılır; her renk iki temayla da uyumludur.</div>
+          <div class="card-title">${lang === "en" ? "Appearance & Theme" : "Görünüm & Tema"}</div>
+          <div class="muted">${lang === "en" ? "Pure OLED black in dark mode, crisp white in light mode; works with all 7 accents." : "Varsayılan olarak koyuda saf siyah, açıkta saf beyaz kullanılır; her renk iki temayla da uyumludur."}</div>
         </div>
         <div class="pill-group">
-          <button class="pill theme-mode-btn ${theme === "dark" ? "active" : ""}" data-theme="dark">Koyu Tema</button>
-          <button class="pill theme-mode-btn ${theme === "light" ? "active" : ""}" data-theme="light">Açık Tema</button>
+          <button class="pill theme-mode-btn ${theme === "dark" ? "active" : ""}" data-theme="dark">${t("dark_theme")}</button>
+          <button class="pill theme-mode-btn ${theme === "light" ? "active" : ""}" data-theme="light">${t("light_theme")}</button>
         </div>
       </div>
 
@@ -2722,6 +2358,38 @@ async function openSettingsView() {
       showToast(`Perixis en güncel sürümde (v${res.current_version})`);
     }
   };
+
+  panel.querySelectorAll(".lang-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const nextLang = btn.dataset.lang;
+      applyLanguageToStaticDom(nextLang);
+      await window.pywebview.api.set_app_setting("language", nextLang);
+      renderSidebar();
+      await openSettingsView();
+      showToast(nextLang === "en" ? "Language: English" : "Dil: Türkçe");
+    };
+  });
+
+  const btnManualUpd = document.getElementById("btn-manual-check-upd");
+  if (btnManualUpd) {
+    btnManualUpd.onclick = async () => {
+      const stEl = document.getElementById("lbl-manual-upd-status");
+      btnManualUpd.disabled = true;
+      if (stEl) stEl.textContent = t("settings_checking");
+      const res = await window.pywebview.api.check_app_update(null);
+      btnManualUpd.disabled = false;
+      if (res && res.ok && res.update_available) {
+        showSidebarUpdateButton(res);
+        if (stEl) stEl.textContent = `v${res.latest_version} hazır!`;
+        showToast(`v${res.latest_version} mevcut!`);
+      } else if (res && res.ok) {
+        if (stEl) stEl.textContent = `${t("settings_up_to_date")} (v${res.current_version})`;
+        showToast(t("settings_up_to_date"));
+      } else {
+        if (stEl) stEl.textContent = (res && res.error) || "Kontrol edilemedi";
+      }
+    };
+  }
 
   document.getElementById("chk-hotkeys").onchange = async (e) => {
     await window.pywebview.api.set_app_setting("hotkeys_enabled", e.target.checked);

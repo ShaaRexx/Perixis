@@ -1,0 +1,40 @@
+name: Yeni Cihaz Desteği / New Device Request
+description: Perixis'in otomatik tanımadığı bir kulaklık, mouse, klavye veya gamepad için destek isteyin
+title: "[Cihaz İsteği] Marka Model"
+labels: ["device-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Perixis içinde **Cihaz Keşfi & Manuel Ekle** sekmesinden cihazının **HID Raporu Kopyala** butonuna basıp aşağıya yapıştırman yeterli — böylece çok hızlı destek ekleyebiliriz!
+  - type: input
+    id: device_name
+    attributes:
+      label: Cihaz Marka ve Modeli / Device Brand & Model
+      placeholder: "Örn: Wraith W75 / SteelSeries Arctis Nova 7 / ATK X1"
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Kategori / Category
+      options:
+        - Kulaklık / Headset
+        - Mouse
+        - Klavye / Keyboard
+        - Gamepad
+        - Diğer / Other
+    validations:
+      required: true
+  - type: textarea
+    id: hid_report
+    attributes:
+      label: HID Geliştirici Raporu (Opsiyonel ama çok yardımcı) / HID Report
+      description: Perixis → Cihaz Keşfi → "HID Raporu Kopyala" butonundan aldığın metni buraya yapıştırabilirsin.
+      placeholder: '{ "vid": "0x...", "pid": "0x...", ... }'
+      render: json
+  - type: textarea
+    id: notes
+    attributes:
+      label: İstediğin Özellikler / Requested Features
+      placeholder: "Örn: Pil yüzdesi, DPI, RGB ışık kontrolü..."

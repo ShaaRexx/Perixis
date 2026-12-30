@@ -7,8 +7,12 @@ from typing import Any
 
 from core.config_manager import ConfigManager
 from core.scanner import DeviceManager
+from devices.compx_mouse import CompxMouse
 from devices.generic_keyboard import GamepowerKeyboard
+from devices.generic_usb import GenericUSBDevice
+from devices.headset_family import UniversalHeadset
 from devices.logitech_g733 import LogitechG733
+from devices.logitech_mouse import LogitechGMouse
 from devices.wraith_w1 import WraithW1
 
 
@@ -50,23 +54,45 @@ class ProfileEngine:
                 self.config.set_g733_sidetone(int(g733_cfg["sidetone"]))
             applied.append("Logitech G733")
 
-        # 2. Wraith W1
-        w1_cfg = profile.get("w1")
-        w1 = self.manager.get("wraith-w1")
-        if isinstance(w1, WraithW1) and isinstance(w1_cfg, dict):
-            if w1_cfg.get("polling_hz") is not None:
-                w1.set_polling_rate(int(w1_cfg["polling_hz"]))
-            if w1_cfg.get("dpi_slot") is not None:
-                w1.switch_dpi_slot(int(w1_cfg["dpi_slot"]))
-            applied.append("Wraith W1")
+        # 1b. Other wireless headsets (SteelSeries/HyperX/Corsair/Razer)
+        if isinstance(g733_cfg, dict) and "sidetone" in g733_cfg:
+            for dev in self.manager.devices.values():
+                if isinstance(dev, UniversalHeadset):
+                    try:
+                        dev.set_sidetone(int(g733_cfg["sidetone"]))
+                        applied.append(dev.get_info().name)
+                    except Exception:
+                        pass
 
-        # 3. Gamepower Keyboard (Win-Key Lock)
+        # 2. All connected mice (Wraith W1, Logitech G, Compx/WebHID)
+        w1_cfg = profile.get("w1")
+        if isinstance(w1_cfg, dict):
+            for dev in self.manager.devices.values():
+                if isinstance(dev, WraithW1):
+                    if w1_cfg.get("polling_hz") is not None:
+                        dev.set_polling_rate(int(w1_cfg["polling_hz"]))
+                    if w1_cfg.get("dpi_slot") is not None:
+                        dev.switch_dpi_slot(int(w1_cfg["dpi_slot"]))
+                    applied.append(dev.get_info().name)
+                elif isinstance(dev, (LogitechGMouse, CompxMouse)):
+                    if w1_cfg.get("polling_hz") is not None:
+                        try:
+                            dev.set_polling_rate(int(w1_cfg["polling_hz"]))
+                            applied.append(dev.get_info().name)
+                        except Exception:
+                            pass
+
+        # 3. All connected keyboards (Gamepower + Generic USB Keyboards)
         kb_cfg = profile.get("keyboard")
-        kb = self.manager.get("gamepower-kb")
-        if isinstance(kb, GamepowerKeyboard) and isinstance(kb_cfg, dict):
-            if "win_key_lock" in kb_cfg:
-                kb.set_win_key_lock(bool(kb_cfg["win_key_lock"]))
-            applied.append("Gamepower Klavye")
+        if isinstance(kb_cfg, dict) and "win_key_lock" in kb_cfg:
+            lock_val = bool(kb_cfg["win_key_lock"])
+            for dev in self.manager.devices.values():
+                if isinstance(dev, GamepowerKeyboard):
+                    dev.set_win_key_lock(lock_val)
+                    applied.append(dev.get_info().name)
+                elif isinstance(dev, GenericUSBDevice) and dev.category == "keyboard":
+                    dev.set_win_key_lock(lock_val)
+                    applied.append(dev.get_info().name)
 
         self.config.set_app_setting("active_profile_id", profile_id)
         return {"ok": True, "profile": profile, "applied": applied}

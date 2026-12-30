@@ -1,0 +1,54 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run automated tests before building
+        run: python -m unittest discover -s tests -v
+
+      - name: Build Perixis.exe & Perixis-Windows.zip
+        shell: pwsh
+        run: |
+          python -c "from PIL import Image; img=Image.open('ui/assets/perixis_logo.png').convert('RGBA'); img.save('ui/assets/perixis.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+          python -m PyInstaller --noconfirm --clean --windowed --name Perixis --icon "ui/assets/perixis.ico" --add-data "ui;ui" --add-data "devices/catalog.json;devices" --collect-all webview --collect-all hid --collect-all pycaw --collect-all comtypes --hidden-import pystray._win32 main.py
+          Compress-Archive -Path "dist\Perixis\*" -DestinationPath "dist\Perixis-Windows.zip" -Force
+          $hash = (Get-FileHash "dist\Perixis-Windows.zip" -Algorithm SHA256).Hash
+          "SHA256=$hash" >> $env:GITHUB_ENV
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Perixis-Windows.zip
+          body: |
+            ### Nasıl Kullanılır? / How to Use
+            1. Aşağıdaki **Perixis-Windows.zip** dosyasını indir / Download **Perixis-Windows.zip** below.
+            2. Bir klasöre çıkar ve **Perixis.exe**'yi çalıştır / Extract and run **Perixis.exe**.
+
+            **SHA-256 Doğrulama Kodu / Checksum:**
+            ```
+            ${{ env.SHA256 }}
+            ```
+
+            > İlk açılışta Windows SmartScreen uyarısı çıkarsa **Ek bilgi → Yine de çalıştır** diyebilirsin.

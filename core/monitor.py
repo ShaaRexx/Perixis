@@ -1,4 +1,4 @@
-"""Background monitor for live battery tracking, auto-reapply, and automatic game profile switching."""
+"""Background monitor for live multi-device battery tracking, auto-reapply, and automatic game profile switching."""
 from __future__ import annotations
 
 import threading
@@ -10,12 +10,16 @@ import psutil
 from core.config_manager import ConfigManager
 from core.profiles import ProfileEngine
 from core.scanner import DeviceManager
+from devices.compx_mouse import CompxMouse
+from devices.gamepad_family import UniversalGamepad
+from devices.headset_family import UniversalHeadset
 from devices.logitech_g733 import LogitechG733
+from devices.logitech_mouse import LogitechGMouse
 from devices.wraith_w1 import WraithW1
 
 
 class BackgroundMonitor:
-    """Polls G733 battery/power state and watches running games for auto-profile switching."""
+    """Polls battery/power state for all wireless peripherals and watches running games for auto-profile switching."""
 
     def __init__(
         self,
@@ -24,7 +28,7 @@ class BackgroundMonitor:
         profiles: ProfileEngine,
         on_tray_update: Callable[[str], None] | None = None,
         on_notify: Callable[[str, str], None] | None = None,
-        on_batteries_update: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
+        on_batteries_update: Callable[[list[dict[str, Any]]], None] | None = None,
         battery_interval_sec: int = 25,
         game_interval_sec: int = 5,
     ):
@@ -39,9 +43,9 @@ class BackgroundMonitor:
 
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
-        self._was_powered_on = False
-        self._low_battery_notified = False
-        self.latest_battery: dict[str, Any] = {}
+        self._was_g733_on = False
+        self._low_battery_notified: set[str] = set()
+        self.latest_batteries: list[dict[str, Any]] = []
 
         # Auto game profile tracking
         self._auto_switched_profile: str | None = None
@@ -73,78 +77,92 @@ class BackgroundMonitor:
         return dev.apply_saved_config(cfg)
 
     def _poll_battery_once(self, is_first_run: bool = False) -> None:
-        dev = self.manager.get("logitech-g733")
-        if not isinstance(dev, LogitechG733):
-            if self.on_tray_update:
-                self.on_tray_update("Perixis — G733 bağlı değil")
-            self._was_powered_on = False
-            return
+        app_cfg = self.config.get_all()["app"]
+        threshold = int(app_cfg.get("low_battery_threshold", 15))
+        batteries: list[dict[str, Any]] = []
+        tooltip_parts: list[str] = []
 
-        try:
-            bat = dev.get_battery()
-        except Exception:
-            bat = {"available": False, "percent": None, "charging": False}
+        for dev_id, dev in list(self.manager.devices.items()):
+            info = dev.get_info()
+            bat: dict[str, Any] = {"available": False, "percent": None, "charging": False}
 
-        self.latest_battery = bat
-        powered_on = bool(bat.get("available"))
-        pct = bat.get("percent")
-        charging = bool(bat.get("charging"))
+            try:
+                if isinstance(dev, LogitechG733):
+                    bat = dev.get_battery()
+                    powered_on = bool(bat.get("available"))
+                    if powered_on and (not self._was_g733_on or is_first_run):
+                        if app_cfg.get("auto_reapply", True):
+                            if not is_first_run:
+                                time.sleep(1.5)
+                            try:
+                                self.apply_g733_saved_settings()
+                            except Exception as exc:
+                                print(f"[BackgroundMonitor] Auto-reapply failed: {exc}")
+                    self._was_g733_on = powered_on
+                elif isinstance(dev, WraithW1):
+                    st = dev.read_status_report()
+                    bat = {
+                        "available": bool(st.get("battery_available")),
+                        "percent": st.get("battery_percent"),
+                        "charging": bool(st.get("charging")),
+                    }
+                elif isinstance(dev, (UniversalHeadset, LogitechGMouse, CompxMouse, UniversalGamepad)):
+                    st = dev.get_state()
+                    if isinstance(st.get("battery"), dict):
+                        bat = st["battery"]
+                else:
+                    continue
+            except Exception:
+                continue
+
+            pct = bat.get("percent")
+            avail = bool(bat.get("available")) and pct is not None
+            charging = bool(bat.get("charging"))
+
+            batteries.append(
+                {
+                    "id": dev_id,
+                    "name": info.name,
+                    "available": avail,
+                    "percent": pct if avail else None,
+                    "charging": charging,
+                }
+            )
+
+            short_name = info.name.replace("Logitech ", "").replace(" Freestyle", "")
+            if avail:
+                suffix = " ⚡" if charging else ""
+                tooltip_parts.append(f"{short_name}: %{pct}{suffix}")
+                # Low battery check per device
+                if charging or pct > threshold + 5:
+                    self._low_battery_notified.discard(dev_id)
+                elif pct <= threshold and not charging and dev_id not in self._low_battery_notified:
+                    self._low_battery_notified.add(dev_id)
+                    if self.on_notify:
+                        self.on_notify(
+                            f"{info.name} Düşük Pil",
+                            f"Pil %{pct} seviyesine düştü. Şarja takmanız önerilir.",
+                        )
+
+        self.latest_batteries = batteries
 
         if self.on_tray_update:
-            parts: list[str] = []
-            if powered_on and pct is not None:
-                suffix = " (Şarj)" if charging else ""
-                parts.append(f"G733: %{pct}{suffix}")
+            if tooltip_parts:
+                self.on_tray_update("Perixis — " + " · ".join(tooltip_parts))
             else:
-                parts.append("G733: Kapalı")
+                self.on_tray_update("Perixis — Ekipman Kontrol Merkezi")
 
-            w1 = self.manager.get("wraith-w1")
-            w1_st: dict[str, Any] = {}
-            if isinstance(w1, WraithW1):
-                w1_st = w1.read_status_report()
-                if w1_st.get("battery_available") and w1_st.get("battery_percent") is not None:
-                    w1_chg = " (Şarj)" if w1_st.get("charging") else ""
-                    parts.append(f"W1: %{w1_st['battery_percent']}{w1_chg}")
-
-            self.on_tray_update("Perixis — " + " · ".join(parts))
-
-            if self.on_batteries_update:
-                try:
-                    self.on_batteries_update(bat, w1_st)
-                except Exception:
-                    pass
-
-        app_cfg = self.config.get_all()["app"]
-
-        if powered_on and (not self._was_powered_on or is_first_run):
-            if app_cfg.get("auto_reapply", True):
-                if not is_first_run:
-                    time.sleep(1.5)
-                try:
-                    self.apply_g733_saved_settings()
-                except Exception as exc:
-                    print(f"[BackgroundMonitor] Auto-reapply failed: {exc}")
-
-        self._was_powered_on = powered_on
-
-        threshold = int(app_cfg.get("low_battery_threshold", 15))
-        if powered_on and pct is not None:
-            if charging or pct > threshold + 5:
-                self._low_battery_notified = False
-            elif pct <= threshold and not charging and not self._low_battery_notified:
-                self._low_battery_notified = True
-                if self.on_notify:
-                    self.on_notify(
-                        "Logitech G733 Düşük Pil",
-                        f"Kulaklık pili %{pct} seviyesine düştü. Şarja takmanız önerilir.",
-                    )
+        if self.on_batteries_update:
+            try:
+                self.on_batteries_update(batteries)
+            except Exception:
+                pass
 
     def _poll_games_once(self) -> None:
         cfg = self.config.get_all()
         if not cfg["app"].get("auto_game_profiles", True):
             return
 
-        # Build lowercase trigger map: exe_name -> profile
         trigger_map: dict[str, dict[str, Any]] = {}
         for p in cfg.get("profiles", []):
             for exe in p.get("exe_triggers", []):
@@ -168,7 +186,6 @@ class BackgroundMonitor:
         if matched_profile is not None:
             pid = matched_profile["id"]
             if self._auto_switched_profile != pid:
-                # Remember previous profile so we can restore when the game exits
                 if self._auto_switched_profile is None:
                     self._previous_profile_id = cfg["app"].get("active_profile_id", "default")
                 self._auto_switched_profile = pid
@@ -180,7 +197,6 @@ class BackgroundMonitor:
                         f"'{matched_profile['name']}' profili otomatik uygulandı.",
                     )
         else:
-            # Game closed -> revert to previous profile
             if self._auto_switched_profile is not None:
                 restore_id = self._previous_profile_id or "default"
                 self._auto_switched_profile = None

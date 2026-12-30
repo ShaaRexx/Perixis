@@ -103,20 +103,16 @@
       <button id="fly-close" class="icon-btn" style="width: 28px; height: 28px;" title="Kapat">✕</button>
     </div>
 
-    <div class="fly-bat-grid">
+    <div id="fly-devices" class="fly-bat-grid">
       <div class="fly-bat-card">
-        <span class="fly-bat-name">Logitech G733</span>
-        <span id="fly-g733-bat" class="fly-bat-val">--</span>
-      </div>
-      <div class="fly-bat-card">
-        <span class="fly-bat-name">Wraith W1</span>
-        <span id="fly-w1-bat" class="fly-bat-val">--</span>
+        <span class="fly-bat-name">Perixis</span>
+        <span class="fly-bat-val">...</span>
       </div>
     </div>
 
     <div class="control-row">
       <div class="control-label">
-        <span>Hoparlör Sesi</span>
+        <span id="fly-lbl-vol">Hoparlör Sesi</span>
         <strong id="fly-vol-lbl" class="tabular">50%</strong>
       </div>
       <input id="fly-vol" type="range" min="0" max="100" value="50" />
@@ -127,7 +123,7 @@
       <button id="fly-win-btn" class="btn-secondary">🎮 Win Kilidi</button>
     </div>
 
-    <div class="fly-section-lbl">HIZLI PROFİLLER</div>
+    <div id="fly-lbl-profs" class="fly-section-lbl">HIZLI PROFİLLER</div>
     <div id="fly-profiles" class="fly-prof-grid"></div>
 
     <div class="fly-footer">
@@ -138,38 +134,56 @@
   <script>
     let micMuted = false;
     let winLocked = false;
+    let lang = "tr";
 
     async function refreshFlyout() {
       try {
         const cfg = await window.pywebview.api.get_settings();
         const app = cfg.app || {};
+        lang = app.language === "en" ? "en" : "tr";
+        const isEn = lang === "en";
         document.documentElement.setAttribute("data-theme", app.theme || "dark");
         document.documentElement.setAttribute("data-accent", app.accent || "neutral");
 
+        document.getElementById("fly-lbl-vol").textContent = isEn ? "Master Volume" : "Hoparlör Sesi";
+        document.getElementById("fly-lbl-profs").textContent = isEn ? "QUICK PROFILES" : "HIZLI PROFİLLER";
+        document.getElementById("fly-open-main").textContent = isEn ? "Open Perixis" : "Perixis'i Aç";
+
         const ov = await window.pywebview.api.get_overview_state();
-        const gBat = (ov.g733 && ov.g733.battery) || {};
-        const gAud = (ov.g733 && ov.g733.audio) || {};
-        const wBat = (ov.w1 && ov.w1.battery) || {};
-        const kb = ov.keyboard || {};
+        const devs = ov.devices_summary || [];
+        const aud = ov.master_audio || {};
 
-        document.getElementById("fly-g733-bat").textContent =
-          gBat.available && gBat.percent != null ? `%${gBat.percent}${gBat.charging ? " ⚡" : ""}` : "Kapalı";
-        document.getElementById("fly-w1-bat").textContent =
-          wBat.available && wBat.percent != null ? `%${wBat.percent}${wBat.charging ? " ⚡" : ""}` : "8K Bağlı";
+        const devEl = document.getElementById("fly-devices");
+        if (!devs.length) {
+          devEl.innerHTML = `<div class="fly-bat-card" style="grid-column: span 2;"><span class="fly-bat-name">${isEn ? "No devices detected" : "Bağlı cihaz yok"}</span><span class="fly-bat-val" style="font-size: 13px; color: var(--muted);">${isEn ? "Open Perixis to scan" : "Taramak için aç"}</span></div>`;
+        } else {
+          devEl.innerHTML = devs.slice(0, 4).map((d) => {
+            const b = d.battery || {};
+            const val = b.available && b.percent != null
+              ? `%${b.percent}${b.charging ? " ⚡" : ""}`
+              : (d.stats && d.stats[0] ? d.stats[0].value : (isEn ? "Connected" : "Bağlı"));
+            return `
+              <div class="fly-bat-card">
+                <span class="fly-bat-name">${d.name}</span>
+                <span class="fly-bat-val">${val}</span>
+              </div>
+            `;
+          }).join("");
+        }
 
-        const vol = gAud.output_volume ?? 50;
+        const vol = aud.output_volume ?? 50;
         document.getElementById("fly-vol").value = vol;
         document.getElementById("fly-vol-lbl").textContent = `${vol}%`;
 
-        micMuted = Boolean(gAud.mic_muted);
-        winLocked = Boolean(kb.win_key_lock);
+        micMuted = Boolean(aud.mic_muted);
+        winLocked = Boolean(ov.win_key_lock);
 
         const micBtn = document.getElementById("fly-mic-btn");
-        micBtn.textContent = micMuted ? "🔇 Mik: Sessiz" : "🎙️ Mik: Açık";
+        micBtn.textContent = micMuted ? (isEn ? "🔇 Mic: Muted" : "🔇 Mik: Sessiz") : (isEn ? "🎙️ Mic: On" : "🎙️ Mik: Açık");
         micBtn.className = micMuted ? "btn-primary" : "btn-secondary";
 
         const winBtn = document.getElementById("fly-win-btn");
-        winBtn.textContent = winLocked ? "🔒 Win: Kilitli" : "🔓 Win: Açık";
+        winBtn.textContent = winLocked ? (isEn ? "🔒 Win: Locked" : "🔒 Win: Kilitli") : (isEn ? "🔓 Win: Open" : "🔓 Win: Açık");
         winBtn.className = winLocked ? "btn-primary" : "btn-secondary";
 
         const profEl = document.getElementById("fly-profiles");
@@ -191,16 +205,16 @@
       document.getElementById("fly-vol-lbl").textContent = `${e.target.value}%`;
     };
     document.getElementById("fly-vol").onchange = (e) => {
-      window.pywebview.api.g733_set_volume(Number(e.target.value));
+      window.pywebview.api.set_master_volume(Number(e.target.value));
     };
     document.getElementById("fly-mic-btn").onclick = async () => {
       micMuted = !micMuted;
-      await window.pywebview.api.g733_set_mic_mute(micMuted);
+      await window.pywebview.api.set_master_mic_mute(micMuted);
       await refreshFlyout();
     };
     document.getElementById("fly-win-btn").onclick = async () => {
       winLocked = !winLocked;
-      await window.pywebview.api.kb_set_win_key_lock(winLocked);
+      await window.pywebview.api.set_any_win_key_lock(winLocked);
       await refreshFlyout();
     };
     document.getElementById("fly-open-main").onclick = () => {

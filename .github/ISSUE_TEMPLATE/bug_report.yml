@@ -1,0 +1,24 @@
+name: Hata Bildirimi / Bug Report
+description: Uygulamada karşılaştığın bir sorunu veya çökme durumunu bildir
+title: "[Hata] Kısa açıklama"
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Perixis Sürümü / Version
+      placeholder: "Örn: v1.6.0"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Ne Oldu? / What happened?
+      description: Sorunu adım adım nasıl yaşadığını kısaca anlat.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Kullandığın Ekipmanlar / Your Peripherals
+      placeholder: "Örn: Logitech G733, Wraith W1, Windows 11"

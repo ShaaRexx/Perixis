@@ -107,66 +107,106 @@ class GearHubAPI:
         return found
 
     def get_overview_state(self) -> dict[str, Any]:
-        """Single fast snapshot for the Command Overview dashboard."""
+        """Single fast dynamic snapshot for Command Overview & Flyout across ALL connected devices."""
         cfg = self.config.get_all()
-        g733 = self._get_g733()
-        w1 = self._get_w1()
-        kb = self._get_kb()
+        master_audio = self.get_master_audio()
+        devices_summary: list[dict[str, Any]] = []
+        any_win_lock = False
 
-        g733_summary: dict[str, Any] = {"connected": False}
-        if g733:
+        for dev_id, dev in list(self.manager.devices.items()):
+            info = dev.get_info()
+            item: dict[str, Any] = {
+                "id": info.id,
+                "name": info.name,
+                "brand": info.brand,
+                "category": info.category,
+                "battery": {"available": False, "percent": None, "charging": False},
+                "stats": [],
+            }
             try:
-                bat = g733.get_battery()
-                audio = g733.audio.get_audio_state()
-                g733_summary = {
-                    "connected": True,
-                    "battery": bat,
-                    "audio": audio,
-                    "rgb": g733._last_rgb,
-                    "sidetone": g733._last_sidetone,
-                }
-            except Exception:
-                g733_summary = {"connected": True}
-
-        w1_summary: dict[str, Any] = {"connected": False}
-        if w1:
-            try:
-                st = w1._cached_state or w1.get_state()
-                live = w1.read_status_report()
-                slot = live.get("active_dpi_slot", st.get("active_dpi_slot", 0))
-                slots = st.get("dpi_slots", [])
-                active_dpi = next((s["dpi"] for s in slots if s["slot"] == slot), None)
-                w1_summary = {
-                    "connected": True,
-                    "polling_hz": st.get("polling_hz", 1000),
-                    "active_dpi": active_dpi,
-                    "active_slot": slot,
-                    "battery": {
+                if isinstance(dev, LogitechG733):
+                    bat = dev.get_battery()
+                    aud = dev.audio.get_audio_state()
+                    item["battery"] = bat
+                    item["stats"] = [
+                        {"label": "Ses", "value": f"{aud.get('output_volume', 0)}%"},
+                        {"label": "Mikrofon", "value": "Kapalı" if aud.get("mic_muted") else f"{aud.get('mic_volume', 0)}%"},
+                    ]
+                elif isinstance(dev, WraithW1):
+                    st = dev._cached_state or dev.get_state()
+                    live = dev.read_status_report()
+                    slot = live.get("active_dpi_slot", st.get("active_dpi_slot", 0))
+                    slots = st.get("dpi_slots", [])
+                    active_dpi = next((s["dpi"] for s in slots if s["slot"] == slot), "—")
+                    hz = st.get("polling_hz", 1000)
+                    item["battery"] = {
                         "available": bool(live.get("battery_available")),
                         "percent": live.get("battery_percent"),
                         "charging": bool(live.get("charging")),
-                    },
-                }
+                    }
+                    item["stats"] = [
+                        {"label": "Polling", "value": f"{hz // 1000}K Hz" if hz >= 1000 else f"{hz} Hz"},
+                        {"label": "DPI", "value": str(active_dpi)},
+                    ]
+                elif isinstance(dev, GamepowerKeyboard):
+                    locked = bool(dev.win_blocker.enabled)
+                    if locked:
+                        any_win_lock = True
+                    item["stats"] = [{"label": "Win Kilidi", "value": "Kilitli" if locked else "Açık"}]
+                elif isinstance(dev, UniversalHeadset):
+                    st = dev.get_state()
+                    item["battery"] = st.get("battery", item["battery"])
+                    aud = st.get("audio", {})
+                    item["stats"] = [
+                        {"label": "Ses", "value": f"{aud.get('output_volume', 0)}%"},
+                        {"label": "Sidetone", "value": f"{st.get('sidetone', 0)}%"},
+                    ]
+                elif isinstance(dev, (LogitechGMouse, CompxMouse)):
+                    st = dev.get_state()
+                    item["battery"] = st.get("battery", item["battery"])
+                    hz = st.get("polling_hz", 1000)
+                    item["stats"] = [{"label": "Polling", "value": f"{hz} Hz"}]
+                    if st.get("dpi"):
+                        item["stats"].append({"label": "DPI", "value": str(st["dpi"])})
+                elif isinstance(dev, UniversalGamepad):
+                    st = dev.get_state()
+                    item["battery"] = st.get("battery", item["battery"])
+                    item["stats"] = [{"label": "Tip", "value": info.brand}]
+                elif isinstance(dev, GenericUSBDevice):
+                    if dev.category == "keyboard" and getattr(dev, "win_blocker", None) and dev.win_blocker.enabled:
+                        any_win_lock = True
+                        item["stats"] = [{"label": "Win Kilidi", "value": "Kilitli"}]
+                    else:
+                        item["stats"] = [{"label": "Durum", "value": "Bağlı"}]
             except Exception:
-                w1_summary = {"connected": True}
-
-        kb_summary: dict[str, Any] = {"connected": False, "win_key_lock": False}
-        if kb:
-            kb_summary = {"connected": True, "win_key_lock": kb.win_blocker.enabled}
+                pass
+            devices_summary.append(item)
 
         active_pid = cfg["app"].get("active_profile_id", "default")
         profiles = cfg.get("profiles", [])
         active_profile = next((p for p in profiles if p["id"] == active_pid), None)
 
         return {
-            "g733": g733_summary,
-            "w1": w1_summary,
-            "keyboard": kb_summary,
+            "devices_summary": devices_summary,
+            "master_audio": master_audio,
+            "win_key_lock": any_win_lock,
             "profiles": profiles,
             "active_profile_id": active_pid,
             "active_profile_name": active_profile["name"] if active_profile else "Varsayılan",
             "game_status": self.monitor.get_game_status(),
         }
+
+    def set_any_win_key_lock(self, enabled: bool) -> dict[str, Any]:
+        """Toggle Windows key lock on any connected keyboard (Gamepower or Generic)."""
+        changed = False
+        for dev in self.manager.devices.values():
+            if isinstance(dev, GamepowerKeyboard):
+                dev.set_win_key_lock(bool(enabled))
+                changed = True
+            elif isinstance(dev, GenericUSBDevice) and dev.category == "keyboard":
+                dev.set_win_key_lock(bool(enabled))
+                changed = True
+        return {"ok": changed, "win_key_lock": bool(enabled) if changed else False}
 
     def get_device_state(self, device_id: str) -> dict[str, Any]:
         dev = self.manager.get(device_id)
@@ -707,34 +747,44 @@ def main() -> None:
 
     profiles = ProfileEngine(manager=manager, config=config)
 
-    # Separate live taskbar battery percentage icons (Battery Hub style)
-    g733_bat_icon: BatteryTrayIcon | None = None
-    w1_bat_icon: BatteryTrayIcon | None = None
+    # Dynamic live taskbar battery icons for ALL connected wireless devices
+    battery_icons: dict[str, BatteryTrayIcon] = {}
+    battery_icons_enabled = {"value": bool(config.get_all()["app"].get("tray_battery_icons", True))}
 
     def sync_battery_icons_enabled(enabled: bool) -> None:
-        nonlocal g733_bat_icon, w1_bat_icon
-        if enabled:
-            if g733_bat_icon is None:
-                g733_bat_icon = BatteryTrayIcon("Perixis-G733-Bat", "Logitech G733", show_window)
-            if w1_bat_icon is None:
-                w1_bat_icon = BatteryTrayIcon("Perixis-W1-Bat", "Wraith W1", show_window)
-            g733_bat_icon.start()
-            w1_bat_icon.start()
+        battery_icons_enabled["value"] = bool(enabled)
+        if not enabled:
+            for b_icon in list(battery_icons.values()):
+                try:
+                    b_icon.stop()
+                except Exception:
+                    pass
+            battery_icons.clear()
         else:
-            if g733_bat_icon is not None:
-                g733_bat_icon.stop()
-            if w1_bat_icon is not None:
-                w1_bat_icon.stop()
+            on_batteries_update(monitor.latest_batteries)
 
-    def on_batteries_update(g733_bat: dict[str, Any], w1_st: dict[str, Any]) -> None:
-        if not config.get_all()["app"].get("tray_battery_icons", True):
+    def on_batteries_update(batteries: list[dict[str, Any]]) -> None:
+        if not battery_icons_enabled["value"]:
             return
-        if g733_bat_icon is not None:
-            pct = g733_bat.get("percent") if g733_bat.get("available") else None
-            g733_bat_icon.update(pct, bool(g733_bat.get("charging")))
-        if w1_bat_icon is not None:
-            wpct = w1_st.get("battery_percent") if w1_st.get("battery_available") else None
-            w1_bat_icon.update(wpct, bool(w1_st.get("charging")))
+        active_ids: set[str] = set()
+        for b in batteries:
+            dev_id = b.get("id")
+            if not dev_id or not b.get("available") or b.get("percent") is None:
+                continue
+            active_ids.add(dev_id)
+            if dev_id not in battery_icons:
+                icon = BatteryTrayIcon(f"Perixis-Bat-{dev_id}", b.get("name", dev_id), show_window)
+                icon.start()
+                battery_icons[dev_id] = icon
+            battery_icons[dev_id].update(int(b["percent"]), bool(b.get("charging")))
+        # Stop icons for devices that went offline
+        for stale_id in list(battery_icons.keys()):
+            if stale_id not in active_ids:
+                try:
+                    battery_icons[stale_id].stop()
+                except Exception:
+                    pass
+                del battery_icons[stale_id]
 
     monitor = BackgroundMonitor(
         manager=manager,

@@ -128,6 +128,7 @@ DEFAULT_MACROS: list[dict[str, Any]] = [
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "app": {
+        "language": "tr",         # "tr" | "en"
         "theme": "dark",          # "dark" | "light"
         "accent": "neutral",      # "neutral" | "blue" | "purple" | "red" | "green" | "orange" | "teal"
         "start_with_windows": False,
