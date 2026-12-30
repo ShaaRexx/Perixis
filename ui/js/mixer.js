@@ -1,13 +1,27 @@
-/* Perixis — Dedicated Vertical Studio Audio Mixer Module */
-async function openMixerView() {
-  activeView = "__mixer__";
-  renderSidebar();
+/* Perixis — Dedicated Vertical Studio Audio Mixer Module (with smart auto-refresh) */
+let _mixerPollTimer = null;
+let _mixerDragging = false;
+let _lastMixerSig = "";
 
-  document.getElementById("active-device-name").textContent = t("mixer_title");
-  document.getElementById("active-device-meta").textContent = t("mixer_sub");
+function stopMixerAutoRefresh() {
+  if (_mixerPollTimer) {
+    clearInterval(_mixerPollTimer);
+    _mixerPollTimer = null;
+  }
+}
+
+async function openMixerView(silent = false) {
+  if (!silent) {
+    activeView = "__mixer__";
+    renderSidebar();
+    document.getElementById("active-device-name").textContent = t("mixer_title");
+    document.getElementById("active-device-meta").textContent = t("mixer_sub");
+  }
 
   const panel = document.getElementById("device-panel");
-  panel.innerHTML = `<div class="empty-state">${t("scanning")}</div>`;
+  if (!silent && !panel.querySelector(".mixer-console")) {
+    panel.innerHTML = `<div class="empty-state">${t("scanning")}</div>`;
+  }
 
   let master = { output_volume: 50, output_muted: false, mic_volume: 80, mic_muted: false };
   let sessions = [];
@@ -17,7 +31,21 @@ async function openMixerView() {
       window.pywebview.api.get_audio_mixer(),
     ]);
   } catch (_) {}
-  if (activeView !== "__mixer__") return;
+  if (activeView !== "__mixer__") {
+    stopMixerAutoRefresh();
+    return;
+  }
+
+  // On silent auto-refresh, skip full DOM re-render if user is dragging or nothing changed
+  const sig = JSON.stringify({
+    m: [master.output_volume, master.output_muted, master.mic_volume, master.mic_muted],
+    s: sessions.map((x) => [x.process, x.volume, x.muted]),
+    l: window.currentLang,
+  });
+  if (silent && (_mixerDragging || sig === _lastMixerSig)) {
+    return;
+  }
+  _lastMixerSig = sig;
 
   const outVol = master.output_volume ?? 50;
   const outMuted = Boolean(master.output_muted);
@@ -84,7 +112,17 @@ async function openMixerView() {
     </div>
   `;
 
-  document.getElementById("btn-mixer-refresh").onclick = openMixerView;
+  // Pause auto-refresh while user is dragging any fader
+  panel.querySelectorAll(".mixer-fader").forEach((el) => {
+    el.addEventListener("pointerdown", () => { _mixerDragging = true; });
+    el.addEventListener("pointerup", () => { _mixerDragging = false; });
+    el.addEventListener("pointercancel", () => { _mixerDragging = false; });
+  });
+
+  document.getElementById("btn-mixer-refresh").onclick = () => {
+    _lastMixerSig = "";
+    openMixerView(false);
+  };
 
   let mOutMuted = outMuted;
   let mMicMuted = micMuted;
@@ -93,6 +131,7 @@ async function openMixerView() {
     document.getElementById("mx-master-out-val").textContent = `${e.target.value}%`;
   };
   document.getElementById("mx-master-out").onchange = (e) => {
+    _mixerDragging = false;
     window.pywebview.api.set_master_volume(Number(e.target.value));
   };
   document.getElementById("mx-master-out-mute").onclick = async (e) => {
@@ -106,6 +145,7 @@ async function openMixerView() {
     document.getElementById("mx-master-mic-val").textContent = `${e.target.value}%`;
   };
   document.getElementById("mx-master-mic").onchange = (e) => {
+    _mixerDragging = false;
     window.pywebview.api.set_master_mic_volume(Number(e.target.value));
   };
   document.getElementById("mx-master-mic-mute").onclick = async (e) => {
@@ -120,6 +160,7 @@ async function openMixerView() {
       document.getElementById(`mx-app-val-${e.target.dataset.idx}`).textContent = `${e.target.value}%`;
     };
     sl.onchange = (e) => {
+      _mixerDragging = false;
       window.pywebview.api.set_app_volume(e.target.dataset.proc, Number(e.target.value));
     };
   });
@@ -133,4 +174,17 @@ async function openMixerView() {
       b.textContent = next ? t("mixer_muted") : t("mixer_open");
     };
   });
+
+  // Start lightweight 4-second auto-refresh while Audio Mixer tab stays open
+  if (!_mixerPollTimer) {
+    _mixerPollTimer = setInterval(() => {
+      if (activeView !== "__mixer__") {
+        stopMixerAutoRefresh();
+        return;
+      }
+      if (!_mixerDragging) {
+        openMixerView(true);
+      }
+    }, 4000);
+  }
 }

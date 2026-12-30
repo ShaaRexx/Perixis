@@ -12,7 +12,7 @@ Tired of running separate bloated vendor drivers for every single peripheral on 
 
 <br/>
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v1.6.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v1.7.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)
 
 <sub>Download the ZIP → Extract → Run <strong>Perixis.exe</strong>. No installer bloat, no background telemetry.</sub>
 

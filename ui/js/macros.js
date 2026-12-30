@@ -1,4 +1,4 @@
-/* Perixis — Mouse Macro Studio Module */
+/* Perixis — Mouse Macro Studio Module (with Live Key Recording) */
 const MACRO_TRIGGER_LABELS = {
   mouse_x1: "Mouse 4 (Geri / Back)",
   mouse_x2: "Mouse 5 (İleri / Forward)",
@@ -38,9 +38,37 @@ function formatMacroSteps(steps) {
     .join(" → ");
 }
 
+function _eventToKeyCombo(ev) {
+  if (["Control", "Alt", "Shift", "Meta"].includes(ev.key)) return null;
+  const parts = [];
+  if (ev.ctrlKey) parts.push("CTRL");
+  if (ev.altKey) parts.push("ALT");
+  if (ev.shiftKey) parts.push("SHIFT");
+
+  let keyName = ev.key.toUpperCase();
+  if (ev.code && ev.code.startsWith("Digit")) keyName = ev.code.replace("Digit", "");
+  else if (ev.code && ev.code.startsWith("Key")) keyName = ev.code.replace("Key", "");
+  else if (ev.key === " ") keyName = "SPACE";
+  else if (ev.key === "Enter") keyName = "ENTER";
+  else if (ev.key === "Tab") keyName = "TAB";
+  else if (ev.key === "Backspace") keyName = "BACKSPACE";
+  else if (ev.key === "Delete") keyName = "DELETE";
+  else if (ev.key.startsWith("Arrow")) keyName = ev.key.replace("Arrow", "").toUpperCase();
+
+  parts.push(keyName);
+  return parts.join("+");
+}
+
+let _activeMacroRecorderCleanup = null;
+
 async function mountMouseMacroStudio(containerId) {
   const root = document.getElementById(containerId);
   if (!root) return;
+
+  if (_activeMacroRecorderCleanup) {
+    _activeMacroRecorderCleanup();
+    _activeMacroRecorderCleanup = null;
+  }
 
   let macros = [];
   try {
@@ -52,6 +80,16 @@ async function mountMouseMacroStudio(containerId) {
     { type: "delay", value: 45 },
     { type: "click", value: "left" },
   ];
+  let isRecording = false;
+  let lastRecordTs = 0;
+
+  function stopRecording() {
+    if (_activeMacroRecorderCleanup) {
+      _activeMacroRecorderCleanup();
+      _activeMacroRecorderCleanup = null;
+    }
+    isRecording = false;
+  }
 
   function render() {
     const isEn = window.currentLang === "en";
@@ -119,10 +157,15 @@ async function mountMouseMacroStudio(containerId) {
             </div>
           </div>
 
-          <div class="sub-box" style="gap: 8px;">
+          <div class="sub-box" style="gap: 8px; border-color: ${isRecording ? "var(--danger)" : "var(--border)"};">
             <div class="control-label">
-              <span>${isEn ? "Steps" : "Adımlar"}</span>
-              <button id="${containerId}-clear-steps" class="btn-ghost" style="padding: 2px 8px; font-size: 11px;">${isEn ? "Clear" : "Temizle"}</button>
+              <span>${isEn ? "Steps" : "Adımlar"} ${isRecording ? `<strong style="color: var(--danger);">● ${isEn ? "Recording... (ESC to stop)" : "Kaydediliyor... (Durdurmak için ESC)"}</strong>` : ""}</span>
+              <div style="display: flex; gap: 6px;">
+                <button id="${containerId}-record" class="${isRecording ? "btn-primary" : "btn-secondary"}" style="padding: 3px 10px; font-size: 11px;">
+                  ${isRecording ? (isEn ? "⏹ Stop Recording" : "⏹ Kaydı Durdur") : (isEn ? "● Record Keys" : "● Canlı Kayıt")}
+                </button>
+                <button id="${containerId}-clear-steps" class="btn-ghost" style="padding: 3px 8px; font-size: 11px;">${isEn ? "Clear" : "Temizle"}</button>
+              </div>
             </div>
             <div id="${containerId}-steps-view" style="font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary);">
               ${draftSteps.length ? escapeHtml(formatMacroSteps(draftSteps)) : (isEn ? "No steps added yet" : "Henüz adım eklenmedi")}
@@ -140,6 +183,15 @@ async function mountMouseMacroStudio(containerId) {
         </div>
       </div>
     `;
+
+    const updateStepsLabel = () => {
+      const el = document.getElementById(`${containerId}-steps-view`);
+      if (el) {
+        el.textContent = draftSteps.length
+          ? formatMacroSteps(draftSteps)
+          : (isEn ? "No steps added yet" : "Henüz adım eklenmedi");
+      }
+    };
 
     macros.forEach((m) => {
       const tog = document.getElementById(`mc-tog-${m.id}`);
@@ -175,18 +227,51 @@ async function mountMouseMacroStudio(containerId) {
 
     root.querySelectorAll(".mc-tpl-btn").forEach((btn) => {
       btn.onclick = () => {
+        stopRecording();
         const tpl = MACRO_TEMPLATES[btn.dataset.tpl];
         if (!tpl) return;
         document.getElementById(`${containerId}-name`).value = tpl.name;
         draftSteps = tpl.steps.map((s) => ({ ...s }));
-        document.getElementById(`${containerId}-steps-view`).textContent = formatMacroSteps(draftSteps);
+        updateStepsLabel();
       };
     });
 
-    const updateStepsLabel = () => {
-      document.getElementById(`${containerId}-steps-view`).textContent = draftSteps.length
-        ? formatMacroSteps(draftSteps)
-        : (isEn ? "No steps added yet" : "Henüz adım eklenmedi");
+    document.getElementById(`${containerId}-record`).onclick = () => {
+      if (isRecording) {
+        stopRecording();
+        render();
+        showToast(isEn ? "Recording stopped" : "Kayıt durduruldu");
+        return;
+      }
+      draftSteps = [];
+      isRecording = true;
+      lastRecordTs = 0;
+
+      const onKeyDown = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.key === "Escape") {
+          stopRecording();
+          render();
+          showToast(isEn ? "Recording stopped" : "Kayıt durduruldu");
+          return;
+        }
+        const combo = _eventToKeyCombo(ev);
+        if (!combo) return;
+        const now = performance.now();
+        if (lastRecordTs > 0) {
+          const dt = Math.max(20, Math.min(2000, Math.round(now - lastRecordTs)));
+          draftSteps.push({ type: "delay", value: dt });
+        }
+        lastRecordTs = now;
+        draftSteps.push({ type: "key", value: combo });
+        updateStepsLabel();
+      };
+
+      window.addEventListener("keydown", onKeyDown, true);
+      _activeMacroRecorderCleanup = () => window.removeEventListener("keydown", onKeyDown, true);
+      render();
+      showToast(isEn ? "Press keys to record (ESC to stop)" : "Tuşlara bas — durdurmak için ESC");
     };
 
     document.getElementById(`${containerId}-clear-steps`).onclick = () => {
@@ -215,6 +300,7 @@ async function mountMouseMacroStudio(containerId) {
     };
 
     document.getElementById(`${containerId}-save`).onclick = async () => {
+      stopRecording();
       const name = document.getElementById(`${containerId}-name`).value.trim();
       const trigger = document.getElementById(`${containerId}-trigger`).value;
       const repeat = Number(document.getElementById(`${containerId}-repeat`).value);
