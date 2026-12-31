@@ -27,6 +27,7 @@ from devices.wraith_w1 import (
 
 COMPX_MICE: dict[tuple[int, int], dict[str, str]] = {
     # --- VXE / VGN ---
+    (0x373B, 0x1085): {"id": "vxe-r1-1k", "name": "VXE R1 / Mouse (1K Wireless)", "brand": "VXE / VGN"},
     (0x373B, 0x1055): {"id": "vxe-r1-pro", "name": "VXE R1 Pro", "brand": "VXE / VGN"},
     (0x373B, 0x1058): {"id": "vxe-mad-r", "name": "VXE Mad R", "brand": "VXE / VGN"},
     (0x373B, 0x104D): {"id": "vxe-mad-r-w", "name": "VXE Mad R (8K Wireless)", "brand": "VXE / VGN"},
@@ -314,8 +315,14 @@ class CompxMouse(BaseDevice):
             0x3367: "Endgame Gear",
         }
 
+        # Known non-mouse VID:PIDs that share Compx/ATK VIDs (e.g. AULA F75/Compx 2.4G wireless keyboard, ATK N9 Ultra headset)
+        NON_MOUSE_PAIRS = {
+            (0x3554, 0xFA09),  # Compx 2.4G Wireless Keyboard Receiver (AULA F75 / F87 / F99 / MCHOSE / Ajazz)
+            (0x373B, 0x1204),  # ATK Neptune N9 Ultra Headset Dongle
+        }
+
         for key, ifaces in by_pair.items():
-            if key in seen:
+            if key in seen or key in NON_MOUSE_PAIRS:
                 continue
             vid, pid = key
             v1_iface = next((x for x in ifaces if x["usage_page"] == 0xFF02 and x["usage"] == 0x0002), None)
@@ -338,19 +345,23 @@ class CompxMouse(BaseDevice):
 
             if vid in WILDCARD_MOUSE_VIDS:
                 has_mouse_usage = any(x["usage_page"] == 0x0001 and x["usage"] == 0x0002 for x in ifaces)
-                has_keyboard_usage = any(x["usage_page"] == 0x0001 and x["usage"] == 0x0006 for x in ifaces)
+                kbd_iface_count = sum(1 for x in ifaces if x["usage_page"] == 0x0001 and x["usage"] == 0x0006)
+                has_keyboard_usage = kbd_iface_count > 0
                 raw_name = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
                 raw_mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
                 combined_low = f"{raw_mfr} {raw_name}".lower()
 
-                # Never misclassify ATK/Compx headsets or keyboards (which share VID 0x373B / 0x3554
+                # Never misclassify ATK/Compx headsets or wireless keyboards (which share VID 0x373B / 0x3554
                 # and often expose a secondary virtual pointer HID interface for macros/media) as a mouse!
                 NON_MOUSE_KWS = (
-                    "headset", "headphone", "audio", "neptune", "mercury", "siren",
+                    "headset", "headphone", "audio", "neptune", "n9", "mercury", "siren",
                     "mic", "earphone", "keyboard", "kb", "mad6", "mad68", "mad60",
                     "atk68", "atk75", "rs7", "edge60", "w75", "gamepad", "controller",
                 )
-                MOUSE_HINT_KWS = ("mouse", "dongle", "receiver", "wireless", "8k", "4k", "pro", "ultra", "max", "mini", "air", "se")
+                # Boot Keyboard + NKRO Keyboard (>=2 keyboard interfaces) without "mouse" in name is ALWAYS a keyboard!
+                if kbd_iface_count >= 2 and "mouse" not in combined_low:
+                    continue
+                MOUSE_HINT_KWS = ("mouse", "8k", "4k", "pro", "ultra", "max", "mini", "air", "se", "dragonfly", "mad r", "scyrox", "sora", "beast", "atlantis", "maya")
                 if any(kw in combined_low for kw in NON_MOUSE_KWS):
                     continue
                 if has_keyboard_usage and not any(kw in combined_low for kw in MOUSE_HINT_KWS):

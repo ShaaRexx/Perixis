@@ -20,8 +20,9 @@ from core.updater import (
     is_setup_installation,
 )
 from devices.asus_mouse import ASUS_INTERNAL_EXCLUDED_PIDS, ASUS_MICE
-from devices.compx_mouse import COMPX_MICE
+from devices.compx_mouse import COMPX_MICE, CompxMouse
 from devices.gamepad_family import GAMEPAD_BRAND_VIDS, GAMEPAD_MODELS
+from devices.generic_usb import classify_hid_category
 from devices.headset_family import HEADSET_MODELS
 from devices.logitech_mouse import LOGITECH_MICE
 
@@ -190,6 +191,44 @@ class TestPerixisCore(unittest.TestCase):
                 self.assertEqual(eff["source"], "bundled")
                 self.assertEqual(eff["version"], 2)
                 self.assertEqual(len(eff["devices"]), 2)
+
+    def test_real_hid_classification_atk_vxe_compx(self):
+        from unittest.mock import patch
+        import hid as _hid
+
+        # 1. ATK N9 Ultra dongle (0x373B:0x1204) -> headset
+        atk_n9 = [
+            {"vendor_id": 0x373B, "product_id": 0x1204, "interface_number": 4, "usage_page": 0x000C, "usage": 0x0001, "product_string": "ATK N9 Ultra dongle", "manufacturer_string": "Beibinghe Technology", "path": b"p1"},
+            {"vendor_id": 0x373B, "product_id": 0x1204, "interface_number": 3, "usage_page": 0xFF02, "usage": 0x0002, "product_string": "ATK N9 Ultra dongle", "manufacturer_string": "Beibinghe Technology", "path": b"p2"},
+        ]
+        self.assertEqual(classify_hid_category(atk_n9), "headset")
+        self.assertIn((0x373B, 0x1204), HEADSET_MODELS)
+
+        # 2. VXE Mouse 1K Dongle (0x373B:0x1085) -> mouse (NOT headset despite 0x000C + macro kbd)
+        vxe_1k = [
+            {"vendor_id": 0x373B, "product_id": 0x1085, "interface_number": 1, "usage_page": 0x0001, "usage": 0x0002, "product_string": "VXE Mouse 1K Dongle", "manufacturer_string": "VXE", "path": b"m1"},
+            {"vendor_id": 0x373B, "product_id": 0x1085, "interface_number": 0, "usage_page": 0x0001, "usage": 0x0006, "product_string": "VXE Mouse 1K Dongle", "manufacturer_string": "VXE", "path": b"m2"},
+            {"vendor_id": 0x373B, "product_id": 0x1085, "interface_number": 1, "usage_page": 0x000C, "usage": 0x0001, "product_string": "VXE Mouse 1K Dongle", "manufacturer_string": "VXE", "path": b"m3"},
+            {"vendor_id": 0x373B, "product_id": 0x1085, "interface_number": 1, "usage_page": 0xFF02, "usage": 0x0002, "product_string": "VXE Mouse 1K Dongle", "manufacturer_string": "VXE", "path": b"m4"},
+        ]
+        self.assertEqual(classify_hid_category(vxe_1k), "mouse")
+        self.assertIn((0x373B, 0x1085), COMPX_MICE)
+
+        # 3. Compx 2.4G Wireless Receiver (0x3554:0xFA09) -> keyboard (2 KB ifaces; NEVER mouse or headset)
+        compx_kb = [
+            {"vendor_id": 0x3554, "product_id": 0xFA09, "interface_number": 1, "usage_page": 0x0001, "usage": 0x0002, "product_string": "2.4G Wireless Receiver", "manufacturer_string": "Compx", "path": b"k1"},
+            {"vendor_id": 0x3554, "product_id": 0xFA09, "interface_number": 1, "usage_page": 0xFF02, "usage": 0x0002, "product_string": "2.4G Wireless Receiver", "manufacturer_string": "Compx", "path": b"k2"},
+            {"vendor_id": 0x3554, "product_id": 0xFA09, "interface_number": 1, "usage_page": 0x0001, "usage": 0x0006, "product_string": "2.4G Wireless Receiver", "manufacturer_string": "Compx", "path": b"k3"},
+            {"vendor_id": 0x3554, "product_id": 0xFA09, "interface_number": 0, "usage_page": 0x0001, "usage": 0x0006, "product_string": "2.4G Wireless Receiver", "manufacturer_string": "Compx", "path": b"k4"},
+            {"vendor_id": 0x3554, "product_id": 0xFA09, "interface_number": 1, "usage_page": 0x000C, "usage": 0x0001, "product_string": "", "manufacturer_string": "Compx", "path": b"k5"},
+        ]
+        self.assertEqual(classify_hid_category(compx_kb), "keyboard")
+
+        # CompxMouse.detect_all() must detect ONLY VXE Mouse 1K Dongle and NEVER the keyboard or headset
+        with patch.object(_hid, "enumerate", return_value=atk_n9 + vxe_1k + compx_kb):
+            mice = CompxMouse.detect_all()
+            self.assertEqual(len(mice), 1)
+            self.assertEqual((mice[0].vendor_id, mice[0].product_id), (0x373B, 0x1085))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ from devices.asus_mouse import AsusRogMouse
 from devices.compx_mouse import CompxMouse
 from devices.gamepad_family import UniversalGamepad
 from devices.generic_keyboard import GamepowerKeyboard
-from devices.generic_usb import GenericUSBDevice, probe_usb_protocol
+from devices.generic_usb import GenericUSBDevice, classify_hid_category, probe_usb_protocol
 from devices.headset_family import UniversalHeadset
 from devices.logitech_g733 import HIDPP_USAGE, HIDPP_USAGE_PAGE, LogitechG733
 from devices.logitech_mouse import LogitechGMouse
@@ -460,22 +460,8 @@ class DeviceManager:
             if matched_brand is None:
                 continue
 
-            # Infer peripheral category from HID usages & product name
-            usages = {(x["usage_page"], x["usage"]) for x in ifaces}
-            if (0x0001, 0x0005) in usages or (0x0001, 0x0004) in usages or "gamepad" in combined or "controller" in combined or "clutch" in combined:
-                cat = "gamepad"
-            elif any(w in combined for w in ("headset", "audio", "fuxi", "h2002", "earphone", "headphone", "7.1", "mic", "pusat virtual")):
-                cat = "headset"
-            elif (0x0001, 0x0002) in usages and (0x0001, 0x0006) not in usages:
-                cat = "mouse"
-            elif (0x0001, 0x0006) in usages or any(w in combined for w in ("keyboard", "kb", "w75", "mad6", "atk68", "atk75", "k3")):
-                cat = "keyboard"
-            elif (0x0001, 0x0002) in usages:
-                cat = "mouse"
-            elif any(up == 0x000C for up, _ in usages):
-                cat = "headset"
-            else:
-                cat = "other"
+            # Infer peripheral category accurately from HID usages & product name
+            cat = classify_hid_category(ifaces)
 
             clean_name = prod.strip() or f"{matched_brand} {cat.title()}"
             dev_id = f"auto-{vid:04x}-{pid:04x}"

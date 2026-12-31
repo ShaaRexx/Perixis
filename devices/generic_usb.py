@@ -22,6 +22,44 @@ from devices.wraith_w1 import (
 )
 
 
+def classify_hid_category(interfaces: list[dict[str, Any]]) -> str:
+    """Accurately classify a USB HID device into mouse/keyboard/headset/gamepad/other."""
+    has_mouse = any(d.get("usage_page") == 0x0001 and d.get("usage") == 0x0002 for d in interfaces)
+    kbd_count = sum(1 for d in interfaces if d.get("usage_page") == 0x0001 and d.get("usage") == 0x0006)
+    has_kbd = kbd_count > 0
+    has_gamepad = any(d.get("usage_page") == 0x0001 and d.get("usage") in (0x0004, 0x0005) for d in interfaces)
+    has_audio_ctrl = any(d.get("usage_page") in (0x000B, 0x000C) for d in interfaces)
+
+    prod = next((d.get("product_string") or d.get("product") for d in interfaces if d.get("product_string") or d.get("product")), "") or ""
+    mfr = next((d.get("manufacturer_string") or d.get("manufacturer") for d in interfaces if d.get("manufacturer_string") or d.get("manufacturer")), "") or ""
+    combined = f"{mfr} {prod}".lower()
+
+    # 1. Explicit hardware name cues take highest priority
+    if has_gamepad or any(w in combined for w in ("gamepad", "controller", "dualsense", "dualshock", "xbox", "joystick")):
+        return "gamepad"
+    if any(w in combined for w in ("headset", "headphone", "earphone", "audio", "neptune", "atk n9", "n9 ultra", "n9 pro", "n9 v2", "mercury m1", "siren v1", "fuxi", "h2002", "7.1", "mic")):
+        return "headset"
+    if "mouse" in combined:
+        return "mouse"
+    if any(w in combined for w in ("keyboard", "keypad")):
+        return "keyboard"
+
+    # 2. HID usage topology rules
+    # Two+ keyboard interfaces (Boot KB + NKRO KB, e.g. Compx 0x3554:0xFA09) is a keyboard even if it exposes macro mouse/media
+    if kbd_count >= 2:
+        return "keyboard"
+    if has_mouse and not has_kbd:
+        return "mouse"
+    if has_kbd and not has_mouse:
+        return "keyboard"
+    if has_mouse and has_kbd:
+        # Gaming mice commonly expose a secondary keyboard interface for macros + 0x000C for media keys
+        return "mouse"
+    if has_audio_ctrl:
+        return "headset"
+    return "other"
+
+
 def probe_usb_protocol(vendor_id: int, product_id: int) -> dict[str, Any]:
     """Inspect a connected USB VID:PID and test whether it speaks Logitech HID++ 2.0 or vendor HID."""
     interfaces = [
@@ -33,9 +71,6 @@ def probe_usb_protocol(vendor_id: int, product_id: int) -> dict[str, Any]:
 
     has_hidpp = any(d["usage_page"] == 0xFF43 for d in interfaces)
     has_vendor = any(d["usage_page"] >= 0xFF00 for d in interfaces)
-    has_mouse = any(d["usage_page"] == 0x0001 and d["usage"] == 0x0002 for d in interfaces)
-    has_kbd = any(d["usage_page"] == 0x0001 and d["usage"] == 0x0006 for d in interfaces)
-    has_audio_ctrl = any(d["usage_page"] in (0x000B, 0x000C) for d in interfaces)
 
     if has_hidpp and vendor_id == 0x046D:
         proto = "logitech_hidpp"
@@ -47,14 +82,7 @@ def probe_usb_protocol(vendor_id: int, product_id: int) -> dict[str, Any]:
         proto = "standard_hid"
         proto_label = "Standart USB HID (Genel sistem kontrolleri)"
 
-    if has_mouse and not has_kbd:
-        cat_guess = "mouse"
-    elif has_kbd and not has_mouse:
-        cat_guess = "keyboard"
-    elif has_audio_ctrl:
-        cat_guess = "headset"
-    else:
-        cat_guess = "other"
+    cat_guess = classify_hid_category(interfaces)
 
     summary_ifaces = [
         {

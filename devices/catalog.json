@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "devices": [
     {
       "id": "logitech-g733",
@@ -180,6 +180,15 @@
       "vid": "0x040B",
       "pids": ["0x0897"],
       "protocol": "havit_wireless_headset"
+    },
+    {
+      "id": "compx-24g-keyboard",
+      "name": "2.4G Wireless Klavye (Compx)",
+      "brand": "Compx / Wireless",
+      "category": "keyboard",
+      "vid": "0x3554",
+      "pids": ["0xFA09"],
+      "protocol": "compx_wireless_kb"
     },
     {
       "id": "havit-h2002p",

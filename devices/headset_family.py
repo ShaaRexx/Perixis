@@ -48,6 +48,7 @@ HEADSET_MODELS: dict[tuple[int, int], dict[str, Any]] = {
     (0x1532, 0x0532): {"id": "rz-barracuda-x", "name": "Razer Barracuda X", "brand": "Razer", "family": "razer_headset"},
     (0x1532, 0x054A): {"id": "rz-barracuda-x-22", "name": "Razer Barracuda X (2022)", "brand": "Razer", "family": "razer_headset"},
     # --- Wraith Esports Wireless Headsets (ATK, MCHOSE, VXE) ---
+    (0x373B, 0x1204): {"id": "atk-n9-ultra", "name": "ATK Neptune N9 Ultra", "brand": "ATK", "family": "blk_5565", "audio_hint": "ATK N9"},
     (0x291D, 0x385D): {"id": "mchose-v9-pro", "name": "MCHOSE V9 / V9 Pro Wireless", "brand": "MCHOSE", "family": "blk_5565"},
     (0x3837, 0x600A): {"id": "mchose-v9-turbo", "name": "MCHOSE V9 Turbo+ Wireless", "brand": "MCHOSE", "family": "blk_5565"},
     (0x3837, 0x6011): {"id": "mchose-v9-pro2", "name": "MCHOSE V9 Pro 2 Wireless", "brand": "MCHOSE", "family": "blk_5565"},
@@ -186,10 +187,10 @@ class UniversalHeadset(BaseDevice):
                 if pct > 0:
                     return {"available": True, "percent": pct, "charging": False}
         elif self.family == "blk_5565":
-            # BLK / ATK Neptune N9 / MCHOSE V9 / VXE Siren V1 protocol (FF90:0001 / FF10:0001)
-            # Query: 55 65 01 -> Response: 55 65 <level> <state> (state 3=charging, 4=full, 26=standby)
+            # BLK / ATK Neptune N9 / MCHOSE V9 / VXE Siren V1 protocol (FF90:0001 / FF10:0001 / FF02:0002)
+            # Query 1: 55 65 01 -> Response: 55 65 <level> <state> (state 3=charging, 4=full, 26=standby)
             for pkt in (([0x00, 0x55, 0x65, 0x01] + [0] * 61)[:65], ([0x55, 0x65, 0x01] + [0] * 61)[:64]):
-                resp = self._xfer(pkt, read_len=64, timeout_ms=280) or self._feature_xfer(pkt, read_len=64)
+                resp = self._xfer(pkt, read_len=64, timeout_ms=220) or self._feature_xfer(pkt, read_len=64)
                 if not resp or len(resp) < 4:
                     continue
                 # Response may include leading report ID 0x00 or start directly with 0x55 0x65
@@ -204,6 +205,15 @@ class UniversalHeadset(BaseDevice):
                         level = 100
                     if 0 < level <= 100:
                         return {"available": True, "percent": level, "charging": charging}
+            # Query 2: Compx/ATK 0xFF02 Report ID 0x08 cmd 0x04 fallback (for ATK N9 Ultra / Beibinghe dongles)
+            cx_pkt = [0x08, 0x04] + [0] * 14
+            cx_pkt.append((0x55 - (sum(cx_pkt) & 0xFF)) & 0xFF)
+            resp = self._xfer(cx_pkt, read_len=17, timeout_ms=160)
+            if resp and len(resp) >= 8 and resp[0] == 0x08 and resp[1] == 0x04:
+                pct = min(100, resp[6])
+                charging = resp[7] == 1
+                if pct > 0 or charging:
+                    return {"available": True, "percent": pct, "charging": charging}
         elif self.family == "asus_headset":
             # ASUS ROG / TUF wireless headset HID battery query (Delta S / Delta II / Pelta / Strix Go / TUF H1/H3)
             for cmd in ([0x00, 0x51, 0x05], [0x00, 0x12, 0x07]):
@@ -328,12 +338,16 @@ class UniversalHeadset(BaseDevice):
                     "MCHOSE" if "mchose" in combined else ("VXE" if "vxe" in combined or "siren" in combined else "Wraith")
                 )
                 clean_name = prod.strip() or f"{brand} Wireless Headset"
+                audio_hint = clean_name
+                for suffix in (" dongle", " receiver", " 2.4g", " wireless"):
+                    audio_hint = audio_hint.replace(suffix, "").replace(suffix.title(), "").replace(suffix.upper(), "")
+                audio_hint = audio_hint.strip() or brand
                 meta = {
                     "id": f"hs-{vid:04x}-{pid:04x}",
                     "name": clean_name,
                     "brand": brand,
                     "family": "blk_5565",
-                    "audio_hint": prod.strip() or brand,
+                    "audio_hint": audio_hint,
                 }
                 seen.add(key)
                 found.append(cls(vendor_iface["path"], vid, pid, meta))

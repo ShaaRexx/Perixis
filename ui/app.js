@@ -2608,7 +2608,14 @@ async function openDiscoveryView() {
     `}
   `;
 
-  document.getElementById("btn-disc-refresh").onclick = openDiscoveryView;
+  document.getElementById("btn-disc-refresh").onclick = async () => {
+    devices = await window.pywebview.api.scan_devices(true);
+    cachedBatteries = {};
+    renderSidebar();
+    await refreshAllBatteries();
+    showToast(t("toast_rescanned"));
+    await openDiscoveryView();
+  };
 
   panel.querySelectorAll(".disc-add-btn").forEach((btn) => {
     btn.onclick = async () => {
