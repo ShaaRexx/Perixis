@@ -10,6 +10,7 @@ import psutil
 from core.config_manager import ConfigManager
 from core.profiles import ProfileEngine
 from core.scanner import DeviceManager
+from devices.asus_mouse import AsusRogMouse
 from devices.compx_mouse import CompxMouse
 from devices.gamepad_family import UniversalGamepad
 from devices.headset_family import UniversalHeadset
@@ -107,10 +108,13 @@ class BackgroundMonitor:
                         "percent": st.get("battery_percent"),
                         "charging": bool(st.get("charging")),
                     }
-                elif isinstance(dev, (UniversalHeadset, LogitechGMouse, CompxMouse, UniversalGamepad)):
-                    st = dev.get_state()
-                    if isinstance(st.get("battery"), dict):
-                        bat = st["battery"]
+                elif isinstance(dev, (UniversalHeadset, LogitechGMouse, CompxMouse, AsusRogMouse, UniversalGamepad)):
+                    if hasattr(dev, "get_battery"):
+                        bat = dev.get_battery()
+                    else:
+                        st = dev.get_state()
+                        if isinstance(st.get("battery"), dict):
+                            bat = st["battery"]
                 else:
                     continue
             except Exception:

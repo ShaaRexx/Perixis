@@ -77,7 +77,7 @@ from core.updater import (
 from devices.asus_mouse import AsusRogMouse
 from devices.compx_mouse import CompxMouse
 from devices.gamepad_family import UniversalGamepad
-from devices.generic_keyboard import GamepowerKeyboard
+from devices.generic_keyboard import GamepowerKeyboard, WinKeyBlocker
 from devices.generic_usb import GenericUSBDevice, probe_usb_protocol
 from devices.headset_family import UniversalHeadset
 from devices.logitech_g733 import LogitechG733
@@ -134,6 +134,7 @@ class GearHubAPI:
         self.on_open_main = None
         self.on_hide_flyout = None
         self.on_quit_app = None
+        self.global_win_blocker: WinKeyBlocker | None = None
         self._default_audio = AudioManager("__windows_default_endpoint__")
         self._hydrate_g733_from_config()
 
@@ -269,6 +270,9 @@ class GearHubAPI:
                 pass
             devices_summary.append(item)
 
+        if self.global_win_blocker is not None and self.global_win_blocker.enabled:
+            any_win_lock = True
+
         active_pid = cfg["app"].get("active_profile_id", "default")
         profiles = cfg.get("profiles", [])
         active_profile = next((p for p in profiles if p["id"] == active_pid), None)
@@ -284,16 +288,37 @@ class GearHubAPI:
         }
 
     def set_any_win_key_lock(self, enabled: bool) -> dict[str, Any]:
-        """Toggle Windows key lock on any connected keyboard (Gamepower or Generic)."""
-        changed = False
-        for dev in self.manager.devices.values():
+        """Toggle Windows key lock universally on ANY PC/laptop + connected keyboards."""
+        val = bool(enabled)
+        if self.global_win_blocker is not None:
+            self.global_win_blocker.set_enabled(val)
+        for dev in list(self.manager.devices.values()):
             if isinstance(dev, GamepowerKeyboard):
-                dev.set_win_key_lock(bool(enabled))
-                changed = True
+                dev.set_win_key_lock(val)
             elif isinstance(dev, GenericUSBDevice) and dev.category == "keyboard":
-                dev.set_win_key_lock(bool(enabled))
-                changed = True
-        return {"ok": changed, "win_key_lock": bool(enabled) if changed else False}
+                dev.set_win_key_lock(val)
+        return {"ok": True, "win_key_lock": val}
+
+    def get_diagnostics_report(self) -> dict[str, Any]:
+        """Privacy-safe hardware & driver diagnostics report for troubleshooting on any PC."""
+        detected = []
+        for dev_id, dev in list(self.manager.devices.items()):
+            info = dev.get_info()
+            detected.append({
+                "id": dev_id,
+                "name": info.name,
+                "brand": info.brand,
+                "category": info.category,
+                "driver": type(dev).__name__,
+                "vid": f"0x{info.vendor_id:04X}",
+                "pid": f"0x{info.product_id:04X}",
+                "capabilities": info.capabilities,
+            })
+        return {
+            "app_version": APP_VERSION,
+            "detected_devices": detected,
+            "unknown_devices": self.manager.discover_unknown_devices(),
+        }
 
     def get_device_state(self, device_id: str) -> dict[str, Any]:
         dev = self.manager.get(device_id)
@@ -987,7 +1012,8 @@ def main() -> None:
             except Exception:
                 pass
 
-    profiles = ProfileEngine(manager=manager, config=config)
+    global_win_blocker = WinKeyBlocker()
+    profiles = ProfileEngine(manager=manager, config=config, global_win_blocker=global_win_blocker)
 
     # Dynamic live taskbar battery icons for ALL connected wireless devices
     battery_icons: dict[str, BatteryTrayIcon] = {}
@@ -1044,6 +1070,7 @@ def main() -> None:
         game_interval_sec=8,
     )
     api = GearHubAPI(manager, config, profiles, monitor)
+    api.global_win_blocker = global_win_blocker
 
     saved_theme = str(config.get_all().get("app", {}).get("theme") or "dark")
     win_bg = "#f4f5f7" if saved_theme == "light" else "#06070a"
@@ -1138,6 +1165,10 @@ def main() -> None:
     def quit_app(icon=None, _item=None):
         quitting["value"] = True
         sync_battery_icons_enabled(False)
+        try:
+            global_win_blocker.set_enabled(False)
+        except Exception:
+            pass
         audio_watcher.stop()
         monitor.stop()
         manager.close_all()

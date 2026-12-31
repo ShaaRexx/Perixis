@@ -97,12 +97,14 @@ class CompxMouse(BaseDevice):
         product_id: int,
         meta: dict[str, str],
         pkt_size: int = 17,
+        alt_paths: list[tuple[bytes, int]] | None = None,
     ):
         self.hid_path = hid_path
         self.vendor_id = vendor_id
         self.product_id = product_id
         self.meta = meta
         self.pkt_size = pkt_size
+        self._alt_paths: list[tuple[bytes, int]] = alt_paths or []
         self._lock = threading.Lock()
         self._dev: hid.device | None = None
         self._last_polling = 1000
@@ -114,6 +116,8 @@ class CompxMouse(BaseDevice):
         self._ripple = False
         self._angle_snap = False
         self._sleep_sec = 300
+        self._last_battery: dict[str, Any] = {"available": False, "percent": None, "charging": False}
+        self._last_eeprom_ts: float = 0.0
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -132,33 +136,68 @@ class CompxMouse(BaseDevice):
                     pass
                 self._dev = None
 
+    def _try_xfer_on_dev(self, dev: hid.device, pkt: list[int], size: int) -> list[int] | None:
+        try:
+            written = dev.write(pkt)
+            if written > 0:
+                resp = dev.read(size, timeout_ms=140)
+                if resp and len(resp) >= 8:
+                    return list(resp)
+        except Exception:
+            pass
+        try:
+            dev.send_feature_report(pkt)
+            time.sleep(0.03)
+            resp = dev.get_feature_report(0x08, size)
+            if resp and len(resp) >= 8:
+                return list(resp)
+        except Exception:
+            pass
+        return None
+
     def _compx_xfer(self, cmd: int, addr: int = 0, payload: list[int] | None = None, read_len: int | None = None) -> list[int] | None:
         payload = payload or []
         data_len = read_len if read_len is not None else len(payload)
-        pkt = [0x08, cmd & 0xFF, 0x00, (addr >> 8) & 0xFF, addr & 0xFF, data_len & 0xFF] + payload
-        pkt = _compx_checksum(pkt, self.pkt_size)
+        base_pkt = [0x08, cmd & 0xFF, 0x00, (addr >> 8) & 0xFF, addr & 0xFF, data_len & 0xFF] + payload
 
         with self._lock:
+            pkt = _compx_checksum(base_pkt, self.pkt_size)
             try:
                 dev = self._ensure_open()
-                try:
-                    written = dev.write(pkt)
-                    if written > 0:
-                        resp = dev.read(self.pkt_size, timeout_ms=140)
-                        if resp and len(resp) >= 8:
-                            return list(resp)
-                except Exception:
-                    pass
-                try:
-                    dev.send_feature_report(pkt)
-                    time.sleep(0.03)
-                    resp = dev.get_feature_report(0x08, self.pkt_size)
-                    if resp and len(resp) >= 8:
-                        return list(resp)
-                except Exception:
-                    pass
+                resp = self._try_xfer_on_dev(dev, pkt, self.pkt_size)
+                if resp is not None:
+                    return resp
             except Exception:
                 self._dev = None
+
+            # Auto-switch to an alternate vendor HID pipe (e.g. 0xFF04 / 0xFF05 on VXE/ATK 1K/8K dongles)
+            for alt_path, alt_size in list(self._alt_paths):
+                if alt_path == self.hid_path:
+                    continue
+                alt_dev = None
+                try:
+                    alt_dev = hid.device()
+                    alt_dev.open_path(alt_path)
+                    alt_dev.set_nonblocking(False)
+                    alt_pkt = _compx_checksum(base_pkt, alt_size)
+                    resp = self._try_xfer_on_dev(alt_dev, alt_pkt, alt_size)
+                    if resp is not None:
+                        if self._dev is not None:
+                            try:
+                                self._dev.close()
+                            except Exception:
+                                pass
+                        self.hid_path = alt_path
+                        self.pkt_size = alt_size
+                        self._dev = alt_dev
+                        return resp
+                    alt_dev.close()
+                except Exception:
+                    if alt_dev is not None:
+                        try:
+                            alt_dev.close()
+                        except Exception:
+                            pass
         return None
 
     def _write_pair(self, addr: int, val: int) -> None:
@@ -171,10 +210,15 @@ class CompxMouse(BaseDevice):
             pct = min(100, resp[6])
             charging = resp[7] == 1
             if pct > 0 or charging:
-                return {"available": True, "percent": pct, "charging": charging}
-        return {"available": False, "percent": None, "charging": False}
+                self._last_battery = {"available": True, "percent": pct, "charging": charging}
+                return dict(self._last_battery)
+        return dict(self._last_battery)
 
-    def read_dpi_slots(self) -> list[dict[str, int]]:
+    def read_dpi_slots(self, force: bool = False) -> list[dict[str, int]]:
+        now = time.monotonic()
+        if not force and (now - self._last_eeprom_ts) < 12.0:
+            return [{"slot": i, "dpi": self._dpi_slots[i]} for i in range(4)]
+        self._last_eeprom_ts = now
         try:
             st = self._compx_xfer(0x08, addr=0x0004, read_len=2)
             if st and len(st) >= 8 and st[1] == 0x08:
@@ -327,20 +371,28 @@ class CompxMouse(BaseDevice):
             vid, pid = key
             v1_iface = next((x for x in ifaces if x["usage_page"] == 0xFF02 and x["usage"] == 0x0002), None)
             v2_iface = next((x for x in ifaces if x["usage_page"] == 0xFF05), None)
+            v4_iface = next((x for x in ifaces if x["usage_page"] == 0xFF04 and x["usage"] == 0x0002), None)
             any_vendor = next((x for x in ifaces if x["usage_page"] >= 0xFF00), None)
 
             if v1_iface is not None:
                 vendor_iface, pkt_size = v1_iface, 17
             elif v2_iface is not None:
                 vendor_iface, pkt_size = v2_iface, 64
+            elif v4_iface is not None:
+                vendor_iface, pkt_size = v4_iface, 17
             elif any_vendor is not None:
                 vendor_iface, pkt_size = any_vendor, 17
             else:
                 continue
 
+            alt_paths: list[tuple[bytes, int]] = []
+            for cand, sz in ((v1_iface, 17), (v4_iface, 17), (v2_iface, 64)):
+                if cand is not None and cand["path"] != vendor_iface["path"]:
+                    alt_paths.append((cand["path"], sz))
+
             if key in COMPX_MICE:
                 seen.add(key)
-                found.append(cls(vendor_iface["path"], vid, pid, COMPX_MICE[key], pkt_size=pkt_size))
+                found.append(cls(vendor_iface["path"], vid, pid, COMPX_MICE[key], pkt_size=pkt_size, alt_paths=alt_paths))
                 continue
 
             if vid in WILDCARD_MOUSE_VIDS:
@@ -387,5 +439,5 @@ class CompxMouse(BaseDevice):
                         "brand": brand,
                     }
                     seen.add(key)
-                    found.append(cls(vendor_iface["path"], vid, pid, meta, pkt_size=pkt_size))
+                    found.append(cls(vendor_iface["path"], vid, pid, meta, pkt_size=pkt_size, alt_paths=alt_paths))
         return found

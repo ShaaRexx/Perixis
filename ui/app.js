@@ -36,19 +36,28 @@ let cachedW1Battery = null;
 
 function getDeviceAsset(deviceId, category) {
   const t = currentTheme === "light" ? "light" : "dark";
-  if (deviceId === "logitech-g733") {
+  const id = String(deviceId || "").toLowerCase();
+  const devObj = devices.find((d) => d.id === deviceId) || {};
+  const nameLow = String(devObj.name || "").toLowerCase();
+
+  if (id === "logitech-g733") {
     return `assets/g733-${currentG733Colorway}-${t}.jpg`;
   }
-  if (deviceId === "wraith-w1") {
+  if (id === "wraith-w1" || id.startsWith("wraith-w1-")) {
     return `assets/wraith-w1-${t}.jpg`;
   }
-  if (deviceId === "gamepower-kb") {
+  if (id === "gamepower-kb") {
     return `assets/gamepower-kb-${t}.jpg`;
   }
-  if (deviceId === "asus-fusion-300") {
+  if (id === "asus-fusion-300") {
     return `assets/asus-fusion-300-${t}.jpg`;
   }
-  const cat = category || (devices.find((d) => d.id === deviceId) || {}).category || "";
+  // Dedicated ATK Neptune N9 / N9 Pro / N9 Ultra dark OLED studio render
+  if (id.includes("atk-n9") || nameLow.includes("neptune") || nameLow.includes("atk n9") || nameLow.includes("n9 ")) {
+    return t === "dark" ? "assets/atk-n9-dark.jpg" : "assets/studio-headset-light.jpg";
+  }
+
+  const cat = category || devObj.category || "";
   if (cat === "headset") return `assets/studio-headset-${t}.jpg`;
   if (cat === "mouse") return `assets/studio-mouse-${t}.jpg`;
   if (cat === "keyboard") return `assets/studio-keyboard-${t}.jpg`;
@@ -2767,7 +2776,10 @@ async function openDiscoveryView() {
           <div class="card-title">${t("disc_card_title")}</div>
           <div class="muted">${t("disc_card_desc")}</div>
         </div>
-        <button id="btn-disc-refresh" class="btn-secondary">${t("disc_rescan")}</button>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button id="btn-disc-diag" class="btn-ghost">${t("disc_copy_diag")}</button>
+          <button id="btn-disc-refresh" class="btn-secondary">${t("disc_rescan")}</button>
+        </div>
       </div>
     </div>
 
@@ -2808,6 +2820,19 @@ async function openDiscoveryView() {
       </div>
     `}
   `;
+
+  const btnDiag = document.getElementById("btn-disc-diag");
+  if (btnDiag) {
+    btnDiag.onclick = async () => {
+      try {
+        const rep = await window.pywebview.api.get_diagnostics_report();
+        await navigator.clipboard.writeText(JSON.stringify(rep, null, 2));
+        showToast(t("toast_diag_copied"));
+      } catch (_) {
+        showToast("Rapor kopyalanamadı");
+      }
+    };
+  }
 
   document.getElementById("btn-disc-refresh").onclick = async () => {
     devices = await window.pywebview.api.scan_devices(true);

@@ -249,6 +249,7 @@ class TestPerixisCore(unittest.TestCase):
         for name in (
             "asus-fusion-300-dark.jpg",
             "asus-fusion-300-light.jpg",
+            "atk-n9-dark.jpg",
             "studio-headset-dark.jpg",
             "studio-headset-light.jpg",
             "studio-mouse-dark.jpg",
@@ -259,6 +260,26 @@ class TestPerixisCore(unittest.TestCase):
             "studio-gamepad-light.jpg",
         ):
             self.assertTrue((assets_dir / name).exists(), f"Missing studio asset: {name}")
+
+    def test_universal_profile_engine_applies_to_all_brands_and_global_winlock(self):
+        from unittest.mock import MagicMock
+        from core.profiles import ProfileEngine
+        from core.scanner import DeviceManager
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = ConfigManager(path=Path(td) / "config.json")
+            dm = DeviceManager(config=cfg)
+            mock_mouse = MagicMock(spec=CompxMouse)
+            mock_mouse.get_info.return_value = MagicMock(name="VXE R1")
+            mock_mouse.get_info.return_value.name = "VXE R1"
+            dm.devices["vxe-r1-1k"] = mock_mouse
+
+            mock_blocker = MagicMock()
+            eng = ProfileEngine(manager=dm, config=cfg, global_win_blocker=mock_blocker)
+            res = eng.apply_profile("fps")
+            self.assertTrue(res["ok"])
+            mock_mouse.set_polling_rate.assert_called()
+            mock_blocker.set_enabled.assert_called_with(True)
 
 
 if __name__ == "__main__":

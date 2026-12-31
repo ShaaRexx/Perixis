@@ -7,8 +7,9 @@ from typing import Any
 
 from core.config_manager import ConfigManager
 from core.scanner import DeviceManager
+from devices.asus_mouse import AsusRogMouse
 from devices.compx_mouse import CompxMouse
-from devices.generic_keyboard import GamepowerKeyboard
+from devices.generic_keyboard import GamepowerKeyboard, WinKeyBlocker
 from devices.generic_usb import GenericUSBDevice
 from devices.headset_family import UniversalHeadset
 from devices.logitech_g733 import LogitechG733
@@ -17,11 +18,17 @@ from devices.wraith_w1 import WraithW1
 
 
 class ProfileEngine:
-    """Applies, creates, and manages cross-device profiles."""
+    """Applies, creates, and manages cross-device profiles universally across all brands."""
 
-    def __init__(self, manager: DeviceManager, config: ConfigManager):
+    def __init__(
+        self,
+        manager: DeviceManager,
+        config: ConfigManager,
+        global_win_blocker: WinKeyBlocker | None = None,
+    ):
         self.manager = manager
         self.config = config
+        self.global_win_blocker = global_win_blocker
 
     def apply_profile(self, profile_id: str) -> dict[str, Any]:
         profile = self.config.get_profile(profile_id)
@@ -54,27 +61,48 @@ class ProfileEngine:
                 self.config.set_g733_sidetone(int(g733_cfg["sidetone"]))
             applied.append("Logitech G733")
 
-        # 1b. Other wireless headsets (SteelSeries/HyperX/Corsair/Razer)
-        if isinstance(g733_cfg, dict) and "sidetone" in g733_cfg:
-            for dev in self.manager.devices.values():
+        # 1b. All other headsets (SteelSeries/HyperX/Corsair/Razer/ATK/ASUS ROG)
+        if isinstance(g733_cfg, dict):
+            for dev_id, dev in list(self.manager.devices.items()):
                 if isinstance(dev, UniversalHeadset):
                     try:
-                        dev.set_sidetone(int(g733_cfg["sidetone"]))
-                        applied.append(dev.get_info().name)
+                        changed_hs = False
+                        if not dev.wired and "sidetone" in g733_cfg:
+                            dev.set_sidetone(int(g733_cfg["sidetone"]))
+                            self.config.set_headset_setting(dev_id, "sidetone", int(g733_cfg["sidetone"]))
+                            changed_hs = True
+                        if dev.has_hw_eq and isinstance(g733_cfg.get("eq"), list) and len(g733_cfg["eq"]) == 10:
+                            dev.set_eq(g733_cfg["eq"])
+                            self.config.set_headset_setting(dev_id, "eq", list(g733_cfg["eq"]))
+                            changed_hs = True
+                        if dev.has_lighting and "rgb_mode" in g733_cfg:
+                            l_res = dev.set_lighting(
+                                str(g733_cfg.get("rgb_mode", "fixed")),
+                                str(g733_cfg.get("color_top", "#00e5ff")),
+                                int(g733_cfg.get("brightness", 100)),
+                            )
+                            if l_res.get("ok"):
+                                self.config.set_headset_setting(dev_id, "lighting", l_res["lighting"])
+                            changed_hs = True
+                        if changed_hs:
+                            applied.append(dev.get_info().name)
                     except Exception:
                         pass
 
-        # 2. All connected mice (Wraith W1, Logitech G, Compx/WebHID)
+        # 2. All connected mice (Wraith W1, Compx/VXE/ATK/Scyrox/Lamzu, ASUS ROG, Logitech G)
         w1_cfg = profile.get("w1")
         if isinstance(w1_cfg, dict):
-            for dev in self.manager.devices.values():
-                if isinstance(dev, WraithW1):
-                    if w1_cfg.get("polling_hz") is not None:
-                        dev.set_polling_rate(int(w1_cfg["polling_hz"]))
-                    if w1_cfg.get("dpi_slot") is not None:
-                        dev.switch_dpi_slot(int(w1_cfg["dpi_slot"]))
-                    applied.append(dev.get_info().name)
-                elif isinstance(dev, (LogitechGMouse, CompxMouse)):
+            for dev in list(self.manager.devices.values()):
+                if isinstance(dev, (WraithW1, CompxMouse, AsusRogMouse)):
+                    try:
+                        if w1_cfg.get("polling_hz") is not None:
+                            dev.set_polling_rate(int(w1_cfg["polling_hz"]))
+                        if w1_cfg.get("dpi_slot") is not None:
+                            dev.switch_dpi_slot(int(w1_cfg["dpi_slot"]))
+                        applied.append(dev.get_info().name)
+                    except Exception:
+                        pass
+                elif isinstance(dev, LogitechGMouse):
                     if w1_cfg.get("polling_hz") is not None:
                         try:
                             dev.set_polling_rate(int(w1_cfg["polling_hz"]))
@@ -82,17 +110,24 @@ class ProfileEngine:
                         except Exception:
                             pass
 
-        # 3. All connected keyboards (Gamepower + Generic USB Keyboards)
+        # 3. Universal Windows Key Lock (works on EVERY PC/laptop + any connected keyboard)
         kb_cfg = profile.get("keyboard")
         if isinstance(kb_cfg, dict) and "win_key_lock" in kb_cfg:
             lock_val = bool(kb_cfg["win_key_lock"])
-            for dev in self.manager.devices.values():
+            kb_applied = False
+            for dev in list(self.manager.devices.values()):
                 if isinstance(dev, GamepowerKeyboard):
                     dev.set_win_key_lock(lock_val)
                     applied.append(dev.get_info().name)
+                    kb_applied = True
                 elif isinstance(dev, GenericUSBDevice) and dev.category == "keyboard":
                     dev.set_win_key_lock(lock_val)
                     applied.append(dev.get_info().name)
+                    kb_applied = True
+            if self.global_win_blocker is not None:
+                self.global_win_blocker.set_enabled(lock_val)
+                if not kb_applied:
+                    applied.append("Windows Tuşu Kilidi")
 
         self.config.set_app_setting("active_profile_id", profile_id)
         return {"ok": True, "profile": profile, "applied": applied}
