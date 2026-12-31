@@ -271,7 +271,23 @@ def _ps_quote(p: Path | str) -> str:
     return "'" + str(p).replace("'", "''") + "'"
 
 
+_PS_SHA256_HELPER = r"""
+function Get-PerixisSha256([string]$Path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant())
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+}
+"""
+
+
 def _spawn_detached_ps1(ps1_path: Path) -> None:
+    env = os.environ.copy()
+    env.pop("PSModulePath", None)
     subprocess.Popen(
         [
             str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
@@ -283,6 +299,7 @@ def _spawn_detached_ps1(ps1_path: Path) -> None:
             "-File",
             str(ps1_path),
         ],
+        env=env,
         creationflags=(
             subprocess.CREATE_NO_WINDOW
             | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -308,9 +325,9 @@ Remove-Item -LiteralPath {_ps_quote(work)} -Recurse -Force -ErrorAction Silently
 
 
 def _launch_silent_setup_updater(setup: Path, exe: Path, work: Path, version: str, digest: str) -> None:
-    _launch_update(work, exe, version, f"""
+    _launch_update(work, exe, version, _PS_SHA256_HELPER + f"""
 $setup = {_ps_quote(setup)}
-if ((Get-FileHash -LiteralPath $setup).Hash -ne {_ps_quote(digest)}) {{ throw 'SHA-256' }}
+if ((Get-PerixisSha256 $setup) -ne {_ps_quote(digest)}) {{ throw 'SHA-256' }}
 Unblock-File -LiteralPath $setup
 $argsLine = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /PERIXISUPDATE=1 /DIR="' + $dst + '"'
 $proc = Start-Process -FilePath $setup -ArgumentList $argsLine -Wait -PassThru
@@ -327,7 +344,7 @@ def _portable_copy_script(source: Path) -> str:
         raise ValueError("Perixis.exe / _internal")
     manifest = [{"path": str(p.relative_to(source)), "sha": _compute_sha256(p)}
                 for p in [*files, exe]]
-    return f"""
+    return _PS_SHA256_HELPER + f"""
 $src = {_ps_quote(source)}
 $manifest = ConvertFrom-Json -InputObject {_ps_quote(json.dumps(manifest))}
 """ + r"""
@@ -346,7 +363,7 @@ foreach ($entry in $manifest) {
     $tmp = [IO.Path]::Combine($dir, [IO.Path]::GetRandomFileName())
     [IO.File]::Copy($from, $tmp, $false)
     try {
-        if ((Get-FileHash -LiteralPath $tmp).Hash -ne $entry.sha) { throw 'SHA-256' }
+        if ((Get-PerixisSha256 $tmp) -ne $entry.sha) { throw 'SHA-256' }
         Unblock-File -LiteralPath $tmp
         if ([IO.File]::Exists($to)) {
             $backup = [IO.Path]::Combine($dir, [IO.Path]::GetRandomFileName())
