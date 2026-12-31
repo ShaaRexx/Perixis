@@ -2952,18 +2952,30 @@ function showSidebarUpdateButton(res) {
   latestUpdateInfo = res;
   const btn = document.getElementById("btn-sidebar-update");
   const lbl = document.getElementById("lbl-sidebar-update");
-  if (!btn || !lbl) return;
-  lbl.textContent = `${t("sidebar_update_avail")} (v${res.latest_version})`;
-  btn.classList.remove("hidden");
-  btn.onclick = async () => {
-    await openSettingsView();
-    const card = document.getElementById("card-settings-update");
-    if (card) {
-      card.scrollIntoView({ behavior: "smooth", block: "center" });
-      card.classList.add("card-highlight-pulse");
-      setTimeout(() => card.classList.remove("card-highlight-pulse"), 1800);
-    }
-  };
+  if (btn && lbl) {
+    lbl.textContent = `${t("sidebar_update_avail")} (v${res.latest_version})`;
+    btn.classList.remove("hidden");
+    btn.onclick = async () => {
+      await openSettingsView();
+      const card = document.getElementById("card-settings-update");
+      if (card) {
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        card.classList.add("card-highlight-pulse");
+        setTimeout(() => card.classList.remove("card-highlight-pulse"), 1800);
+      }
+    };
+  }
+  // If user is already viewing Settings when background check discovers an update, reveal the green button live
+  const btnInstall = document.getElementById("btn-install-upd");
+  const lblInstall = document.getElementById("lbl-install-upd");
+  const stEl = document.getElementById("lbl-manual-upd-status");
+  if (btnInstall) {
+    btnInstall.classList.remove("hidden");
+    if (lblInstall) lblInstall.textContent = `${t("settings_install_btn")} (v${res.latest_version})`;
+  }
+  if (stEl && res.current_version && res.latest_version) {
+    stEl.textContent = `v${res.current_version} → v${res.latest_version}`;
+  }
 }
 
 function renderUpdateProgressState(prog) {
@@ -2976,18 +2988,25 @@ function renderUpdateProgressState(prog) {
   if (!wrap || !prog || prog.state === "idle") return;
 
   wrap.classList.remove("hidden");
-  if (stageEl) stageEl.textContent = prog.message || "Güncelleniyor...";
+  const msgRaw = prog.message || "Güncelleniyor...";
+  if (stageEl) {
+    stageEl.textContent = (window.currentLang === "en" && window.translateTextToEn)
+      ? window.translateTextToEn(msgRaw)
+      : msgRaw;
+  }
   if (fillEl) {
     fillEl.style.width = `${Math.max(4, Math.min(100, prog.percent || 0))}%`;
     fillEl.classList.toggle("error", prog.state === "error");
   }
   if (statsEl) {
     if (prog.state === "error") {
-      statsEl.textContent = "Hata";
+      statsEl.textContent = window.currentLang === "en" ? "Error" : "Hata";
     } else if (prog.state === "downloading" && prog.total_mb > 0) {
-      statsEl.textContent = `%${prog.percent} · ${prog.downloaded_mb} / ${prog.total_mb} MB (${prog.speed_mbps} MB/s)`;
+      statsEl.textContent = window.currentLang === "en"
+        ? `${prog.percent}% · ${prog.downloaded_mb} / ${prog.total_mb} MB (${prog.speed_mbps} MB/s)`
+        : `%${prog.percent} · ${prog.downloaded_mb} / ${prog.total_mb} MB (${prog.speed_mbps} MB/s)`;
     } else {
-      statsEl.textContent = `%${prog.percent || 0}`;
+      statsEl.textContent = window.currentLang === "en" ? `${prog.percent || 0}%` : `%${prog.percent || 0}`;
     }
   }
 

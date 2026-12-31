@@ -317,6 +317,7 @@ def _launch_silent_setup_updater(
     """Run Inno Setup silently into install_dir and guarantee Perixis.exe relaunches."""
     log_path = _appdata_dir() / "update.log"
     ps1_path = work_dir / "apply_setup_update.ps1"
+    cur_pid = os.getpid()
 
     ps1_content = f"""$ErrorActionPreference = 'Continue'
 $setup = {_ps_quote(setup_exe)}
@@ -324,37 +325,36 @@ $dst = {_ps_quote(install_dir)}
 $exe = {_ps_quote(exe_path)}
 $work = {_ps_quote(work_dir)}
 $log = {_ps_quote(log_path)}
+$parentPid = {cur_pid}
 
 function Log($m) {{ Add-Content -Path $log -Value ("[" + (Get-Date -Format "HH:mm:ss") + "] " + $m) }}
 Set-Content -Path $log -Value ("--- Perixis Hybrid Setup Updater Started " + (Get-Date) + " ---")
 
-# 1. Wait cleanly for running Perixis.exe to exit
+# 1. Wait cleanly for running Perixis.exe (including exact parent PID) to exit
 for ($i = 0; $i -lt 12; $i++) {{
-    $procs = Get-Process -Name "Perixis" -ErrorAction SilentlyContinue
-    if (-not $procs) {{ break }}
+    $procs = @(Get-Process -Name "Perixis" -ErrorAction SilentlyContinue)
+    $parent = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+    if ($procs.Count -eq 0 -and -not $parent) {{ break }}
     if ($i -ge 4) {{
         Log "Force-stopping remaining Perixis.exe..."
         $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+        if ($parent) {{ Stop-Process -Id $parentPid -Force -ErrorAction SilentlyContinue }}
     }}
     Start-Sleep -Milliseconds 400
 }}
-Start-Sleep -Milliseconds 300
+Start-Sleep -Milliseconds 600
 
-# 2. Run Inno Setup silently into the exact install directory
-$args = @(
-    '/VERYSILENT',
-    '/SUPPRESSMSGBOXES',
-    '/NORESTART',
-    '/CLOSEAPPLICATIONS',
-    "/DIR=$dst"
-)
-Log "Running silent setup: $setup -> $dst"
-$proc = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru
+# 2. Strip Mark-of-the-Web on downloaded installer and run Inno Setup silently
+Unblock-File -Path $setup -ErrorAction SilentlyContinue
+# Properly quote /DIR so paths containing spaces or non-ASCII characters never split in PS 5.1
+$argLine = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR="' + $dst + '"'
+Log "Running silent setup: $setup $argLine"
+$proc = Start-Process -FilePath $setup -ArgumentList $argLine -Wait -PassThru
 Log ("Setup exit code: " + $proc.ExitCode)
 
 # 3. Guarantee Perixis.exe is running (Inno Setup [Run] with WizardSilent launches it,
-#    but we double-check after 1.5s as a safety net)
-Start-Sleep -Milliseconds 1500
+#    but we double-check after 1.8s as a safety net)
+Start-Sleep -Milliseconds 1800
 $running = Get-Process -Name "Perixis" -ErrorAction SilentlyContinue
 if (-not $running -and (Test-Path $exe)) {{
     Log "Relaunching updated Perixis.exe (fallback)..."
@@ -376,6 +376,7 @@ def _launch_zip_mirror_updater(
     """Mirror extracted ZIP files via robocopy /MIR (for portable installs) and relaunch."""
     log_path = _appdata_dir() / "update.log"
     ps1_path = work_dir / "apply_update.ps1"
+    cur_pid = os.getpid()
 
     ps1_content = f"""$ErrorActionPreference = 'Continue'
 $src = {_ps_quote(source_dir)}
@@ -383,29 +384,38 @@ $dst = {_ps_quote(install_dir)}
 $exe = {_ps_quote(exe_path)}
 $work = {_ps_quote(work_dir)}
 $log = {_ps_quote(log_path)}
+$parentPid = {cur_pid}
 
 function Log($m) {{ Add-Content -Path $log -Value ("[" + (Get-Date -Format "HH:mm:ss") + "] " + $m) }}
 Set-Content -Path $log -Value ("--- Perixis Hybrid ZIP Updater Started " + (Get-Date) + " ---")
 
 # 1. Wait cleanly for Perixis.exe to exit (force-stop after 2s if still alive)
 for ($i = 0; $i -lt 12; $i++) {{
-    $procs = Get-Process -Name "Perixis" -ErrorAction SilentlyContinue
-    if (-not $procs) {{ break }}
+    $procs = @(Get-Process -Name "Perixis" -ErrorAction SilentlyContinue)
+    $parent = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+    if ($procs.Count -eq 0 -and -not $parent) {{ break }}
     if ($i -ge 4) {{
         Log "Force-stopping remaining Perixis.exe..."
         $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+        if ($parent) {{ Stop-Process -Id $parentPid -Force -ErrorAction SilentlyContinue }}
     }}
     Start-Sleep -Milliseconds 400
 }}
-Start-Sleep -Milliseconds 300
+Start-Sleep -Milliseconds 600
 
-# 2. Mirror extracted update into install folder with retry on any momentarily locked DLL
+# 2. Strip Mark-of-the-Web on extracted files so pythonnet DLLs never fail to load
+Get-ChildItem -Path $src -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+
+# 3. Mirror extracted update into install folder with retry on any momentarily locked DLL
 Log "Copying files via robocopy /MIR from $src to $dst"
 & robocopy $src $dst /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS | Out-Null
 $rc = $LASTEXITCODE
 Log "Robocopy exit code: $rc"
+if ($rc -ge 8) {{
+    Log "ERROR: Robocopy reported copy failure ($rc)"
+}}
 
-# 3. Relaunch updated Perixis.exe
+# 4. Relaunch updated Perixis.exe
 if (Test-Path $exe) {{
     Log "Launching updated Perixis.exe..."
     Start-Process -FilePath $exe -WorkingDirectory $dst
@@ -525,6 +535,11 @@ class HybridUpdateSession:
             total_downloaded = 0
             start_ts = time.monotonic()
             with urllib.request.urlopen(req, timeout=90) as resp, open(target_file, "wb") as out:
+                final_url = resp.geturl()
+                if not _is_trusted_update_url(final_url):
+                    raise ValueError("Güvenilir olmayan yönlendirme adresi engellendi.")
+                if getattr(resp, "status", 200) != 200:
+                    raise ValueError(f"Sunucu hatası (HTTP {getattr(resp, 'status', '?')}).")
                 content_length = int(resp.headers.get("Content-Length") or 0)
                 total_mb = round(content_length / (1024 * 1024), 1) if content_length > 0 else 0.0
                 self._set(total_mb=total_mb, message="Güncelleme indiriliyor...")
