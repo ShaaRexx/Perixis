@@ -12,7 +12,7 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 
 <br/>
 
-[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir-v1.9.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)
+[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir-v1.9.1-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)
 
 <sub>Tek tıkla ZIP'i indir → Klasöre çıkar → <strong>Perixis.exe</strong>'yi çalıştır. Kurulum sihirbazı yok, arka planda ekstra servis bırakmaz.</sub>
 

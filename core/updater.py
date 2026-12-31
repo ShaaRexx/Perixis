@@ -162,7 +162,7 @@ def download_and_launch_updater(download_url: str) -> dict[str, Any]:
         exe_path = Path(sys.executable)
         bat_path = work_dir / "apply_update.bat"
 
-        # Wait cleanly until Perixis.exe & its single-instance mutex are fully released, then swap & relaunch
+        # Use robocopy with retry (/R:8 /W:1) so locked DLLs/WebView2 never leave a half-copied blank UI
         bat_content = f"""@echo off
 setlocal
 set /a tries=0
@@ -170,17 +170,16 @@ set /a tries=0
 tasklist /FI "IMAGENAME eq Perixis.exe" 2>NUL | find /I "Perixis.exe" >NUL
 if "%ERRORLEVEL%"=="0" (
     set /a tries+=1
-    if %tries% GEQ 6 taskkill /F /IM Perixis.exe >nul 2>&1
+    if %tries% GEQ 4 taskkill /F /T /IM Perixis.exe >nul 2>&1
     if %tries% LSS 12 (
         timeout /t 1 /nobreak >nul
         goto waitloop
     )
 )
+timeout /t 2 /nobreak >nul
+robocopy "{source_dir}" "{install_dir}" /E /IS /IT /R:8 /W:1 /NFL /NDL /NJH /NJS >nul
 timeout /t 1 /nobreak >nul
-if exist "{install_dir}\\_internal" rmdir /S /Q "{install_dir}\\_internal" >nul 2>&1
-xcopy /E /Y /I "{source_dir}\\*" "{install_dir}\\" >nul
-timeout /t 1 /nobreak >nul
-start "" /D "{install_dir}" "{exe_path}"
+if exist "{exe_path}" start "" /D "{install_dir}" "{exe_path}"
 rmdir /S /Q "{work_dir}" >nul 2>&1
 """
         bat_path.write_text(bat_content, encoding="utf-8")

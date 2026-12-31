@@ -28,10 +28,11 @@ ADAPTER_CLASSES: list[type[BaseDevice]] = [
 ]
 
 # Virtual / internal system VIDs to hide from unknown peripheral discovery
-IGNORED_VIDS = {0x0000, 0x045E, 0x048D, 0x0B05, 0x2808, 0x8087, 0x1022}
+IGNORED_VIDS = {0x0000, 0x045E, 0x048D, 0x2808, 0x8087, 0x1022}
 
-# Smart Brand Auto-Detection: Wraith Esports ecosystem + popular gaming brands (ATK, Havit, Monster, etc.)
+# Smart Brand Auto-Detection: 65+ global, Wraith Esports, boutique & Turkey-popular peripheral brands
 KNOWN_BRAND_KEYWORDS: list[tuple[str, str]] = [
+    # Wraith Esports & Boutique Esports
     ("wraith", "Wraith"),
     ("atk", "ATK"),
     ("vxe", "VXE / VGN"),
@@ -47,31 +48,87 @@ KNOWN_BRAND_KEYWORDS: list[tuple[str, str]] = [
     ("madlions", "Madlions"),
     ("drunkdeer", "DrunkDeer"),
     ("endgame", "Endgame Gear"),
+    ("arbiter", "Arbiter Studio"),
+    ("polar 65", "Arbiter Studio"),
+    ("polar 75", "Arbiter Studio"),
     ("chilkey", "Chilkey"),
     ("melgeek", "MelGeek"),
     ("nuphy", "NuPhy"),
     ("wooting", "Wooting"),
+    ("luminkey", "Luminkey"),
+    ("gravastar", "Gravastar"),
+    ("pwnage", "Pwnage"),
+    ("vaxee", "Vaxee"),
+    ("finalmouse", "Finalmouse"),
+    ("g-wolves", "G-Wolves"),
+    ("gwolves", "G-Wolves"),
+    # Global Big Gaming Brands (ASUS ROG/TUF, ZOWIE, Elgato, MSI, ROCCAT, Astro, JBL, EPOS, etc.)
+    ("rog ", "ASUS ROG"),
+    ("asus rog", "ASUS ROG"),
+    ("tuf gaming", "ASUS TUF"),
+    ("asus tuf", "ASUS TUF"),
+    ("harpe ace", "ASUS ROG"),
+    ("gladius", "ASUS ROG"),
+    ("keris", "ASUS ROG"),
+    ("azoth", "ASUS ROG"),
+    ("falchion", "ASUS ROG"),
+    ("zowie", "ZOWIE / BenQ"),
+    ("benq", "ZOWIE / BenQ"),
+    ("elgato", "Elgato"),
+    ("msi ", "MSI"),
+    ("roccat", "ROCCAT"),
+    ("turtle beach", "Turtle Beach"),
+    ("astro ", "Astro"),
+    ("jbl quantum", "JBL Quantum"),
+    ("epos", "EPOS / Sennheiser"),
+    ("sennheiser", "EPOS / Sennheiser"),
+    ("beyerdynamic", "Beyerdynamic"),
+    ("shure", "Shure"),
+    ("yeti", "Blue"),
+    ("glorious", "Glorious"),
+    ("fifine", "Fifine"),
+    # Keyboards & Controllers
+    ("royal kludge", "Royal Kludge"),
+    ("monsgeek", "MonsGeek"),
+    ("ducky", "Ducky"),
+    ("varmilo", "Varmilo"),
+    ("keychron", "Keychron"),
+    ("lemokey", "Lemokey"),
+    ("anne pro", "Anne Pro"),
+    ("akko", "Akko"),
+    ("aula", "Aula"),
+    ("ajazz", "Ajazz"),
+    ("mchose", "MCHOSE"),
+    ("attack shark", "Attack Shark"),
+    ("gulikit", "GuliKit"),
+    ("easysmx", "EasySMX"),
+    ("machenike", "Machenike"),
+    ("thrustmaster", "Thrustmaster"),
+    # Popular in Turkey (Havit, Monster Pusat, Bloody, James Donkey, Gamepower, Rampage, GameBooster, etc.)
     ("havit", "Havit"),
     ("gamenote", "Havit"),
     ("fuxi", "Havit"),
     ("h2002", "Havit"),
     ("monster", "Monster"),
     ("pusat", "Monster Pusat"),
+    ("bloody", "Bloody"),
+    ("a4tech", "A4Tech / Bloody"),
+    ("james donkey", "James Donkey"),
     ("gamepower", "Gamepower"),
+    ("gamebooster", "GameBooster"),
     ("rampage", "Rampage"),
     ("fantech", "Fantech"),
-    ("attack shark", "Attack Shark"),
-    ("mchose", "MCHOSE"),
-    ("ajazz", "Ajazz"),
-    ("aula", "Aula"),
-    ("akko", "Akko"),
-    ("keychron", "Keychron"),
     ("redragon", "Redragon"),
-    ("glorious", "Glorious"),
-    ("fifine", "Fifine"),
+    ("trust ", "Trust GXT"),
+    ("gxt ", "Trust GXT"),
+    ("omen", "HP Omen"),
+    ("legion", "Lenovo Legion"),
+    ("alienware", "Alienware"),
+    ("inca", "Inca"),
+    ("frisby", "Frisby"),
 ]
 
-# Ecosystem VIDs whose unclaimed keyboards/headsets/mice should auto-register cleanly
+# Ecosystem VIDs whose unclaimed peripherals should auto-register cleanly
 KNOWN_ECOSYSTEM_VIDS: dict[int, str] = {
     0x373B: "ATK / Madlions",
     0x3554: "Wraith / Compx",
@@ -80,6 +137,12 @@ KNOWN_ECOSYSTEM_VIDS: dict[int, str] = {
     0x3367: "Endgame Gear",
     0x352D: "DrunkDeer",
     0x040B: "Havit",
+    0x0D8C: "C-Media USB Audio",
+    0x0B05: "ASUS ROG / TUF",
+    0x09DA: "Bloody / A4Tech",
+    0x0FD9: "Elgato",
+    0x1E7D: "ROCCAT",
+    0x10F5: "Turtle Beach",
     0x320F: "Evision / Gaming KB",
 }
 
@@ -186,6 +249,9 @@ class DeviceManager:
                     matched_brand = brand_label
                     break
             if matched_brand is None and vid in KNOWN_ECOSYSTEM_VIDS:
+                # Skip internal ASUS AURA motherboard LED controllers (not a peripheral)
+                if vid == 0x0B05 and ("aura" in combined or "motherboard" in combined or "led controller" in combined):
+                    continue
                 matched_brand = KNOWN_ECOSYSTEM_VIDS[vid]
             if matched_brand is None:
                 continue

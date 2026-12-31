@@ -126,6 +126,15 @@
       "vid": "0x040B",
       "pids": ["0x0897"],
       "protocol": "havit_wireless_headset"
+    },
+    {
+      "id": "havit-h2002p",
+      "name": "Havit Gamenote H2002P RGB 7.1",
+      "brand": "Havit",
+      "category": "headset",
+      "vid": "0x0D8C",
+      "pids": ["0x0012"],
+      "protocol": "cmedia_usb_headset"
     }
   ]
 }
