@@ -1201,6 +1201,36 @@ for (const f of ["ui/app.js","ui/js/colorways.js","ui/js/macros.js"])
             self.assertFalse(mouse.set_sleep_timer(300)["ok"])
             self.assertFalse(any(a == 0x00B5 for a, _ in writes))
 
+    def test_all_colorway_and_model_assets_exist(self):
+        assets_dir = Path(__file__).resolve().parents[1] / "ui" / "assets"
+        expected = [
+            "atk-n9-dark.jpg", "atk-n9-black-light.jpg", "atk-n9-white-dark.jpg", "atk-n9-white-light.jpg",
+            "vxe-r1-black-dark.jpg", "vxe-r1-black-light.jpg", "vxe-r1-white-dark.jpg", "vxe-r1-white-light.jpg",
+            "atk-f1-dark.jpg", "atk-f1-light.jpg", "scyrox-v8-dark.jpg",
+            "wlmouse-beastx-dark.jpg", "wlmouse-beastx-light.jpg",
+            "gpx-superlight-black-dark.jpg", "gpx-superlight-white-dark.jpg",
+        ]
+        for fname in expected:
+            self.assertTrue((assets_dir / fname).is_file(), f"Missing asset: {fname}")
+
+        js = r"""
+const fs = require("fs"), vm = require("vm"), assert = require("assert");
+const ctx = vm.createContext({ window: { currentLang: "tr" } });
+vm.runInContext(fs.readFileSync("ui/js/colorways.js", "utf8"), ctx);
+assert.equal(ctx.getColorwaysForDevice({ id: "atk-n9-ultra", name: "ATK Neptune N9 Ultra" }).length, 2);
+assert.equal(ctx.getColorwaysForDevice({ id: "vxe-r1-1k", name: "VXE R1" }).length, 2);
+assert.equal(ctx.getColorwaysForDevice({ id: "logi-gpx-superlight-2", name: "Logitech G PRO X Superlight 2" }).length, 2);
+assert.equal(ctx.getColorwaysForDevice({ id: "wraith-w1", name: "Wraith W1 Freestyle" }).length, 0);
+assert.equal(ctx.getColorwaysForDevice({ id: "asus-fusion-300", name: "ASUS ROG Strix Fusion 300" }).length, 0);
+assert.equal(ctx.getColorwaysForDevice({ id: "generic-headset", name: "USB Headset" }).length, 0);
+ctx.window.deviceColorways["vxe-r1-1k"] = "white";
+assert.equal(ctx.getColorwayAssetForDevice({ id: "vxe-r1-1k", name: "VXE R1" }, "dark"), "assets/vxe-r1-white-dark.jpg");
+assert.equal(ctx.getColorwayAssetForDevice({ id: "vxe-r1-1k", name: "VXE R1" }, "light"), "assets/vxe-r1-white-light.jpg");
+"""
+        result = subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
 
 if __name__ == "__main__":
     unittest.main()

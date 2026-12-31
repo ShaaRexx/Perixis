@@ -1,15 +1,40 @@
 /* Perixis — Universal Device Colorways Registry & Hero Visual Helper */
 window.deviceColorways = {};
 
-const _CW_DEFAULT = { id: "black", label: "Siyah", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", filter: "none" };
+const _CW_DEFAULT = { id: "black", label: "Siyah", labelEn: "Black", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", filter: "none" };
 
-// Option A: Only models with dedicated per-colorway studio renders show a Colorway picker.
+// Option A: Only models with dedicated per-colorway studio 3D renders show a Colorway picker.
 // Logitech G733 renders its own 4-photo colorway bar (white/black/blue/lilac) directly in app.js.
-const MODEL_COLORWAY_PRESETS = {};
+// Wraith W1 Freestyle only exists in black (single photo, no picker).
+const MODEL_COLORWAY_GROUPS = [
+  {
+    match: (id, nameLow) => id.includes("atk-n9") || nameLow.includes("neptune") || nameLow.includes("atk n9") || nameLow.includes("n9 "),
+    colorways: [
+      { id: "black", label: "Siyah", labelEn: "Black", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", dark: "assets/atk-n9-dark.jpg", light: "assets/atk-n9-black-light.jpg", filter: "none" },
+      { id: "white", label: "Beyaz", labelEn: "White", swatch: "#f4f4f5", glow: "rgba(226, 232, 240, 0.28)", dark: "assets/atk-n9-white-dark.jpg", light: "assets/atk-n9-white-light.jpg", filter: "none" },
+    ],
+  },
+  {
+    match: (id, nameLow) => id.startsWith("vxe-r1") || id.startsWith("vxe-mad-r") || nameLow.includes("vxe r1") || nameLow.includes("mad r"),
+    colorways: [
+      { id: "black", label: "Siyah", labelEn: "Black", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", dark: "assets/vxe-r1-black-dark.jpg", light: "assets/vxe-r1-black-light.jpg", filter: "none" },
+      { id: "white", label: "Beyaz", labelEn: "White", swatch: "#f4f4f5", glow: "rgba(226, 232, 240, 0.28)", dark: "assets/vxe-r1-white-dark.jpg", light: "assets/vxe-r1-white-light.jpg", filter: "none" },
+    ],
+  },
+  {
+    match: (id, nameLow) => id.startsWith("logi-gpx-superlight") || nameLow.includes("superlight"),
+    colorways: [
+      { id: "black", label: "Siyah", labelEn: "Black", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", dark: "assets/gpx-superlight-black-dark.jpg", light: "assets/gpx-superlight-black-dark.jpg", filter: "none" },
+      { id: "white", label: "Beyaz", labelEn: "White", swatch: "#f4f4f5", glow: "rgba(226, 232, 240, 0.28)", dark: "assets/gpx-superlight-white-dark.jpg", light: "assets/gpx-superlight-white-dark.jpg", filter: "none" },
+    ],
+  },
+];
 
 function getColorwaysForDevice(dev) {
-  const id = (dev && dev.id ? dev.id : "").toLowerCase();
-  return MODEL_COLORWAY_PRESETS[id] || [];
+  const id = (dev && dev.id ? String(dev.id) : "").toLowerCase();
+  const nameLow = (dev && dev.name ? String(dev.name) : "").toLowerCase();
+  const grp = MODEL_COLORWAY_GROUPS.find((g) => g.match(id, nameLow));
+  return grp ? grp.colorways : [];
 }
 
 function getActiveColorwayObj(dev) {
@@ -17,6 +42,18 @@ function getActiveColorwayObj(dev) {
   if (!list.length) return _CW_DEFAULT;
   const saved = window.deviceColorways[dev.id];
   return list.find((c) => c.id === saved) || list[0];
+}
+
+function getColorwayLabel(cw) {
+  return window.currentLang === "en" ? (cw.labelEn || cw.label) : cw.label;
+}
+
+function getColorwayAssetForDevice(dev, theme) {
+  const list = getColorwaysForDevice(dev);
+  if (!list.length) return null;
+  const active = getActiveColorwayObj(dev);
+  const t = theme === "light" ? "light" : "dark";
+  return active[t] || active.dark || null;
 }
 
 function renderColorwayPickerHtml(dev, prefix) {
@@ -31,7 +68,7 @@ function renderColorwayPickerHtml(dev, prefix) {
         <button
           class="colorway-dot ${prefix}-cw-btn ${c.id === active.id ? "active" : ""}"
           data-cw="${c.id}"
-          title="${c.label}"
+          title="${getColorwayLabel(c)}"
           style="background: ${c.swatch};"
         ></button>
       `).join("")}
@@ -102,8 +139,9 @@ function wireColorwayPicker(panel, dev, prefix, onColorChange) {
       window.deviceColorways[dev.id] = cwId;
       panel.querySelectorAll(`.${prefix}-cw-btn`).forEach((b) => b.classList.toggle("active", b.dataset.cw === cwId));
       await window.pywebview.api.set_device_colorway(dev.id, cwId);
+      if (typeof refreshVisibleProductImages === "function") refreshVisibleProductImages();
       if (typeof onColorChange === "function") onColorChange(cwObj);
-      showToast(`${dev.name}: ${cwObj.label}`);
+      showToast(`${dev.name}: ${getColorwayLabel(cwObj)}`);
     };
   });
 }

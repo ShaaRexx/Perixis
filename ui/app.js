@@ -53,9 +53,20 @@ function getDeviceAsset(deviceId, category) {
   if (id === "asus-fusion-300") {
     return `assets/asus-fusion-300-${t}.jpg`;
   }
-  // Dedicated ATK Neptune N9 / N9 Pro / N9 Ultra dark OLED studio render
-  if (id.includes("atk-n9") || nameLow.includes("neptune") || nameLow.includes("atk n9") || nameLow.includes("n9 ")) {
-    return t === "dark" ? "assets/atk-n9-dark.jpg" : "assets/studio-headset-light.jpg";
+  // Multi-colorway studio 3D models (ATK Neptune N9, VXE R1/Mad R, Logitech G PRO X Superlight)
+  if (typeof getColorwayAssetForDevice === "function") {
+    const cwAsset = getColorwayAssetForDevice(devObj.id ? devObj : { id: deviceId, name: devObj.name || "" }, t);
+    if (cwAsset) return cwAsset;
+  }
+  // Dedicated single-colorway Wraith / Esports studio 3D renders
+  if (id.startsWith("atk-f1") || id === "atk-8k-wireless" || nameLow.includes("atk f1")) {
+    return `assets/atk-f1-${t}.jpg`;
+  }
+  if (id.startsWith("scyrox-v8") || nameLow.includes("scyrox v8")) {
+    return "assets/scyrox-v8-dark.jpg";
+  }
+  if (id.startsWith("wlmouse-beastx") || nameLow.includes("beast x")) {
+    return `assets/wlmouse-beastx-${t}.jpg`;
   }
 
   const cat = category || devObj.category || "";
