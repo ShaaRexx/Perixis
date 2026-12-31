@@ -1,11 +1,13 @@
-"""Compx / ATK / VXE / WebHID Esports Mouse family adapter (V1 17-byte + V2 64-byte).
+"""Compx / ATK / VXE / WebHID Esports Mouse family adapter (Full W1-Level Hardware Control).
 
 Supports popular esports mice:
 - ATK F1 / X1 / Z1 / U2 / A9, VXE R1 / Mad R, VGN Dragonfly, Scyrox V8/V6,
   Ninjutso Sora V2, Attack Shark X3/R1, Darmoshark M3, Lamzu Atlantis/Maya, Wraith W1 SE
 - Live Battery % & Charging (Report ID 0x08, cmd 0x04 via Output/Input + Feature fallback)
-- Live Hardware DPI read/write (Compx/ATK EEPROM 0x0004 active stage & 0x000C stage table)
-- Polling Rate (125 / 250 / 500 / 1000 / 2000 / 4000 / 8000 Hz)
+- 4-Stage Hardware DPI read/write + active stage switch (EEPROM 0x0004 & 0x000C..0x001B)
+- Polling Rate (125 / 250 / 500 / 1000 / 2000 / 4000 / 8000 Hz) (EEPROM 0x0000)
+- Lift-Off Distance (1 mm / 2 mm) (EEPROM 0x000A)
+- Debounce (0–20 ms), Motion Sync, Ripple Control, Angle Snapping, Sleep Timer (EEPROM 0x00A9 / 0x00B5)
 - Windows Pointer Speed & Enhance Pointer Precision
 """
 from __future__ import annotations
@@ -65,7 +67,7 @@ def _compx_checksum(buf: list[int], size: int = 17) -> list[int]:
 
 
 class CompxMouse(BaseDevice):
-    """HID controller for Compx / ATK / VXE / WebHID esports mice (V1 17B & V2 64B)."""
+    """Full hardware HID controller for Compx / ATK / VXE / WebHID esports mice."""
 
     def __init__(
         self,
@@ -83,8 +85,14 @@ class CompxMouse(BaseDevice):
         self._lock = threading.Lock()
         self._dev: hid.device | None = None
         self._last_polling = 1000
-        self._last_dpi = 800
         self._active_stage = 0
+        self._dpi_slots = [400, 800, 1600, 3200]
+        self._lod_mm = 1
+        self._debounce_ms = 2
+        self._motion_sync = True
+        self._ripple = False
+        self._angle_snap = False
+        self._sleep_sec = 300
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -112,7 +120,6 @@ class CompxMouse(BaseDevice):
         with self._lock:
             try:
                 dev = self._ensure_open()
-                # Method 1: Output Report (write) + Input Report (read) — standard for ATK/VXE/Compx on Windows
                 try:
                     written = dev.write(pkt)
                     if written > 0:
@@ -121,8 +128,6 @@ class CompxMouse(BaseDevice):
                             return list(resp)
                 except Exception:
                     pass
-
-                # Method 2: Feature Report fallback (older Compx CX52850 firmware)
                 try:
                     dev.send_feature_report(pkt)
                     time.sleep(0.03)
@@ -135,8 +140,11 @@ class CompxMouse(BaseDevice):
                 self._dev = None
         return None
 
+    def _write_pair(self, addr: int, val: int) -> None:
+        v = val & 0xFF
+        self._compx_xfer(0x07, addr=addr, payload=[v, (0x55 - v) & 0xFF])
+
     def get_battery(self) -> dict[str, Any]:
-        # Compx / ATK V1 & V2 battery query: cmd 0x04 -> resp[6] = battery %, resp[7] = charging
         resp = self._compx_xfer(0x04)
         if resp and len(resp) >= 8 and resp[1] == 0x04:
             pct = min(100, resp[6])
@@ -145,46 +153,85 @@ class CompxMouse(BaseDevice):
                 return {"available": True, "percent": pct, "charging": charging}
         return {"available": False, "percent": None, "charging": False}
 
-    def read_dpi(self) -> int:
-        """Read active DPI stage and DPI value from Compx/ATK EEPROM (0x0004 & 0x000C)."""
+    def read_dpi_slots(self) -> list[dict[str, int]]:
         try:
             st = self._compx_xfer(0x08, addr=0x0004, read_len=2)
             if st and len(st) >= 8 and st[1] == 0x08:
-                self._active_stage = max(0, min(5, st[6]))
-            dpi_addr = 0x000C + self._active_stage * 4
-            dr = self._compx_xfer(0x08, addr=dpi_addr, read_len=4)
-            if dr and len(dr) >= 10 and dr[1] == 0x08:
-                x_lo = dr[6]
-                hi = (dr[8] >> 2) & 0x03
-                val = ((hi << 8) | x_lo)
-                dpi = (val + 1) * 50
-                if 50 <= dpi <= 30000:
-                    self._last_dpi = dpi
+                self._active_stage = max(0, min(3, st[6]))
+            for slot in range(4):
+                dr = self._compx_xfer(0x08, addr=0x000C + slot * 4, read_len=4)
+                if dr and len(dr) >= 10 and dr[1] == 0x08:
+                    x_lo = dr[6]
+                    hi = (dr[8] >> 2) & 0x03
+                    dpi = (((hi << 8) | x_lo) + 1) * 50
+                    if 50 <= dpi <= 30000:
+                        self._dpi_slots[slot] = dpi
         except Exception:
             pass
-        return self._last_dpi
+        return [{"slot": i, "dpi": self._dpi_slots[i]} for i in range(4)]
 
-    def set_dpi(self, dpi: int) -> dict[str, Any]:
-        """Set active DPI stage value in Compx/ATK EEPROM (50–26000 DPI in 50 DPI steps)."""
+    def set_dpi_slot(self, slot: int, dpi: int) -> dict[str, Any]:
+        slot = max(0, min(3, int(slot)))
         clamped = max(50, min(26000, round(int(dpi) / 50) * 50))
         code = max(0, (clamped // 50) - 1)
         lo = code & 0xFF
         hi_bits = (code >> 8) & 0x03
         hi_byte = (hi_bits << 2) | (hi_bits << 6)
         chk = (0x55 - ((lo + lo + hi_byte) & 0xFF)) & 0xFF
-        dpi_addr = 0x000C + self._active_stage * 4
-        self._compx_xfer(0x07, addr=dpi_addr, payload=[lo, lo, hi_byte, chk])
-        self._last_dpi = clamped
-        return {"ok": True, "dpi": clamped}
+        self._compx_xfer(0x07, addr=0x000C + slot * 4, payload=[lo, lo, hi_byte, chk])
+        self._dpi_slots[slot] = clamped
+        return {"ok": True, "slot": slot, "dpi": clamped}
+
+    def set_dpi(self, dpi: int) -> dict[str, Any]:
+        return self.set_dpi_slot(self._active_stage, dpi)
+
+    def switch_dpi_slot(self, slot: int) -> dict[str, Any]:
+        slot = max(0, min(3, int(slot)))
+        self._write_pair(0x0004, slot)
+        self._active_stage = slot
+        return {"ok": True, "active_dpi_slot": slot}
 
     def set_polling_rate(self, hz: int) -> dict[str, Any]:
         hz = int(hz)
         code = COMPX_POLL_MAP.get(hz)
         if code is None:
             return {"ok": False, "error": f"Geçersiz polling rate: {hz}"}
-        self._compx_xfer(0x07, addr=0x0000, payload=[code, (0x55 - code) & 0xFF])
+        self._write_pair(0x0000, code)
         self._last_polling = hz
         return {"ok": True, "polling_hz": hz}
+
+    def set_lod(self, mm: float) -> dict[str, Any]:
+        val = 1 if float(mm) <= 1.0 else 2
+        self._write_pair(0x000A, val)
+        self._lod_mm = val
+        return {"ok": True, "lod_mm": val}
+
+    def set_debounce(self, ms: int) -> dict[str, Any]:
+        clamped = max(0, min(20, int(ms)))
+        self._write_pair(0x00A9, clamped)
+        self._debounce_ms = clamped
+        return {"ok": True, "debounce_ms": clamped}
+
+    def set_motion_sync(self, enabled: bool) -> dict[str, Any]:
+        self._write_pair(0x00AB, 1 if enabled else 0)
+        self._motion_sync = bool(enabled)
+        return {"ok": True, "motion_sync": self._motion_sync}
+
+    def set_ripple(self, enabled: bool) -> dict[str, Any]:
+        self._write_pair(0x00B1, 1 if enabled else 0)
+        self._ripple = bool(enabled)
+        return {"ok": True, "ripple": self._ripple}
+
+    def set_angle_snap(self, enabled: bool) -> dict[str, Any]:
+        self._write_pair(0x00AF, 1 if enabled else 0)
+        self._angle_snap = bool(enabled)
+        return {"ok": True, "angle_snap": self._angle_snap}
+
+    def set_sleep_timer(self, seconds: int) -> dict[str, Any]:
+        sec = max(30, min(900, int(seconds)))
+        self._write_pair(0x00B5, max(1, sec // 10))
+        self._sleep_sec = sec
+        return {"ok": True, "sleep_timer_s": sec}
 
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
         return {"ok": True, "pointer_speed": _set_windows_pointer_speed(speed)}
@@ -201,20 +248,29 @@ class CompxMouse(BaseDevice):
             vendor_id=self.vendor_id,
             product_id=self.product_id,
             connected=True,
-            capabilities=["battery", "dpi", "polling_rate", "pointer_speed"],
+            capabilities=["battery", "dpi", "polling_rate", "lod", "motion_sync", "debounce", "sleep", "pointer_speed"],
             extra={"family": "compx_mouse"},
         )
 
     def get_state(self) -> dict[str, Any]:
         win_cfg = _get_windows_mouse_settings()
+        slots = self.read_dpi_slots()
         return {
             "id": self.meta["id"],
             "name": self.meta["name"],
             "brand": self.meta["brand"],
             "family": "compx_mouse",
             "battery": self.get_battery(),
-            "dpi": self.read_dpi(),
+            "dpi": self._dpi_slots[self._active_stage],
+            "active_dpi_slot": self._active_stage,
+            "dpi_slots": slots,
             "polling_hz": self._last_polling,
+            "lod_mm": self._lod_mm,
+            "debounce_ms": self._debounce_ms,
+            "motion_sync": self._motion_sync,
+            "ripple": self._ripple,
+            "angle_snap": self._angle_snap,
+            "sleep_timer_s": self._sleep_sec,
             "pointer_speed": win_cfg["pointer_speed"],
             "enhance_precision": win_cfg["enhance_precision"],
         }
@@ -238,7 +294,6 @@ class CompxMouse(BaseDevice):
             if key in seen:
                 continue
             vid, pid = key
-            # Prefer exact Compx V1 (0xFF02:0x0002 -> 17B) or ATK V2 (0xFF05 -> 64B), then any >= 0xFF00
             v1_iface = next((x for x in ifaces if x["usage_page"] == 0xFF02 and x["usage"] == 0x0002), None)
             v2_iface = next((x for x in ifaces if x["usage_page"] == 0xFF05), None)
             any_vendor = next((x for x in ifaces if x["usage_page"] >= 0xFF00), None)

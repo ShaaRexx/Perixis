@@ -65,6 +65,8 @@ class UniversalHeadset(BaseDevice):
         self._lock = threading.Lock()
         self._dev: hid.device | None = None
         self._last_sidetone = 0
+        self._last_inactive_min = 15
+        self._last_mic_led = 2
         self.audio = AudioManager(meta["brand"])
 
     def _ensure_open(self) -> hid.device:
@@ -150,6 +152,26 @@ class UniversalHeadset(BaseDevice):
 
         return {"ok": True, "sidetone": clamped}
 
+    def set_inactive_time(self, minutes: int) -> dict[str, Any]:
+        """Set auto-sleep timeout in minutes (0 = never, 5, 15, 30, 60)."""
+        mins = max(0, min(90, int(minutes)))
+        self._last_inactive_min = mins
+        if self.family == "steelseries_nova":
+            self._xfer(([0x00, 0xA3, mins] + [0] * 62)[:65])
+        elif self.family == "steelseries_arctis":
+            self._xfer(([0x06, 0x51, mins] + [0] * 29)[:32])
+        elif self.family == "hyperx_alpha":
+            self._xfer(([0x21, 0xBB, 0x12, mins] + [0] * 60)[:64])
+        return {"ok": True, "inactive_min": mins}
+
+    def set_mic_led_brightness(self, level: int) -> dict[str, Any]:
+        """Set microphone mute LED brightness (0=Off, 1=Low, 2=Med, 3=High) on SteelSeries Nova."""
+        lvl = max(0, min(3, int(level)))
+        self._last_mic_led = lvl
+        if self.family == "steelseries_nova":
+            self._xfer(([0x00, 0xAE, lvl] + [0] * 62)[:65])
+        return {"ok": True, "mic_led": lvl}
+
     def get_info(self) -> DeviceInfo:
         return DeviceInfo(
             id=self.meta["id"],
@@ -171,6 +193,8 @@ class UniversalHeadset(BaseDevice):
             "family": self.family,
             "battery": self.get_battery(),
             "sidetone": self._last_sidetone,
+            "inactive_min": self._last_inactive_min,
+            "mic_led": self._last_mic_led,
             "audio": self.audio.get_audio_state(),
         }
 

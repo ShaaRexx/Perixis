@@ -689,6 +689,10 @@ class GearHubAPI:
             return {"ok": False}
         if kind == "sidetone":
             return dev.set_sidetone(int(value))
+        if kind == "inactive_min":
+            return dev.set_inactive_time(int(value))
+        if kind == "mic_led":
+            return dev.set_mic_led_brightness(int(value))
         if kind == "out_vol":
             return dev.audio.set_output_volume(int(value))
         if kind == "out_mute":
@@ -705,8 +709,24 @@ class GearHubAPI:
             return {"ok": False}
         if kind == "dpi":
             return dev.set_dpi(int(value))
+        if kind == "dpi_slot" and isinstance(dev, CompxMouse) and isinstance(value, dict):
+            return dev.set_dpi_slot(int(value["slot"]), int(value["dpi"]))
+        if kind == "switch_slot" and isinstance(dev, CompxMouse):
+            return dev.switch_dpi_slot(int(value))
         if kind == "polling":
             return dev.set_polling_rate(int(value))
+        if kind == "lod" and isinstance(dev, CompxMouse):
+            return dev.set_lod(float(value))
+        if kind == "debounce" and isinstance(dev, CompxMouse):
+            return dev.set_debounce(int(value))
+        if kind == "motion_sync" and isinstance(dev, CompxMouse):
+            return dev.set_motion_sync(bool(value))
+        if kind == "ripple" and isinstance(dev, CompxMouse):
+            return dev.set_ripple(bool(value))
+        if kind == "angle_snap" and isinstance(dev, CompxMouse):
+            return dev.set_angle_snap(bool(value))
+        if kind == "sleep" and isinstance(dev, CompxMouse):
+            return dev.set_sleep_timer(int(value))
         if kind == "speed":
             return dev.set_pointer_speed(int(value))
         if kind == "epp":
@@ -714,17 +734,29 @@ class GearHubAPI:
         return {"ok": False}
 
     # --- Universal Gamepad Controls ---
-    def gamepad_test_vibration(self, device_id: str) -> dict[str, Any]:
+    def gamepad_test_vibration(self, device_id: str, left_pct: int = 60, right_pct: int = 60) -> dict[str, Any]:
         dev = self.manager.get(device_id)
         if not isinstance(dev, UniversalGamepad):
             return {"ok": False, "error": "Gamepad bağlı değil"}
-        return dev.test_vibration()
+        return dev.test_vibration(left_pct, right_pct)
 
     def gamepad_set_lightbar(self, device_id: str, color_hex: str) -> dict[str, Any]:
         dev = self.manager.get(device_id)
         if not isinstance(dev, UniversalGamepad):
             return {"ok": False, "error": "Gamepad bağlı değil"}
         return dev.set_lightbar(color_hex)
+
+    def gamepad_set_triggers(self, device_id: str, mode: str) -> dict[str, Any]:
+        dev = self.manager.get(device_id)
+        if not isinstance(dev, UniversalGamepad):
+            return {"ok": False, "error": "Gamepad bağlı değil"}
+        return dev.set_adaptive_triggers(mode)
+
+    def gamepad_set_player_leds(self, device_id: str, count: int) -> dict[str, Any]:
+        dev = self.manager.get(device_id)
+        if not isinstance(dev, UniversalGamepad):
+            return {"ok": False, "error": "Gamepad bağlı değil"}
+        return dev.set_player_leds(count)
 
     # --- Mouse Macros ---
     def get_macros(self) -> list[dict[str, Any]]:
@@ -985,18 +1017,14 @@ def main() -> None:
             )
             for p in config.get_profiles()
         ]
-        # Left-click triggers default=True (Hızlı Pencere); Right-click shows clean dynamic menu
+        # Left-click triggers default=True (Hızlı Pencere); Right-click shows clean universal menu
         menu_items = [
             pystray.MenuItem("Hızlı Pencere", toggle_flyout, default=True),
             pystray.MenuItem("Perixis'i Aç", show_window),
             pystray.MenuItem("Profiller", pystray.Menu(*profile_items)),
-        ]
-        if manager.get("logitech-g733") is not None:
-            menu_items.append(pystray.MenuItem("G733 Ayarlarını Yeniden Uygula", reapply_from_tray))
-        menu_items.extend([
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Çıkış", quit_app),
-        ])
+        ]
         menu = pystray.Menu(*menu_items)
         icon = GuidTrayIcon("Perixis", _create_tray_icon_image(), "Perixis", menu, guid_key="Perixis-Main")
         tray_icon_holder["icon"] = icon

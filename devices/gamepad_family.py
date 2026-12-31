@@ -106,6 +106,8 @@ class UniversalGamepad(BaseDevice):
         self.hid_path = hid_path
         self.xinput_slot = xinput_slot
         self._last_lightbar = "#38bdf8"
+        self._trigger_mode = "off"
+        self._player_leds = 1
 
     def set_lightbar(self, color_hex: str) -> dict[str, Any]:
         """Set RGB Lightbar color on Sony DualSense / DualShock 4 over USB HID."""
@@ -144,11 +146,62 @@ class UniversalGamepad(BaseDevice):
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
-    def test_vibration(self) -> dict[str, Any]:
-        """Pulse both vibration motors for 0.45s to test controller feedback."""
-        if _xinput_rumble_pulse(self.xinput_slot):
+    def test_vibration(self, left_pct: int = 60, right_pct: int = 60) -> dict[str, Any]:
+        """Pulse vibration motors at chosen left/right intensity (0–100%)."""
+        l_val = max(0, min(65535, int((max(0, min(100, int(left_pct))) / 100.0) * 65535)))
+        r_val = max(0, min(65535, int((max(0, min(100, int(right_pct))) / 100.0) * 65535)))
+        if _xinput_rumble_pulse(self.xinput_slot, left=l_val, right=r_val):
             return {"ok": True}
         return {"ok": False, "error": "Titreşim motoru tetiklenemedi"}
+
+    def set_adaptive_triggers(self, mode: str) -> dict[str, Any]:
+        """Set Sony DualSense adaptive trigger effect ('off' | 'resistance' | 'weapon')."""
+        m = (mode or "off").lower()
+        self._trigger_mode = m
+        if not self.hid_path or self.kind != "dualsense":
+            return {"ok": False, "error": "Adaptive Trigger yalnızca Sony DualSense destekler"}
+        try:
+            dev = hid.device()
+            dev.open_path(self.hid_path)
+            pkt = [0] * 48
+            pkt[0] = 0x02
+            pkt[1] = 0x0C  # valid_flag0: right (0x04) + left (0x08) trigger effects
+            if m == "resistance":
+                # Continuous resistance (mode 0x01, start=1, force=200)
+                pkt[11], pkt[12], pkt[13] = 0x01, 0x01, 0xC8
+                pkt[22], pkt[23], pkt[24] = 0x01, 0x01, 0xC8
+            elif m == "weapon":
+                # Section resistance / weapon click (mode 0x02, start=2, end=6, force=220)
+                pkt[11], pkt[12], pkt[13], pkt[14] = 0x02, 0x02, 0x06, 0xDC
+                pkt[22], pkt[23], pkt[24], pkt[25] = 0x02, 0x02, 0x06, 0xDC
+            else:
+                pkt[11] = 0x05  # Off
+                pkt[22] = 0x05
+            dev.write(pkt)
+            dev.close()
+            return {"ok": True, "trigger_mode": m}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def set_player_leds(self, count: int) -> dict[str, Any]:
+        """Set DualSense player indicator LEDs (0..4)."""
+        cnt = max(0, min(4, int(count)))
+        self._player_leds = cnt
+        if not self.hid_path or self.kind != "dualsense":
+            return {"ok": False, "error": "Player LED yalnızca Sony DualSense destekler"}
+        bit_map = {0: 0x00, 1: 0x04, 2: 0x0A, 3: 0x15, 4: 0x1B}
+        try:
+            dev = hid.device()
+            dev.open_path(self.hid_path)
+            pkt = [0] * 48
+            pkt[0] = 0x02
+            pkt[2] = 0x10  # valid_flag1: player LEDs
+            pkt[44] = bit_map.get(cnt, 0x04)
+            dev.write(pkt)
+            dev.close()
+            return {"ok": True, "player_leds": cnt}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def get_info(self) -> DeviceInfo:
         caps = ["vibration"]
@@ -175,6 +228,8 @@ class UniversalGamepad(BaseDevice):
             "kind": self.kind,
             "battery": _xinput_get_battery(self.xinput_slot),
             "lightbar": self._last_lightbar,
+            "trigger_mode": self._trigger_mode,
+            "player_leds": self._player_leds,
         }
 
     @classmethod

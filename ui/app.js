@@ -1808,13 +1808,27 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
 
       <div class="card">
         <div class="card-header">
-          <div class="card-title">PİL & DONANIM</div>
-          <span class="badge green">${pct != null ? `%${pct}` : "Bağlı"}</span>
+          <div class="card-title">PİL & DONANIM AYARLARI</div>
+          <span class="badge green">${pct != null ? `%${pct}` : t("connected")}</span>
         </div>
         <div class="battery-bar-wrap">
           <div class="battery-bar-fill" style="width: ${pct ?? 0}%"></div>
         </div>
-        <div class="muted">${dev.name} (${dev.vendor_id}:${dev.product_id}) · Protokol: <code>${state.family}</code></div>
+        <div class="control-row">
+          <div class="control-label"><span>Otomatik Uyku Süresi</span><strong id="fh-sleep-lbl">${state.inactive_min ?? 15} dk</strong></div>
+          <div class="pill-group">
+            ${[0, 5, 15, 30, 60].map((m) => `<button class="pill fh-sleep-btn ${Number(state.inactive_min ?? 15) === m ? "active" : ""}" data-min="${m}">${m === 0 ? "Kapalı" : `${m} dk`}</button>`).join("")}
+          </div>
+        </div>
+        ${state.family === "steelseries_nova" ? `
+          <div class="control-row">
+            <div class="control-label"><span>Mikrofon LED Parlaklığı</span></div>
+            <div class="pill-group">
+              ${[[0, "Kapalı"], [1, "Düşük"], [2, "Orta"], [3, "Yüksek"]].map(([v, l]) => `<button class="pill fh-mled-btn ${Number(state.mic_led ?? 2) === v ? "active" : ""}" data-lvl="${v}">${l}</button>`).join("")}
+            </div>
+          </div>
+        ` : ""}
+        <div class="muted">${dev.name} (${dev.vendor_id}:${dev.product_id})</div>
       </div>
     </div>
   `;
@@ -1842,13 +1856,35 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
     document.getElementById("fh-side-pill").textContent = `${e.target.value}%`;
   };
   document.getElementById("fh-side").onchange = (e) => window.pywebview.api.family_headset_set(dev.id, "sidetone", Number(e.target.value));
+  panel.querySelectorAll(".fh-sleep-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const m = Number(btn.dataset.min);
+      await window.pywebview.api.family_headset_set(dev.id, "inactive_min", m);
+      panel.querySelectorAll(".fh-sleep-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("fh-sleep-lbl").textContent = m === 0 ? "Kapalı" : `${m} dk`;
+      showToast(`Uyku süresi: ${m === 0 ? "Kapalı" : `${m} dk`}`);
+    };
+  });
+  panel.querySelectorAll(".fh-mled-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const lvl = Number(btn.dataset.lvl);
+      await window.pywebview.api.family_headset_set(dev.id, "mic_led", lvl);
+      panel.querySelectorAll(".fh-mled-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      showToast("Mikrofon LED güncellendi");
+    };
+  });
 }
 
 function renderFamilyMousePanel(panel, dev, state) {
   const bat = state.battery || {};
   const pct = bat.available && bat.percent != null ? bat.percent : null;
   const isLogi = state.family === "logitech_hidpp_mouse";
+  const isCompx = state.family === "compx_mouse";
   const pollList = isLogi ? [125, 250, 500, 1000] : [125, 250, 500, 1000, 2000, 4000, 8000];
+  const dpiSlots = state.dpi_slots || [{ slot: 0, dpi: 400 }, { slot: 1, dpi: 800 }, { slot: 2, dpi: 1600 }, { slot: 3, dpi: 3200 }];
+  let activeSlot = Number(state.active_dpi_slot ?? 0);
   const cw = getActiveColorwayObj(dev);
 
   panel.innerHTML = `
@@ -1868,29 +1904,97 @@ function renderFamilyMousePanel(panel, dev, state) {
       <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong></div>
       <div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${state.dpi ?? 800}</strong></div>
       <div class="telemetry-pill">⚡ Polling: <strong id="fm-poll-pill">${state.polling_hz ?? 1000} Hz</strong></div>
+      ${isCompx ? `<div class="telemetry-pill">📏 LOD: <strong id="fm-lod-pill">${state.lod_mm ?? 1} mm</strong></div>` : ""}
+      ${isCompx ? `<div class="telemetry-pill">⏱️ Debounce: <strong id="fm-deb-pill">${state.debounce_ms ?? 2} ms</strong></div>` : ""}
     </div>
 
     <div class="grid-2">
+      <!-- DPI Card (4-stage for Compx/ATK, single slider for Logitech) -->
       <div class="card">
         <div class="card-header">
-          <div class="card-title">DONANIM AYARLARI</div>
+          <div class="card-title">${isCompx ? "4 Kademeli DPI Kontrolü" : "Donanım DPI Kontrolü"}</div>
           <span class="badge accent">${dev.brand}</span>
         </div>
-        <div class="control-row">
-          <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${state.dpi ?? 800} DPI</strong></div>
-          <input id="fm-dpi" type="range" min="100" max="12800" step="50" value="${Math.min(12800, state.dpi ?? 800)}" />
+        ${isCompx ? `
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            ${dpiSlots.map((s) => `
+              <div class="sub-box" id="fm-slot-box-${s.slot}" style="border-color: ${s.slot === activeSlot ? "var(--accent)" : "var(--border)"};">
+                <div class="control-label">
+                  <span><strong>Kademe ${s.slot + 1}</strong> · <strong id="fm-slot-lbl-${s.slot}">${s.dpi} DPI</strong></span>
+                  <button class="pill fm-slot-act ${s.slot === activeSlot ? "active" : ""}" data-slot="${s.slot}">
+                    ${s.slot === activeSlot ? "Aktif" : "Aktif Yap"}
+                  </button>
+                </div>
+                <input class="fm-slot-sl" data-slot="${s.slot}" type="range" min="100" max="12800" step="50" value="${Math.min(12800, s.dpi)}" />
+              </div>
+            `).join("")}
+          </div>
+        ` : `
+          <div class="control-row">
+            <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${state.dpi ?? 800} DPI</strong></div>
+            <input id="fm-dpi" type="range" min="100" max="12800" step="50" value="${Math.min(12800, state.dpi ?? 800)}" />
+          </div>
+        `}
+      </div>
+
+      <!-- Polling & Sensor Card -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Polling Rate & Sensör</div>
+          <span id="fm-poll-badge" class="badge accent">${state.polling_hz ?? 1000} Hz</span>
         </div>
         <div class="control-row">
-          <div class="control-label"><span>Polling Rate</span></div>
+          <div class="control-label"><span>Polling Rate (Bildirim Hızı)</span></div>
           <div class="pill-group">
             ${pollList.map((hz) => `<button class="pill fm-poll-btn ${Number(state.polling_hz) === hz ? "active" : ""}" data-hz="${hz}">${hz >= 1000 ? `${hz / 1000}K Hz` : `${hz} Hz`}</button>`).join("")}
           </div>
         </div>
+        ${isCompx ? `
+          <div class="control-row">
+            <div class="control-label"><span>Lift-Off Distance (LOD)</span></div>
+            <div class="pill-group">
+              ${[1, 2].map((mm) => `<button class="pill fm-lod-btn ${Number(state.lod_mm ?? 1) === mm ? "active" : ""}" data-lod="${mm}">${mm} mm</button>`).join("")}
+            </div>
+          </div>
+          <hr class="divider" />
+          <div class="switch-row">
+            <span style="font-size: 13px; font-weight: 600;">Motion Sync</span>
+            ${renderToggle("fm-motion", Boolean(state.motion_sync))}
+          </div>
+          <div class="switch-row">
+            <span style="font-size: 13px; font-weight: 600;">Ripple Control</span>
+            ${renderToggle("fm-ripple", Boolean(state.ripple))}
+          </div>
+          <div class="switch-row">
+            <span style="font-size: 13px; font-weight: 600;">Angle Snapping</span>
+            ${renderToggle("fm-angle", Boolean(state.angle_snap))}
+          </div>
+          <div class="control-row">
+            <div class="control-label"><span>Debounce Süresi</span><strong id="fm-deb-lbl">${state.debounce_ms ?? 2} ms</strong></div>
+            <input id="fm-deb" type="range" min="0" max="20" step="1" value="${state.debounce_ms ?? 2}" />
+          </div>
+        ` : ""}
       </div>
+    </div>
+
+    <div class="grid-2">
+      ${isCompx ? `
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Uyku Zamanlayıcısı</div>
+            <span id="fm-sleep-badge" class="badge">${state.sleep_timer_s ?? 300} sn</span>
+          </div>
+          <div class="pill-group">
+            ${[[30, "30 sn"], [60, "1 dk"], [180, "3 dk"], [300, "5 dk"], [600, "10 dk"], [900, "15 dk"]].map(([sec, lbl]) => `
+              <button class="pill fm-sleep-btn ${Number(state.sleep_timer_s ?? 300) === sec ? "active" : ""}" data-sec="${sec}">${lbl}</button>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
 
       <div class="card">
         <div class="card-header">
-          <div class="card-title">WINDOWS FARE AYARLARI</div>
+          <div class="card-title">Windows Fare Ayarları</div>
           <span class="badge">${dev.vendor_id}:${dev.product_id}</span>
         </div>
         <div class="control-row">
@@ -1916,16 +2020,76 @@ function renderFamilyMousePanel(panel, dev, state) {
     if (svg) svg.innerHTML = renderCategoryHardwareSvg("mouse", cwObj.swatch);
   });
 
-  const dpiSl = document.getElementById("fm-dpi");
-  if (dpiSl) {
-    dpiSl.oninput = (e) => {
-      document.getElementById("fm-dpi-lbl").textContent = `${e.target.value} DPI`;
-      document.getElementById("fm-dpi-pill").textContent = e.target.value;
+  if (isCompx) {
+    panel.querySelectorAll(".fm-slot-sl").forEach((sl) => {
+      sl.oninput = (e) => {
+        const s = Number(e.target.dataset.slot);
+        document.getElementById(`fm-slot-lbl-${s}`).textContent = `${e.target.value} DPI`;
+        if (s === activeSlot) document.getElementById("fm-dpi-pill").textContent = e.target.value;
+      };
+      sl.onchange = async (e) => {
+        const s = Number(e.target.dataset.slot);
+        const dpi = Number(e.target.value);
+        await window.pywebview.api.family_mouse_set(dev.id, "dpi_slot", { slot: s, dpi });
+        showToast(`Kademe ${s + 1}: ${dpi} DPI`);
+      };
+    });
+    panel.querySelectorAll(".fm-slot-act").forEach((btn) => {
+      btn.onclick = async () => {
+        const s = Number(btn.dataset.slot);
+        activeSlot = s;
+        await window.pywebview.api.family_mouse_set(dev.id, "switch_slot", s);
+        panel.querySelectorAll(".fm-slot-act").forEach((b) => {
+          const bs = Number(b.dataset.slot);
+          b.classList.toggle("active", bs === s);
+          b.textContent = bs === s ? "Aktif" : "Aktif Yap";
+          const box = document.getElementById(`fm-slot-box-${bs}`);
+          if (box) box.style.borderColor = bs === s ? "var(--accent)" : "var(--border)";
+        });
+        showToast(`Aktif kademe: ${s + 1}`);
+      };
+    });
+    panel.querySelectorAll(".fm-lod-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        const mm = Number(btn.dataset.lod);
+        await window.pywebview.api.family_mouse_set(dev.id, "lod", mm);
+        panel.querySelectorAll(".fm-lod-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("fm-lod-pill").textContent = `${mm} mm`;
+        showToast(`LOD: ${mm} mm`);
+      };
+    });
+    document.getElementById("fm-motion").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "motion_sync", e.target.checked);
+    document.getElementById("fm-ripple").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "ripple", e.target.checked);
+    document.getElementById("fm-angle").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "angle_snap", e.target.checked);
+    const deb = document.getElementById("fm-deb");
+    deb.oninput = (e) => {
+      document.getElementById("fm-deb-lbl").textContent = `${e.target.value} ms`;
+      document.getElementById("fm-deb-pill").textContent = `${e.target.value} ms`;
     };
-    dpiSl.onchange = async (e) => {
-      await window.pywebview.api.family_mouse_set(dev.id, "dpi", Number(e.target.value));
-      showToast(`DPI: ${e.target.value}`);
-    };
+    deb.onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "debounce", Number(e.target.value));
+    panel.querySelectorAll(".fm-sleep-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        const sec = Number(btn.dataset.sec);
+        await window.pywebview.api.family_mouse_set(dev.id, "sleep", sec);
+        panel.querySelectorAll(".fm-sleep-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("fm-sleep-badge").textContent = `${sec} sn`;
+        showToast(`Uyku süresi: ${btn.textContent}`);
+      };
+    });
+  } else {
+    const dpiSl = document.getElementById("fm-dpi");
+    if (dpiSl) {
+      dpiSl.oninput = (e) => {
+        document.getElementById("fm-dpi-lbl").textContent = `${e.target.value} DPI`;
+        document.getElementById("fm-dpi-pill").textContent = e.target.value;
+      };
+      dpiSl.onchange = async (e) => {
+        await window.pywebview.api.family_mouse_set(dev.id, "dpi", Number(e.target.value));
+        showToast(`DPI: ${e.target.value}`);
+      };
+    }
   }
   panel.querySelectorAll(".fm-poll-btn").forEach((btn) => {
     btn.onclick = async () => {
@@ -1934,6 +2098,7 @@ function renderFamilyMousePanel(panel, dev, state) {
       panel.querySelectorAll(".fm-poll-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById("fm-poll-pill").textContent = `${hz} Hz`;
+      document.getElementById("fm-poll-badge").textContent = `${hz} Hz`;
       showToast(`Polling Rate: ${hz} Hz`);
     };
   });
@@ -1970,28 +2135,47 @@ function renderGamepadPanel(panel, dev, state) {
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
-          <div class="card-title">TİTREŞİM & TEST</div>
+          <div class="card-title">TİTREŞİM MOTORLARI & TEST</div>
           <span class="badge accent">XInput / HID</span>
         </div>
-        <p class="muted" style="line-height: 1.5;">
-          Sol ve sağ titreşim motorlarını yarım saniyelik darbe ile test et.
-        </p>
-        <button id="gp-test-vib" class="btn-primary">Titreşim Motoru Testi</button>
+        <div class="control-row">
+          <div class="control-label"><span>Sol Motor (Ağır)</span><strong id="gp-vl-lbl">60%</strong></div>
+          <input id="gp-vl" type="range" min="0" max="100" value="60" />
+        </div>
+        <div class="control-row">
+          <div class="control-label"><span>Sağ Motor (Hafif)</span><strong id="gp-vr-lbl">60%</strong></div>
+          <input id="gp-vr" type="range" min="0" max="100" value="60" />
+        </div>
+        <button id="gp-test-vib" class="btn-primary">Seçili Güçte Titreşimi Test Et</button>
       </div>
 
       ${hasLightbar ? `
         <div class="card">
           <div class="card-header">
-            <div class="card-title">LIGHTBAR RGB</div>
+            <div class="card-title">LIGHTBAR RGB & TETİKLER</div>
             <span id="gp-hex-pill" class="hex-pill" style="background: ${state.lightbar || "#38bdf8"};">${(state.lightbar || "#38bdf8").toUpperCase()}</span>
           </div>
-          <p class="muted" style="line-height: 1.5;">
-            DualSense / DualShock 4 üzerindeki ışıklı şeridin rengini USB üzerinden canlı değiştir.
-          </p>
           <div class="rgb-row">
             <span style="font-size: 12.5px; font-weight: 600;">Lightbar Rengi</span>
             <input id="gp-lightbar-color" type="color" value="${state.lightbar || "#38bdf8"}" />
           </div>
+          ${state.kind === "dualsense" ? `
+            <hr class="divider" />
+            <div class="control-row">
+              <div class="control-label"><span>Adaptive Triggers (L2 / R2)</span></div>
+              <div class="pill-group">
+                ${[["off", "Kapalı"], ["resistance", "Direnç"], ["weapon", "Silah Tetiği"]].map(([m, l]) => `
+                  <button class="pill gp-trig-btn ${(state.trigger_mode || "off") === m ? "active" : ""}" data-mode="${m}">${l}</button>
+                `).join("")}
+              </div>
+            </div>
+            <div class="control-row">
+              <div class="control-label"><span>Player LED Göstergesi</span></div>
+              <div class="pill-group">
+                ${[0, 1, 2, 3, 4].map((n) => `<button class="pill gp-pled-btn ${Number(state.player_leds ?? 1) === n ? "active" : ""}" data-n="${n}">${n === 0 ? "Kapalı" : `${n} LED`}</button>`).join("")}
+              </div>
+            </div>
+          ` : ""}
         </div>
       ` : `
         <div class="card">
@@ -2015,10 +2199,39 @@ function renderGamepadPanel(panel, dev, state) {
     if (svg) svg.innerHTML = renderCategoryHardwareSvg("gamepad", cwObj.swatch);
   });
 
+  document.getElementById("gp-vl").oninput = (e) => (document.getElementById("gp-vl-lbl").textContent = `${e.target.value}%`);
+  document.getElementById("gp-vr").oninput = (e) => (document.getElementById("gp-vr-lbl").textContent = `${e.target.value}%`);
+
   document.getElementById("gp-test-vib").onclick = async () => {
-    const res = await window.pywebview.api.gamepad_test_vibration(dev.id);
-    showToast(res.ok ? "Titreşim motorları test edildi!" : (res.error || "Test başarısız"));
+    const l = Number(document.getElementById("gp-vl").value);
+    const r = Number(document.getElementById("gp-vr").value);
+    const res = await window.pywebview.api.gamepad_test_vibration(dev.id, l, r);
+    showToast(res.ok ? `Titreşim testi (${l}% / ${r}%)` : (res.error || "Test başarısız"));
   };
+
+  panel.querySelectorAll(".gp-trig-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const m = btn.dataset.mode;
+      const res = await window.pywebview.api.gamepad_set_triggers(dev.id, m);
+      if (res.ok) {
+        panel.querySelectorAll(".gp-trig-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        showToast(`Adaptive Trigger: ${btn.textContent}`);
+      }
+    };
+  });
+
+  panel.querySelectorAll(".gp-pled-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const n = Number(btn.dataset.n);
+      const res = await window.pywebview.api.gamepad_set_player_leds(dev.id, n);
+      if (res.ok) {
+        panel.querySelectorAll(".gp-pled-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        showToast(`Player LED: ${n}`);
+      }
+    };
+  });
 
   const colorInp = document.getElementById("gp-lightbar-color");
   if (colorInp) {
@@ -2361,8 +2574,6 @@ async function openSettingsView() {
           </div>
           ${renderToggle("chk-osd", Boolean(appCfg.osd_notifications))}
         </div>
-
-        ${devices.some((d) => d.id === "logitech-g733") ? `<button id="btn-reapply-now" class="btn-secondary" style="margin-top: 4px;">Kayıtlı G733 Ayarlarını Şimdi Uygula</button>` : ""}
       </div>
 
       <div class="card">
