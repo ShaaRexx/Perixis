@@ -30,6 +30,59 @@ ADAPTER_CLASSES: list[type[BaseDevice]] = [
 # Virtual / internal system VIDs to hide from unknown peripheral discovery
 IGNORED_VIDS = {0x0000, 0x045E, 0x048D, 0x0B05, 0x2808, 0x8087, 0x1022}
 
+# Smart Brand Auto-Detection: Wraith Esports ecosystem + popular gaming brands (ATK, Havit, Monster, etc.)
+KNOWN_BRAND_KEYWORDS: list[tuple[str, str]] = [
+    ("wraith", "Wraith"),
+    ("atk", "ATK"),
+    ("vxe", "VXE / VGN"),
+    ("vgn", "VGN"),
+    ("scyrox", "Scyrox"),
+    ("lamzu", "Lamzu"),
+    ("wlmouse", "WLmouse"),
+    ("ninjutso", "Ninjutso"),
+    ("pulsar", "Pulsar"),
+    ("darmoshark", "Darmoshark"),
+    ("waizowl", "Waizowl"),
+    ("zaopin", "Zaopin"),
+    ("madlions", "Madlions"),
+    ("drunkdeer", "DrunkDeer"),
+    ("endgame", "Endgame Gear"),
+    ("chilkey", "Chilkey"),
+    ("melgeek", "MelGeek"),
+    ("nuphy", "NuPhy"),
+    ("wooting", "Wooting"),
+    ("havit", "Havit"),
+    ("gamenote", "Havit"),
+    ("fuxi", "Havit"),
+    ("h2002", "Havit"),
+    ("monster", "Monster"),
+    ("pusat", "Monster Pusat"),
+    ("gamepower", "Gamepower"),
+    ("rampage", "Rampage"),
+    ("fantech", "Fantech"),
+    ("attack shark", "Attack Shark"),
+    ("mchose", "MCHOSE"),
+    ("ajazz", "Ajazz"),
+    ("aula", "Aula"),
+    ("akko", "Akko"),
+    ("keychron", "Keychron"),
+    ("redragon", "Redragon"),
+    ("glorious", "Glorious"),
+    ("fifine", "Fifine"),
+]
+
+# Ecosystem VIDs whose unclaimed keyboards/headsets/mice should auto-register cleanly
+KNOWN_ECOSYSTEM_VIDS: dict[int, str] = {
+    0x373B: "ATK / Madlions",
+    0x3554: "Wraith / Compx",
+    0x2E3C: "Wraith",
+    0x3710: "Pulsar",
+    0x3367: "Endgame Gear",
+    0x352D: "DrunkDeer",
+    0x040B: "Havit",
+    0x320F: "Evision / Gaming KB",
+}
+
 
 def _load_catalog() -> list[dict[str, Any]]:
     return load_effective_catalog().get("devices", [])
@@ -113,6 +166,59 @@ class DeviceManager:
                 self.devices[entry["id"]] = dev_obj
                 claimed_pairs.add((vid, pid))
                 found.append(dev_obj.get_info().to_dict())
+
+        # 2b. Smart Brand & Wraith Ecosystem Auto-Detection (ATK, Havit, Monster Pusat, Madlions, Lamzu, etc.)
+        by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
+        for d in all_hid:
+            key = (d["vendor_id"], d["product_id"])
+            if key[0] in IGNORED_VIDS or key in claimed_pairs or key == (0x046D, 0xC232):
+                continue
+            by_pair.setdefault(key, []).append(d)
+
+        for (vid, pid), ifaces in by_pair.items():
+            prod = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
+            mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
+            combined = f"{mfr} {prod}".lower()
+
+            matched_brand: str | None = None
+            for kw, brand_label in KNOWN_BRAND_KEYWORDS:
+                if kw in combined:
+                    matched_brand = brand_label
+                    break
+            if matched_brand is None and vid in KNOWN_ECOSYSTEM_VIDS:
+                matched_brand = KNOWN_ECOSYSTEM_VIDS[vid]
+            if matched_brand is None:
+                continue
+
+            # Infer peripheral category from HID usages & product name
+            usages = {(x["usage_page"], x["usage"]) for x in ifaces}
+            if (0x0001, 0x0005) in usages or (0x0001, 0x0004) in usages or "gamepad" in combined or "controller" in combined or "clutch" in combined:
+                cat = "gamepad"
+            elif any(w in combined for w in ("headset", "audio", "fuxi", "h2002", "earphone", "headphone", "7.1", "mic", "pusat virtual")):
+                cat = "headset"
+            elif (0x0001, 0x0002) in usages and (0x0001, 0x0006) not in usages:
+                cat = "mouse"
+            elif (0x0001, 0x0006) in usages or any(w in combined for w in ("keyboard", "kb", "w75", "mad6", "atk68", "atk75", "k3")):
+                cat = "keyboard"
+            elif (0x0001, 0x0002) in usages:
+                cat = "mouse"
+            elif any(up == 0x000C for up, _ in usages):
+                cat = "headset"
+            else:
+                cat = "other"
+
+            clean_name = prod.strip() or f"{matched_brand} {cat.title()}"
+            dev_id = f"auto-{vid:04x}-{pid:04x}"
+            if dev_id in self.devices:
+                continue
+
+            if cat == "gamepad":
+                dev_obj = UniversalGamepad(dev_id, clean_name, matched_brand, "xinput", vid, pid, ifaces[0]["path"])
+            else:
+                dev_obj = GenericUSBDevice(dev_id, clean_name, matched_brand, cat, vid, pid, "auto_brand")
+            self.devices[dev_id] = dev_obj
+            claimed_pairs.add((vid, pid))
+            found.append(dev_obj.get_info().to_dict())
 
         # 3. User's manually added custom devices
         if self.config is not None:

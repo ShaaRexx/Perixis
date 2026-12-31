@@ -2087,18 +2087,42 @@ function renderGenericDevicePanel(panel, dev, state) {
     `;
   }
 
+  const cw = getActiveColorwayObj(dev);
   panel.innerHTML = `
+    <div id="gen-hero" class="oled-hero" style="--glow-top: ${cw.glow || "rgba(56, 189, 248, 0.22)"}; --glow-bot: rgba(99, 102, 241, 0.14);">
+      <div class="oled-hero-glow"></div>
+      <div class="oled-hero-header">
+        <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
+        <div class="oled-hero-sub">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id}</div>
+      </div>
+      <div id="gen-hero-svg" class="oled-hero-media">
+        ${renderCategoryHardwareSvg(cat, cw.swatch)}
+      </div>
+      ${renderColorwayPickerHtml(dev, "gen")}
+    </div>
+
     <div class="card">
       <div class="card-header">
         <div>
-          <div class="card-title">${dev.name}</div>
-          <div class="muted">${dev.brand} · ${dev.vendor_id}:${dev.product_id} · Protokol: ${state.protocol || "generic"}</div>
+          <div class="card-title">${escapeHtml(dev.name)}</div>
+          <div class="muted">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id} · Protokol: ${state.protocol || "auto"}</div>
         </div>
-        ${isManual ? `<button id="btn-remove-manual" class="btn-ghost">Cihazı Kaldır</button>` : `<span class="badge green">Bağlı</span>`}
+        ${isManual ? `<button id="btn-remove-manual" class="btn-ghost">Cihazı Kaldır</button>` : `<span class="badge green">${t("connected")}</span>`}
       </div>
       ${controlsHtml}
     </div>
+    ${cat === "mouse" ? `<div id="gen-macro-studio"></div>` : ""}
   `;
+
+  wireColorwayPicker(panel, dev, "gen", (cwObj) => {
+    const hero = document.getElementById("gen-hero");
+    const svg = document.getElementById("gen-hero-svg");
+    if (hero) hero.style.setProperty("--glow-top", cwObj.glow || "rgba(56, 189, 248, 0.22)");
+    if (svg) svg.innerHTML = renderCategoryHardwareSvg(cat, cwObj.swatch);
+  });
+  if (cat === "mouse") {
+    mountMouseMacroStudio("gen-macro-studio");
+  }
 
   const btnRm = document.getElementById("btn-remove-manual");
   if (btnRm) {

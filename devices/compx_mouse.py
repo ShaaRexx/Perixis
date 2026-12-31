@@ -161,10 +161,55 @@ class CompxMouse(BaseDevice):
     def detect_all(cls) -> list[CompxMouse]:
         found: list[CompxMouse] = []
         seen: set[tuple[int, int]] = set()
-        for d in hid.enumerate():
-            key = (d["vendor_id"], d["product_id"])
-            if key in COMPX_MICE and key not in seen:
-                if d["usage_page"] >= 0xFF00:
+        all_hid = hid.enumerate()
+
+        # Group interfaces per (vid, pid) to know which devices are mice and find their vendor HID path
+        by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
+        for d in all_hid:
+            by_pair.setdefault((d["vendor_id"], d["product_id"]), []).append(d)
+
+        # Wildcard esports mouse VIDs (ATK / VXE / VGN / Compx / Scyrox / Lamzu / Waizowl / Zaopin / Attack Shark)
+        WILDCARD_MOUSE_VIDS = {
+            0x373B: "ATK / VXE",
+            0x3554: "Compx / Wraith",
+        }
+
+        for key, ifaces in by_pair.items():
+            if key in seen:
+                continue
+            vid, pid = key
+            vendor_iface = next((x for x in ifaces if x["usage_page"] >= 0xFF00), None)
+            if vendor_iface is None:
+                continue
+
+            if key in COMPX_MICE:
+                seen.add(key)
+                found.append(cls(vendor_iface["path"], vid, pid, COMPX_MICE[key]))
+                continue
+
+            # Wildcard match for any new ATK / VXE / Scyrox / Lamzu / Compx mouse PID
+            if vid in WILDCARD_MOUSE_VIDS:
+                has_mouse_usage = any(x["usage_page"] == 0x0001 and x["usage"] == 0x0002 for x in ifaces)
+                if has_mouse_usage:
+                    raw_name = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
+                    raw_mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
+                    clean_name = raw_name.strip() or f"{WILDCARD_MOUSE_VIDS[vid]} Mouse ({pid:04X})"
+                    brand = raw_mfr.strip() or WILDCARD_MOUSE_VIDS[vid]
+                    if "atk" in clean_name.lower():
+                        brand = "ATK"
+                    elif "vxe" in clean_name.lower() or "vgn" in clean_name.lower():
+                        brand = "VXE / VGN"
+                    elif "scyrox" in clean_name.lower():
+                        brand = "Scyrox"
+                    elif "lamzu" in clean_name.lower():
+                        brand = "Lamzu"
+                    elif "wraith" in clean_name.lower():
+                        brand = "Wraith"
+                    meta = {
+                        "id": f"esports-{vid:04x}-{pid:04x}",
+                        "name": clean_name,
+                        "brand": brand,
+                    }
                     seen.add(key)
-                    found.append(cls(d["path"], key[0], key[1], COMPX_MICE[key]))
+                    found.append(cls(vendor_iface["path"], vid, pid, meta))
         return found

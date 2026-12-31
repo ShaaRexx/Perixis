@@ -108,6 +108,24 @@
       "vid": "0x2E3C",
       "pids": ["0xC368"],
       "protocol": "wraith_he_kb"
+    },
+    {
+      "id": "madlions-mad68",
+      "name": "Madlions MAD60 / MAD68 HE",
+      "brand": "Madlions / ATK",
+      "category": "keyboard",
+      "vid": "0x373B",
+      "pids": ["0x3554"],
+      "protocol": "madlions_he_kb"
+    },
+    {
+      "id": "havit-fuxi-h3",
+      "name": "Havit Gamenote Fuxi-H3 Wireless",
+      "brand": "Havit",
+      "category": "headset",
+      "vid": "0x040B",
+      "pids": ["0x0897"],
+      "protocol": "havit_wireless_headset"
     }
   ]
 }
