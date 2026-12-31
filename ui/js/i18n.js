@@ -370,6 +370,18 @@ window.localizeProfileName = function (profile) {
 /* Exhaustive TR -> EN phrase & pattern map for 100% coverage across all device panels, modals, macros, and flyout */
 const TR_TO_EN_EXACT = {
   "10-Bant Donanımsal Pro EQ": "10-Band Hardware Pro EQ",
+  "10-Bant Pro EQ": "10-Band Pro EQ",
+  "Kablolu USB 7.1": "Wired USB 7.1",
+  "AYDINLATMA": "LIGHTING",
+  "KAPALI": "OFF",
+  "Kırmızı ROG LED": "Red ROG LED",
+  "LED Rengi": "LED Color",
+  "7.1 Sanal Surround": "7.1 Virtual Surround",
+  "Çevresel ses ve ayak sesi derinliği": "Spatial surround and footstep depth",
+  "PİL & UYKU": "BATTERY & SLEEP",
+  "7.1 Surround açıldı": "7.1 Surround enabled",
+  "7.1 Surround kapatıldı": "7.1 Surround disabled",
+  "Aydınlatma güncellendi": "Lighting updated",
   "4 Kademeli DPI Kontrolü": "4-Stage DPI Control",
   "AKTİF": "ACTIVE",
   "Aktif": "Active",

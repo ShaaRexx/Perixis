@@ -139,14 +139,27 @@ class GearHubAPI:
 
     def _hydrate_g733_from_config(self) -> None:
         dev = self._get_g733()
-        if not dev:
-            return
-        saved = self.config.get_all()["g733"]
-        for zone in (0, 1):
-            z = saved["rgb"].get(str(zone))
-            if isinstance(z, dict):
-                dev._last_rgb[zone] = dict(z)
-        dev._last_sidetone = int(saved.get("sidetone", 0))
+        if dev:
+            saved = self.config.get_all()["g733"]
+            for zone in (0, 1):
+                z = saved["rgb"].get(str(zone))
+                if isinstance(z, dict):
+                    dev._last_rgb[zone] = dict(z)
+            dev._last_sidetone = int(saved.get("sidetone", 0))
+        # Hydrate persisted EQ / Lighting / 7.1 settings for all UniversalHeadset devices
+        for dev_id, hdev in list(self.manager.devices.items()):
+            if isinstance(hdev, UniversalHeadset):
+                hs = self.config.get_headset_settings(dev_id)
+                if isinstance(hs.get("eq"), list) and len(hs["eq"]) == 10:
+                    hdev._eq_gains = [max(-12, min(12, int(v))) for v in hs["eq"]]
+                if isinstance(hs.get("lighting"), dict):
+                    hdev._lighting.update(hs["lighting"])
+                if "surround_71" in hs:
+                    hdev._surround_71 = bool(hs["surround_71"])
+                if "sidetone" in hs:
+                    hdev._last_sidetone = int(hs["sidetone"])
+                if "inactive_min" in hs:
+                    hdev._last_inactive_min = int(hs["inactive_min"])
 
     def scan_devices(self, reset_hidden: bool = False) -> list[dict[str, Any]]:
         found = self.manager.scan(reset_hidden=bool(reset_hidden))
@@ -233,7 +246,7 @@ class GearHubAPI:
                     aud = st.get("audio", {})
                     item["stats"] = [
                         {"label": "Ses", "value": f"{aud.get('output_volume', 0)}%"},
-                        {"label": "Sidetone", "value": f"{st.get('sidetone', 0)}%"},
+                        {"label": "Mikrofon", "value": "Kapalı" if aud.get("mic_muted") else f"{aud.get('mic_volume', 0)}%"},
                     ]
                 elif isinstance(dev, (LogitechGMouse, CompxMouse, AsusRogMouse)):
                     st = dev.get_state()
@@ -782,11 +795,33 @@ class GearHubAPI:
         if not isinstance(dev, UniversalHeadset):
             return {"ok": False}
         if kind == "sidetone":
-            return dev.set_sidetone(int(value))
+            res = dev.set_sidetone(int(value))
+            self.config.set_headset_setting(device_id, "sidetone", res["sidetone"])
+            return res
         if kind == "inactive_min":
-            return dev.set_inactive_time(int(value))
+            res = dev.set_inactive_time(int(value))
+            self.config.set_headset_setting(device_id, "inactive_min", res["inactive_min"])
+            return res
         if kind == "mic_led":
             return dev.set_mic_led_brightness(int(value))
+        if kind == "eq":
+            res = dev.set_eq(list(value) if isinstance(value, list) else [])
+            if res.get("ok"):
+                self.config.set_headset_setting(device_id, "eq", res["eq"])
+            return res
+        if kind == "lighting" and isinstance(value, dict):
+            res = dev.set_lighting(
+                str(value.get("mode", "fixed")),
+                str(value.get("color", "#ef4444")),
+                int(value.get("brightness", 100)),
+            )
+            if res.get("ok"):
+                self.config.set_headset_setting(device_id, "lighting", res["lighting"])
+            return res
+        if kind == "surround_71":
+            res = dev.set_surround_71(bool(value))
+            self.config.set_headset_setting(device_id, "surround_71", res["surround_71"])
+            return res
         if kind == "out_vol":
             return dev.audio.set_output_volume(int(value))
         if kind == "out_mute":

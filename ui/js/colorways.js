@@ -1,112 +1,27 @@
 /* Perixis — Universal Device Colorways Registry & Hero Visual Helper */
 window.deviceColorways = {};
 
-const MODEL_COLORWAY_PRESETS = {
-  "wraith-w1": [
-    { id: "black", label: "Freestyle Siyah", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.24)", filter: "none" },
-    { id: "white-gray", label: "Beyaz - Gri", swatch: "#f4f4f5", glow: "rgba(226, 232, 240, 0.34)", filter: "brightness(1.75) contrast(0.92)" },
-    { id: "black-gray", label: "Siyah - Gri", swatch: "#52525b", glow: "rgba(148, 163, 184, 0.28)", filter: "brightness(1.22) contrast(0.96)" },
-    { id: "blue-white", label: "Mavi - Beyaz", swatch: "#38bdf8", glow: "rgba(56, 189, 248, 0.42)", filter: "brightness(1.45) sepia(0.25) hue-rotate(175deg) saturate(1.8)" },
-  ],
-  "gamepower-kb": [
-    { id: "black", label: "Siyah", swatch: "#18181b", glow: "rgba(148, 163, 184, 0.22)", filter: "none" },
-    { id: "white", label: "Beyaz", swatch: "#f8fafc", glow: "rgba(226, 232, 240, 0.34)", filter: "brightness(1.75) contrast(0.9)" },
-    { id: "gray", label: "Gri", swatch: "#52525b", glow: "rgba(148, 163, 184, 0.28)", filter: "brightness(1.25)" },
-    { id: "purple", label: "Mor - Beyaz", swatch: "#a855f7", glow: "rgba(168, 85, 247, 0.36)", filter: "brightness(1.3) sepia(0.25) hue-rotate(245deg) saturate(1.7)" },
-  ],
-  "sony-dualsense": [
-    { id: "white", label: "Beyaz", swatch: "#f8fafc", glow: "rgba(226, 232, 240, 0.32)" },
-    { id: "midnight-black", label: "Midnight Black", swatch: "#18181b", glow: "rgba(148, 163, 184, 0.22)" },
-    { id: "cosmic-red", label: "Cosmic Red", swatch: "#dc2626", glow: "rgba(220, 38, 38, 0.36)" },
-    { id: "galactic-purple", label: "Galactic Purple", swatch: "#7c3aed", glow: "rgba(124, 58, 237, 0.36)" },
-    { id: "starlight-blue", label: "Starlight Blue", swatch: "#38bdf8", glow: "rgba(56, 189, 248, 0.36)" },
-    { id: "cobalt-blue", label: "Cobalt Blue", swatch: "#2563eb", glow: "rgba(37, 99, 235, 0.36)" },
-  ],
-  "sony-ds4": [
-    { id: "black", label: "Jet Black", swatch: "#18181b", glow: "rgba(148, 163, 184, 0.22)" },
-    { id: "white", label: "Glacier White", swatch: "#f8fafc", glow: "rgba(226, 232, 240, 0.32)" },
-    { id: "red", label: "Magma Red", swatch: "#dc2626", glow: "rgba(220, 38, 38, 0.36)" },
-    { id: "blue", label: "Wave Blue", swatch: "#2563eb", glow: "rgba(37, 99, 235, 0.36)" },
-  ],
-};
+const _CW_DEFAULT = { id: "black", label: "Siyah", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", filter: "none" };
+
+// Option A: Only models with dedicated per-colorway studio renders show a Colorway picker.
+// Logitech G733 renders its own 4-photo colorway bar (white/black/blue/lilac) directly in app.js.
+const MODEL_COLORWAY_PRESETS = {};
 
 function getColorwaysForDevice(dev) {
   const id = (dev && dev.id ? dev.id : "").toLowerCase();
-  const name = (dev && dev.name ? dev.name : "").toLowerCase();
-  const brand = (dev && dev.brand ? dev.brand : "").toLowerCase();
-  const cat = (dev && dev.category ? dev.category : "").toLowerCase();
-
-  if (MODEL_COLORWAY_PRESETS[id]) return MODEL_COLORWAY_PRESETS[id];
-  if (id.includes("dualsense")) return MODEL_COLORWAY_PRESETS["sony-dualsense"];
-  if (id.includes("ds4")) return MODEL_COLORWAY_PRESETS["sony-ds4"];
-
-  // Logitech G Superlight / G305 / G502 X
-  if (brand.includes("logitech") && cat === "mouse") {
-    return [
-      { id: "black", label: "Siyah", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.24)" },
-      { id: "white", label: "Beyaz", swatch: "#f8fafc", glow: "rgba(226, 232, 240, 0.34)" },
-      { id: "magenta", label: "Magenta", swatch: "#ec4899", glow: "rgba(236, 72, 153, 0.38)" },
-      { id: "red", label: "Kırmızı", swatch: "#ef4444", glow: "rgba(239, 68, 68, 0.36)" },
-      { id: "lilac", label: "Lila", swatch: "#c084fc", glow: "rgba(192, 132, 252, 0.34)" },
-    ];
-  }
-
-  // Wraith / Esports Mice (Scyrox, ATK, VXE, Lamzu, WLmouse, Ninjutso, Pulsar)
-  if (cat === "mouse") {
-    return [
-      { id: "black", label: "Siyah", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.24)" },
-      { id: "white", label: "Beyaz", swatch: "#f8fafc", glow: "rgba(226, 232, 240, 0.34)" },
-      { id: "yellow", label: "Sarı", swatch: "#facc15", glow: "rgba(250, 204, 21, 0.34)" },
-      { id: "red", label: "Kırmızı", swatch: "#ef4444", glow: "rgba(239, 68, 68, 0.36)" },
-      { id: "orange", label: "Turuncu", swatch: "#f97316", glow: "rgba(249, 115, 22, 0.36)" },
-      { id: "pink", label: "Pembe", swatch: "#f472b6", glow: "rgba(244, 114, 182, 0.36)" },
-      { id: "teal", label: "Turkuaz", swatch: "#14b8a6", glow: "rgba(20, 184, 166, 0.36)" },
-    ];
-  }
-
-  // Xbox & Other Gamepads (Flydigi, 8BitDo, GameSir)
-  if (cat === "gamepad") {
-    return [
-      { id: "carbon-black", label: "Carbon Black", swatch: "#18181b", glow: "rgba(34, 197, 94, 0.28)" },
-      { id: "robot-white", label: "Robot White", swatch: "#f8fafc", glow: "rgba(226, 232, 240, 0.34)" },
-      { id: "shock-blue", label: "Shock Blue", swatch: "#2563eb", glow: "rgba(37, 99, 235, 0.36)" },
-      { id: "pulse-red", label: "Pulse Red", swatch: "#dc2626", glow: "rgba(220, 38, 38, 0.36)" },
-      { id: "velocity-green", label: "Velocity Green", swatch: "#22c55e", glow: "rgba(34, 197, 94, 0.36)" },
-      { id: "purple", label: "Mor", swatch: "#a855f7", glow: "rgba(168, 85, 247, 0.36)" },
-    ];
-  }
-
-  // Headsets (SteelSeries, HyperX, Corsair, Razer)
-  if (cat === "headset") {
-    return [
-      { id: "black", label: "Siyah", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.24)" },
-      { id: "white", label: "Beyaz", swatch: "#f8fafc", glow: "rgba(226, 232, 240, 0.34)" },
-      { id: "red", label: "Kırmızı - Siyah", swatch: "#ef4444", glow: "rgba(239, 68, 68, 0.34)" },
-      { id: "pink", label: "Pembe (Quartz)", swatch: "#f472b6", glow: "rgba(244, 114, 182, 0.34)" },
-      { id: "green", label: "Yeşil", swatch: "#22c55e", glow: "rgba(34, 197, 94, 0.34)" },
-      { id: "blue", label: "Mavi", swatch: "#3b82f6", glow: "rgba(59, 130, 246, 0.34)" },
-    ];
-  }
-
-  // Keyboards & Other
-  return [
-    { id: "black", label: "Siyah", swatch: "#18181b", glow: "rgba(148, 163, 184, 0.24)" },
-    { id: "white", label: "Beyaz", swatch: "#f8fafc", glow: "rgba(226, 232, 240, 0.34)" },
-    { id: "gray", label: "Gri", swatch: "#52525b", glow: "rgba(148, 163, 184, 0.28)" },
-    { id: "purple", label: "Mor", swatch: "#a855f7", glow: "rgba(168, 85, 247, 0.34)" },
-    { id: "blue", label: "Mavi", swatch: "#3b82f6", glow: "rgba(59, 130, 246, 0.34)" },
-    { id: "red", label: "Kırmızı", swatch: "#ef4444", glow: "rgba(239, 68, 68, 0.34)" },
-  ];
+  return MODEL_COLORWAY_PRESETS[id] || [];
 }
 
 function getActiveColorwayObj(dev) {
   const list = getColorwaysForDevice(dev);
+  if (!list.length) return _CW_DEFAULT;
   const saved = window.deviceColorways[dev.id];
   return list.find((c) => c.id === saved) || list[0];
 }
 
 function renderColorwayPickerHtml(dev, prefix) {
   const list = getColorwaysForDevice(dev);
+  if (list.length <= 1) return "";
   const active = getActiveColorwayObj(dev);
   const label = window.currentLang === "en" ? "Colorway" : "Gövde Rengi";
   return `

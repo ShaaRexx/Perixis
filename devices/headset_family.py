@@ -54,12 +54,23 @@ HEADSET_MODELS: dict[tuple[int, int], dict[str, Any]] = {
     (0x3837, 0x6011): {"id": "mchose-v9-pro2", "name": "MCHOSE V9 Pro 2 Wireless", "brand": "MCHOSE", "family": "blk_5565"},
     (0x10D6, 0x0016): {"id": "vxe-siren-v1", "name": "VXE Siren V1 Wireless", "brand": "VXE", "family": "blk_5565"},
     # --- ASUS ROG & TUF Gaming Headsets (VID 0x0B05) ---
-    (0x0B05, 0x191F): {"id": "asus-strix-go-24", "name": "ASUS ROG Strix Go 2.4", "brand": "ASUS ROG", "family": "asus_headset"},
-    (0x0B05, 0x1A2A): {"id": "asus-delta-s-w", "name": "ASUS ROG Delta S Wireless", "brand": "ASUS ROG", "family": "asus_headset"},
-    (0x0B05, 0x1B14): {"id": "asus-delta-2", "name": "ASUS ROG Delta II Wireless", "brand": "ASUS ROG", "family": "asus_headset"},
-    (0x0B05, 0x1B26): {"id": "asus-rog-pelta", "name": "ASUS ROG Pelta Wireless", "brand": "ASUS ROG", "family": "asus_headset"},
-    (0x0B05, 0x19FB): {"id": "asus-fusion-2", "name": "ASUS ROG Fusion II 500", "brand": "ASUS ROG", "family": "asus_headset"},
-    (0x0B05, 0x18F7): {"id": "asus-theta-71", "name": "ASUS ROG Theta 7.1", "brand": "ASUS ROG", "family": "asus_headset"},
+    (0x0B05, 0x1859): {
+        "id": "asus-fusion-300",
+        "name": "ASUS ROG Strix Fusion 300",
+        "brand": "ASUS ROG",
+        "family": "asus_fusion_300",
+        "audio_hint": "ROG Strix",
+        "wired": True,
+        "has_lighting": False,
+        "has_hw_eq": False,
+        "has_hw_71": False,
+    },
+    (0x0B05, 0x191F): {"id": "asus-strix-go-24", "name": "ASUS ROG Strix Go 2.4", "brand": "ASUS ROG", "family": "asus_headset", "has_lighting": False},
+    (0x0B05, 0x1A2A): {"id": "asus-delta-s-w", "name": "ASUS ROG Delta S Wireless", "brand": "ASUS ROG", "family": "asus_headset", "has_lighting": True},
+    (0x0B05, 0x1B14): {"id": "asus-delta-2", "name": "ASUS ROG Delta II Wireless", "brand": "ASUS ROG", "family": "asus_headset", "has_lighting": True},
+    (0x0B05, 0x1B26): {"id": "asus-rog-pelta", "name": "ASUS ROG Pelta Wireless", "brand": "ASUS ROG", "family": "asus_headset", "has_lighting": True},
+    (0x0B05, 0x19FB): {"id": "asus-fusion-2", "name": "ASUS ROG Fusion II 500", "brand": "ASUS ROG", "family": "asus_headset", "wired": True, "has_lighting": True},
+    (0x0B05, 0x18F7): {"id": "asus-theta-71", "name": "ASUS ROG Theta 7.1", "brand": "ASUS ROG", "family": "asus_headset", "wired": True, "has_lighting": True},
     (0x0B05, 0x1A4C): {"id": "asus-cetra-tws", "name": "ASUS ROG Cetra True Wireless", "brand": "ASUS ROG", "family": "asus_headset"},
     (0x0B05, 0x19B1): {"id": "asus-tuf-h1-w", "name": "ASUS TUF Gaming H1 Wireless", "brand": "ASUS TUF", "family": "asus_headset"},
     (0x0B05, 0x1953): {"id": "asus-tuf-h3-w", "name": "ASUS TUF Gaming H3 Wireless", "brand": "ASUS TUF", "family": "asus_headset"},
@@ -86,6 +97,8 @@ _WRAITH_HEADSET_KWS = (
 _ASUS_HEADSET_KWS = (
     "rog delta",
     "rog strix go",
+    "rog strix hs",
+    "rog strix fusion",
     "rog pelta",
     "rog fusion",
     "rog theta",
@@ -117,6 +130,24 @@ class UniversalHeadset(BaseDevice):
         self._last_sidetone = 0
         self._last_inactive_min = 15
         self._last_mic_led = 2
+        self._eq_gains: list[int] = [0] * 10
+        self._surround_71: bool = False
+        self.wired: bool = bool(meta.get("wired", False))
+        self.has_lighting: bool = bool(
+            meta.get("has_lighting", self.family in ("asus_headset", "corsair_void", "razer_headset"))
+        )
+        self.has_hw_eq: bool = bool(
+            meta.get("has_hw_eq", self.family in ("steelseries_nova", "asus_headset"))
+        )
+        self.has_hw_71: bool = bool(
+            meta.get("has_hw_71", self.family in ("asus_headset",))
+        )
+        self.single_color_hex: str | None = meta.get("single_color_hex")
+        self._lighting: dict[str, Any] = {
+            "mode": "fixed",
+            "color": self.single_color_hex or "#ef4444",
+            "brightness": 100,
+        }
         self.audio = AudioManager(meta.get("audio_hint") or meta["brand"])
 
     def _ensure_open(self) -> hid.device:
@@ -164,6 +195,8 @@ class UniversalHeadset(BaseDevice):
 
     def get_battery(self) -> dict[str, Any]:
         """Query headset battery % using family-specific HID report."""
+        if self.wired or self.family == "asus_fusion_300":
+            return {"available": False, "percent": None, "charging": False, "wired": True}
         if self.family == "steelseries_nova":
             resp = self._xfer(([0x00, 0xB0] + [0] * 63)[:65])
             if resp and len(resp) >= 4 and resp[1] > 0:
@@ -272,7 +305,71 @@ class UniversalHeadset(BaseDevice):
             self._xfer(([0x00, 0xAE, lvl] + [0] * 62)[:65])
         return {"ok": True, "mic_led": lvl}
 
+    def set_lighting(self, mode: str, color_hex: str = "#ef4444", brightness: int = 100) -> dict[str, Any]:
+        """Set headset earcup LED / RGB lighting mode, color, and brightness."""
+        clean_mode = mode if mode in ("fixed", "breathing", "cycle", "off") else "fixed"
+        clean_hex = (self.single_color_hex or color_hex or "#ef4444").strip()
+        if not clean_hex.startswith("#") or len(clean_hex) != 7:
+            clean_hex = "#ef4444"
+        bright = max(0, min(100, int(brightness)))
+        r = int(clean_hex[1:3], 16)
+        g = int(clean_hex[3:5], 16)
+        b = int(clean_hex[5:7], 16)
+        self._lighting = {"mode": clean_mode, "color": clean_hex, "brightness": bright}
+
+        mode_code = {"off": 0x00, "fixed": 0x01, "breathing": 0x02, "cycle": 0x03}[clean_mode]
+        br_byte = 0 if clean_mode == "off" else max(1, round((bright / 100.0) * 255))
+
+        if self.family == "asus_fusion_300":
+            # C-Media CM6533 16-byte HID Output report (ASUS ROG Strix Fusion 300 LED control)
+            self._xfer(([0x00, 0x51, 0x28, 0x00, 0x00, mode_code, br_byte, r, g, b] + [0] * 6)[:16], read_len=16, timeout_ms=120)
+            self._xfer(([0x00, 0x05, 0x01 if clean_mode != "off" else 0x00, mode_code, br_byte] + [0] * 11)[:16], read_len=16, timeout_ms=120)
+        elif self.family == "asus_headset":
+            # ASUS ROG Aura 64-byte HID RGB packet
+            self._xfer(([0x00, 0x51, 0x28, 0x00, 0x00, mode_code, r, g, b, br_byte] + [0] * 55)[:65], read_len=64, timeout_ms=140)
+        elif self.family == "corsair_void":
+            self._xfer(([0xC8, 0x00, 0x00 if clean_mode == "off" else 0x01, r, g, b] + [0] * 58)[:64], read_len=64, timeout_ms=140)
+        elif self.family == "razer_headset":
+            self._xfer(([0x00, 0x0F, 0x03, mode_code, r, g, b, br_byte] + [0] * 57)[:65], read_len=64, timeout_ms=140)
+
+        return {"ok": True, "lighting": dict(self._lighting)}
+
+    def set_eq(self, gains: list[int]) -> dict[str, Any]:
+        """Set 10-band headset EQ gains (-12..+12 dB) with hardware HID dispatch where supported."""
+        if not isinstance(gains, list) or len(gains) != 10:
+            return {"ok": False, "error": "10 bant EQ değeri gerekli"}
+        clamped = [max(-12, min(12, int(v))) for v in gains]
+        self._eq_gains = clamped
+
+        if self.family == "steelseries_nova":
+            # SteelSeries Nova 10-band hardware EQ (offset +20)
+            encoded = [max(0, min(40, v + 20)) for v in clamped]
+            self._xfer(([0x00, 0x33, 0x00] + encoded + [0] * 52)[:65], read_len=64, timeout_ms=140)
+        elif self.family == "asus_fusion_300":
+            encoded = [v & 0xFF for v in clamped]
+            self._xfer(([0x00, 0x51, 0x20, 0x01] + encoded + [0, 0])[:16], read_len=16, timeout_ms=120)
+        elif self.family == "asus_headset":
+            encoded = [v & 0xFF for v in clamped]
+            self._xfer(([0x00, 0x51, 0x20, 0x01] + encoded + [0] * 51)[:65], read_len=64, timeout_ms=140)
+
+        return {"ok": True, "eq": list(self._eq_gains)}
+
+    def set_surround_71(self, enabled: bool) -> dict[str, Any]:
+        """Toggle virtual 7.1 surround sound mode."""
+        self._surround_71 = bool(enabled)
+        flag = 0x01 if self._surround_71 else 0x00
+        if self.family == "asus_fusion_300":
+            self._xfer(([0x00, 0x51, 0x10, flag] + [0] * 12)[:16], read_len=16, timeout_ms=120)
+        elif self.family == "asus_headset":
+            self._xfer(([0x00, 0x51, 0x10, flag] + [0] * 61)[:65], read_len=64, timeout_ms=140)
+        return {"ok": True, "surround_71": self._surround_71}
+
     def get_info(self) -> DeviceInfo:
+        caps = ["audio", "eq", "surround_71", "sidetone"]
+        if not self.wired:
+            caps.append("battery")
+        if self.has_lighting:
+            caps.append("rgb")
         return DeviceInfo(
             id=self.meta["id"],
             name=self.meta["name"],
@@ -281,8 +378,8 @@ class UniversalHeadset(BaseDevice):
             vendor_id=self.vendor_id,
             product_id=self.product_id,
             connected=True,
-            capabilities=["battery", "sidetone", "audio"],
-            extra={"family": self.family},
+            capabilities=caps,
+            extra={"family": self.family, "wired": self.wired, "has_lighting": self.has_lighting},
         )
 
     def get_state(self) -> dict[str, Any]:
@@ -291,6 +388,14 @@ class UniversalHeadset(BaseDevice):
             "name": self.meta["name"],
             "brand": self.meta["brand"],
             "family": self.family,
+            "wired": self.wired,
+            "has_lighting": self.has_lighting,
+            "has_hw_eq": self.has_hw_eq,
+            "has_hw_71": self.has_hw_71,
+            "single_color_hex": self.single_color_hex,
+            "lighting": dict(self._lighting),
+            "eq": list(self._eq_gains),
+            "surround_71": self._surround_71,
             "battery": self.get_battery(),
             "sidetone": self._last_sidetone,
             "inactive_min": self._last_inactive_min,

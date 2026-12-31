@@ -230,6 +230,36 @@ class TestPerixisCore(unittest.TestCase):
             self.assertEqual(len(mice), 1)
             self.assertEqual((mice[0].vendor_id, mice[0].product_id), (0x373B, 0x1085))
 
+    def test_asus_fusion_300_and_studio_assets(self):
+        from devices.headset_family import UniversalHeadset
+
+        self.assertIn((0x0B05, 0x1859), HEADSET_MODELS)
+        meta = HEADSET_MODELS[(0x0B05, 0x1859)]
+        self.assertEqual(meta["id"], "asus-fusion-300")
+        self.assertTrue(meta["wired"])
+        self.assertFalse(meta["has_lighting"])
+
+        hs = UniversalHeadset(b"dummy", 0x0B05, 0x1859, meta)
+        bat = hs.get_battery()
+        self.assertTrue(bat.get("wired"))
+        self.assertFalse(bat.get("available"))
+
+        # Verify all universal studio product renders exist for both dark & light themes
+        assets_dir = Path(__file__).resolve().parent.parent / "ui" / "assets"
+        for name in (
+            "asus-fusion-300-dark.jpg",
+            "asus-fusion-300-light.jpg",
+            "studio-headset-dark.jpg",
+            "studio-headset-light.jpg",
+            "studio-mouse-dark.jpg",
+            "studio-mouse-light.jpg",
+            "studio-keyboard-dark.jpg",
+            "studio-keyboard-light.jpg",
+            "studio-gamepad-dark.jpg",
+            "studio-gamepad-light.jpg",
+        ):
+            self.assertTrue((assets_dir / name).exists(), f"Missing studio asset: {name}")
+
 
 if __name__ == "__main__":
     unittest.main()

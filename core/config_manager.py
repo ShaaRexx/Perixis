@@ -169,6 +169,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "hidden_devices": [],
     "macros": DEFAULT_MACROS,
     "device_colorways": {},
+    "headset_settings": {},
 }
 
 
@@ -527,3 +528,19 @@ class ConfigManager:
             mapping[str(device_id)] = str(colorway)
         self.save()
         return self.get_device_colorways()
+
+    # --- Per-Headset Persisted EQ / Lighting / 7.1 Settings ---
+    def get_headset_settings(self, device_id: str) -> dict[str, Any]:
+        with self._lock:
+            all_hs = self.data.get("headset_settings")
+            if isinstance(all_hs, dict) and isinstance(all_hs.get(device_id), dict):
+                return copy.deepcopy(all_hs[device_id])
+        return {}
+
+    def set_headset_setting(self, device_id: str, key: str, value: Any) -> dict[str, Any]:
+        with self._lock:
+            all_hs = self.data.setdefault("headset_settings", {})
+            entry = all_hs.setdefault(str(device_id), {})
+            entry[str(key)] = copy.deepcopy(value)
+        self.save()
+        return self.get_headset_settings(device_id)
