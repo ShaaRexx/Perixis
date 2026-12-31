@@ -9,6 +9,7 @@ app cleanly while preserving %APPDATA%\\Perixis\\config.json.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -189,33 +190,70 @@ def download_and_launch_updater(download_url: str) -> dict[str, Any]:
 
         install_dir = Path(sys.executable).parent
         exe_path = Path(sys.executable)
-        bat_path = work_dir / "apply_update.bat"
+        log_path = Path(os.environ.get("APPDATA", Path.home())) / "Perixis" / "update.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        ps1_path = work_dir / "apply_update.ps1"
 
-        # Use robocopy with retry (/R:8 /W:1) so locked DLLs/WebView2 never leave a half-copied blank UI
-        bat_content = f"""@echo off
-setlocal
-set /a tries=0
-:waitloop
-tasklist /FI "IMAGENAME eq Perixis.exe" 2>NUL | find /I "Perixis.exe" >NUL
-if "%ERRORLEVEL%"=="0" (
-    set /a tries+=1
-    if %tries% GEQ 4 taskkill /F /T /IM Perixis.exe >nul 2>&1
-    if %tries% LSS 12 (
-        timeout /t 1 /nobreak >nul
-        goto waitloop
-    )
-)
-timeout /t 2 /nobreak >nul
-robocopy "{source_dir}" "{install_dir}" /E /IS /IT /R:8 /W:1 /NFL /NDL /NJH /NJS >nul
-timeout /t 1 /nobreak >nul
-if exist "{exe_path}" start "" /D "{install_dir}" "{exe_path}"
-rmdir /S /Q "{work_dir}" >nul 2>&1
+        # PowerShell updater (immune to cmd.exe timeout/stdin bugs, delayed-expansion bugs, and child-tree kills)
+        def _ps_quote(p: Path) -> str:
+            return "'" + str(p).replace("'", "''") + "'"
+
+        ps1_content = f"""$ErrorActionPreference = 'Continue'
+$src = {_ps_quote(source_dir)}
+$dst = {_ps_quote(install_dir)}
+$exe = {_ps_quote(exe_path)}
+$work = {_ps_quote(work_dir)}
+$log = {_ps_quote(log_path)}
+
+function Log($m) {{ Add-Content -Path $log -Value ("[" + (Get-Date -Format "HH:mm:ss") + "] " + $m) }}
+Set-Content -Path $log -Value ("--- Perixis Updater Started " + (Get-Date) + " ---")
+
+# 1. Wait cleanly for Perixis.exe to exit (force-stop after 2s if still alive)
+for ($i = 0; $i -lt 12; $i++) {{
+    $procs = Get-Process -Name "Perixis" -ErrorAction SilentlyContinue
+    if (-not $procs) {{ break }}
+    if ($i -ge 4) {{
+        Log "Force-stopping remaining Perixis.exe..."
+        $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+    }}
+    Start-Sleep -Milliseconds 500
+}}
+Start-Sleep -Milliseconds 500
+
+# 2. Mirror extracted update into install folder with retry on any momentarily locked DLL
+Log "Copying files via robocopy /MIR from $src to $dst"
+& robocopy $src $dst /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS | Out-Null
+$rc = $LASTEXITCODE
+Log "Robocopy exit code: $rc"
+
+# 3. Relaunch updated Perixis.exe
+if (Test-Path $exe) {{
+    Log "Launching updated Perixis.exe..."
+    Start-Process -FilePath $exe -WorkingDirectory $dst
+}} else {{
+    Log "ERROR: Perixis.exe missing after copy!"
+}}
+
+Start-Sleep -Seconds 2
+Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
 """
-        bat_path.write_text(bat_content, encoding="utf-8")
+        ps1_path.write_text(ps1_content, encoding="utf-8")
 
         subprocess.Popen(
-            ["cmd.exe", "/c", str(bat_path)],
-            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(ps1_path),
+            ],
+            creationflags=(
+                subprocess.CREATE_NO_WINDOW
+                | subprocess.CREATE_NEW_PROCESS_GROUP
+            ),
             close_fds=True,
         )
         return {"ok": True}
