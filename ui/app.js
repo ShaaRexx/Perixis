@@ -67,7 +67,9 @@ function escapeHtml(str) {
 
 function showToast(msg) {
   const el = document.getElementById("status-toast");
-  el.textContent = msg;
+  el.textContent = (window.currentLang === "en" && window.translateTextToEn)
+    ? window.translateTextToEn(String(msg ?? ""))
+    : msg;
   el.classList.remove("hidden");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add("hidden"), 2200);
@@ -446,7 +448,7 @@ async function openOverviewView() {
   renderSidebar();
 
   document.getElementById("active-device-name").textContent = t("overview_title");
-  document.getElementById("active-device-meta").textContent = t("overview_sub");
+  document.getElementById("active-device-meta").textContent = "";
 
   const panel = document.getElementById("device-panel");
   panel.innerHTML = `<div class="empty-state">${t("scanning")}</div>`;
@@ -479,30 +481,19 @@ async function openOverviewView() {
       <div class="card-header">
         <div>
           <div class="card-title">${t("quick_cmds")}</div>
-          <div class="muted">
-            ${t("active_profile")}: <strong style="color: var(--text);">${escapeHtml(ov.active_profile_name)}</strong>
-            ${game ? ` · ${t("detected_game")}: <strong style="color: var(--success);">${escapeHtml(game)}</strong>` : ""}
-          </div>
+          ${game ? `<div class="muted">${t("detected_game")}: <strong style="color: var(--success);">${escapeHtml(game)}</strong></div>` : ""}
         </div>
         <div class="pill-group">
           ${profiles.slice(0, 4).map((p) => `
-            <button class="pill ov-prof-btn ${p.id === activePid ? "active" : ""}" data-id="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>
+            <button class="pill ov-prof-btn ${p.id === activePid ? "active" : ""}" data-id="${escapeHtml(p.id)}">${escapeHtml(localizeProfileName(p))}</button>
           `).join("")}
         </div>
       </div>
 
-      <div class="quick-actions-grid">
+      <div class="grid-2">
         <button id="qa-mic-mute" class="quick-action-btn ${aud.mic_muted ? "active" : ""}">
           <span>${t("qa_mic")}</span>
           <span class="quick-action-sub">${aud.mic_muted ? t("qa_mic_muted") : t("qa_mic_open")}</span>
-        </button>
-        <button id="qa-night" class="quick-action-btn ${activePid === "night" ? "active" : ""}">
-          <span>${t("qa_night")}</span>
-          <span class="quick-action-sub">${t("qa_night_sub")}</span>
-        </button>
-        <button id="qa-fps" class="quick-action-btn ${activePid === "fps" ? "active" : ""}">
-          <span>${t("qa_fps")}</span>
-          <span class="quick-action-sub">${t("qa_fps_sub")}</span>
         </button>
         <button id="qa-winlock" class="quick-action-btn ${winLocked ? "active" : ""}">
           <span>${t("qa_winlock")}</span>
@@ -537,12 +528,20 @@ async function openOverviewView() {
                 <span class="badge ${badgeCls}">${badgeText}</span>
               </div>
               <div class="hero-stats">
-                ${(d.stats || []).map((st) => `
+                ${(d.stats || []).map((st) => {
+                  const lblMap = { "ses": "stat_vol", "mikrofon": "stat_mic", "polling": "stat_polling", "dpi": "stat_dpi", "win kilidi": "stat_winlock", "wi̇n ki̇li̇di̇": "stat_winlock", "durum": "connected" };
+                  const valMap = { "açık": "stat_open", "kapalı": "stat_closed", "kilitli": "stat_locked", "sessiz": "mixer_muted", "bağlı": "connected", "beklemede": "standby" };
+                  const lk = String(st.label || "").toLocaleLowerCase("tr-TR");
+                  const vk = String(st.value || "").toLocaleLowerCase("tr-TR");
+                  const locLbl = lk === "durum" ? (window.currentLang === "en" ? "STATUS" : "DURUM") : (lblMap[lk] ? t(lblMap[lk]) : st.label);
+                  const locVal = valMap[vk] ? t(valMap[vk]) : st.value;
+                  return `
                   <div class="hero-stat">
-                    <span class="hero-stat-label">${escapeHtml(st.label)}</span>
-                    <span class="hero-stat-val">${escapeHtml(st.value)}</span>
+                    <span class="hero-stat-label">${escapeHtml(locLbl)}</span>
+                    <span class="hero-stat-val">${escapeHtml(locVal)}</span>
                   </div>
-                `).join("")}
+                `;
+                }).join("")}
               </div>
             </div>
           `;
@@ -562,7 +561,7 @@ async function openOverviewView() {
     btn.onclick = async () => {
       const res = await window.pywebview.api.apply_profile(btn.dataset.id);
       if (res.ok) {
-        showToast(`${res.profile.name} ✓`);
+        showToast(`${localizeProfileName(res.profile)} ✓`);
         await openOverviewView();
       }
     };
@@ -572,18 +571,6 @@ async function openOverviewView() {
     const nextMute = !aud.mic_muted;
     await window.pywebview.api.set_master_mic_mute(nextMute);
     showToast(nextMute ? t("mixer_muted") : t("mixer_open"));
-    await openOverviewView();
-  };
-
-  document.getElementById("qa-night").onclick = async () => {
-    await window.pywebview.api.apply_profile("night");
-    showToast(`${t("qa_night")} ✓`);
-    await openOverviewView();
-  };
-
-  document.getElementById("qa-fps").onclick = async () => {
-    await window.pywebview.api.apply_profile("fps");
-    showToast(`${t("qa_fps")} ✓`);
     await openOverviewView();
   };
 
@@ -1383,12 +1370,125 @@ function renderKeyboardPanel(panel, dev, state) {
 /* ============================================================
    Profiles & Auto Game Detection View
    ============================================================ */
+let _cachedInstalledApps = null;
+
+async function openInstalledAppPickerModal(initialExes, onConfirm) {
+  const selected = new Set((initialExes || []).map((x) => x.trim()).filter(Boolean));
+
+  const backdrop = document.createElement("div");
+  backdrop.className = "app-modal-backdrop";
+  backdrop.innerHTML = `
+    <div class="app-modal">
+      <div class="app-modal-header">
+        <div class="card-title">${t("modal_pick_title")}</div>
+        <button id="btn-close-app-modal" class="btn-ghost" style="padding: 4px 9px;">✕</button>
+      </div>
+      <div class="app-modal-search">
+        <input id="inp-app-modal-search" class="field-input" type="text" placeholder="${t("modal_search_placeholder")}" autocomplete="off" />
+      </div>
+      <div id="app-modal-list" class="app-modal-list">
+        <div class="empty-state" style="padding: 28px 0;">${t("modal_scanning")}</div>
+      </div>
+      <div class="app-modal-footer">
+        <span id="lbl-app-modal-count" class="muted" style="font-size: 12px;">${selected.size} ${t("modal_selected_count")}</span>
+        <div style="display: flex; gap: 8px;">
+          <button id="btn-cancel-app-modal" class="btn-ghost">${t("modal_cancel")}</button>
+          <button id="btn-done-app-modal" class="btn-primary">${t("modal_done")}</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+
+  const close = () => backdrop.remove();
+  backdrop.addEventListener("click", (ev) => {
+    if (ev.target === backdrop) close();
+  });
+  backdrop.querySelector("#btn-close-app-modal").onclick = close;
+  backdrop.querySelector("#btn-cancel-app-modal").onclick = close;
+  backdrop.querySelector("#btn-done-app-modal").onclick = () => {
+    onConfirm(Array.from(selected));
+    close();
+  };
+
+  if (!_cachedInstalledApps) {
+    try {
+      _cachedInstalledApps = await window.pywebview.api.list_installed_apps(false);
+    } catch (_) {
+      _cachedInstalledApps = [];
+    }
+  }
+  const apps = _cachedInstalledApps || [];
+
+  const listEl = backdrop.querySelector("#app-modal-list");
+  const countEl = backdrop.querySelector("#lbl-app-modal-count");
+  const searchEl = backdrop.querySelector("#inp-app-modal-search");
+
+  const renderList = (query) => {
+    const q = (query || "").trim().toLowerCase();
+    const filtered = q
+      ? apps.filter((a) => a.name.toLowerCase().includes(q) || a.exe.toLowerCase().includes(q))
+      : apps;
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="empty-state" style="padding: 24px 0;">${t("modal_empty")}</div>`;
+      return;
+    }
+    listEl.innerHTML = filtered.map((a) => {
+      const isSel = selected.has(a.exe);
+      const initial = (a.name || a.exe || "?").charAt(0).toUpperCase();
+      return `
+        <button type="button" class="app-picker-item ${isSel ? "selected" : ""}" data-exe="${escapeHtml(a.exe)}">
+          ${a.icon
+            ? `<img class="app-picker-icon" src="${a.icon}" alt="" />`
+            : `<span class="app-picker-icon-fallback">${escapeHtml(initial)}</span>`}
+          <div class="app-picker-info">
+            <div class="app-picker-name">${escapeHtml(a.name)}</div>
+            <div class="app-picker-exe">${escapeHtml(a.exe)}</div>
+          </div>
+          <span class="app-picker-check">${isSel ? "✓ Seçili" : ""}</span>
+        </button>
+      `;
+    }).join("");
+
+    listEl.querySelectorAll(".app-picker-item").forEach((item) => {
+      item.onclick = () => {
+        const exe = item.dataset.exe;
+        if (selected.has(exe)) selected.delete(exe);
+        else selected.add(exe);
+        countEl.textContent = `${selected.size} ${t("modal_selected_count")}`;
+        renderList(searchEl.value);
+      };
+    });
+  };
+
+  searchEl.oninput = () => renderList(searchEl.value);
+  renderList("");
+  searchEl.focus();
+}
+
+function renderSelectedAppChips(containerEl, exeList, onRemove) {
+  if (!containerEl) return;
+  if (!exeList || exeList.length === 0) {
+    containerEl.innerHTML = `<span class="muted" style="font-size: 12px;">${t("prof_no_apps")}</span>`;
+    return;
+  }
+  containerEl.innerHTML = exeList.map((exe) => `
+    <span class="app-chip">
+      <span>${escapeHtml(exe)}</span>
+      <button type="button" class="app-chip-x" data-exe="${escapeHtml(exe)}" title="Kaldır">×</button>
+    </span>
+  `).join("");
+  containerEl.querySelectorAll(".app-chip-x").forEach((b) => {
+    b.onclick = () => onRemove(b.dataset.exe);
+  });
+}
+
 async function openProfilesView() {
   activeView = "__profiles__";
   renderSidebar();
 
-  document.getElementById("active-device-name").textContent = "Profiller & Oyun Modu";
-  document.getElementById("active-device-meta").textContent = "Tek tıkla tüm ekipmanları (G733, Wraith W1, Klavye) yönet";
+  document.getElementById("active-device-name").textContent = t("profiles_title");
+  document.getElementById("active-device-meta").textContent = "";
 
   const panel = document.getElementById("device-panel");
   const data = await window.pywebview.api.get_profiles_state();
@@ -1396,16 +1496,17 @@ async function openProfilesView() {
   const activeId = data.active_profile_id || "default";
   const autoGame = Boolean(data.auto_game_profiles);
   const gameStatus = data.game_status || {};
+  let newProfileApps = [];
 
   panel.innerHTML = `
     <div class="card">
       <div class="switch-row">
         <div>
-          <div class="card-title">Otomatik Oyun Algılama</div>
+          <div class="card-title">${t("prof_auto_title")}</div>
           <div class="muted" style="margin-top: 2px;">
             ${gameStatus.detected_game
-              ? `Algılanan oyun: <strong style="color: var(--success);">${gameStatus.detected_game}</strong>`
-              : "Tetikleyici (.exe) tanımlı bir oyun açıldığında ilgili profil otomatik uygulanır, kapanınca eskiye döner."}
+              ? `${t("detected_game")}: <strong style="color: var(--success);">${escapeHtml(gameStatus.detected_game)}</strong>`
+              : t("prof_auto_desc")}
           </div>
         </div>
         ${renderToggle("chk-auto-game", autoGame)}
@@ -1420,24 +1521,24 @@ async function openProfilesView() {
         const kb = p.keyboard || {};
         const triggers = (p.exe_triggers || []).join(", ");
         return `
-        <div class="card" style="border-color: ${isActive ? "var(--accent)" : "var(--border)"};">
+        <div class="card profile-card" style="border-color: ${isActive ? "var(--accent)" : "var(--border)"};">
           <div class="card-header">
-            <div class="card-title">${p.name}</div>
-            ${isActive ? `<span class="badge accent">Aktif</span>` : `<span class="badge">${p.builtin ? "Hazır" : "Özel"}</span>`}
+            <div class="card-title">${escapeHtml(localizeProfileName(p))}</div>
+            ${isActive ? `<span class="badge accent">${t("badge_active")}</span>` : `<span class="badge">${p.builtin ? t("badge_builtin") : t("badge_custom")}</span>`}
           </div>
           <div class="muted" style="font-size: 12px; line-height: 1.7;">
-            G733: RGB <strong>${g.rgb_mode || "fixed"}</strong> · Sidetone <strong>%${g.sidetone ?? 0}</strong><br/>
-            Wraith W1: <strong>${w.polling_hz ? w.polling_hz + " Hz" : "Değiştirme"}</strong>${w.dpi_slot != null ? ` · <strong>Kademe ${w.dpi_slot + 1}</strong>` : ""}<br/>
-            Klavye: Win Tuşu Kilidi <strong>${kb.win_key_lock ? "Açık" : "Kapalı"}</strong>
-            ${triggers ? `<br/>Otomatik: <code>${triggers}</code>` : ""}
+            ${t("cat_headset")}: RGB <strong>${g.rgb_mode || "fixed"}</strong> · Sidetone <strong>%${g.sidetone ?? 0}</strong><br/>
+            ${t("cat_mouse")}: <strong>${w.polling_hz ? w.polling_hz + " Hz" : t("prof_keep_current")}</strong>${w.dpi_slot != null ? ` · <strong>${t("prof_stage")} ${w.dpi_slot + 1}</strong>` : ""}<br/>
+            ${t("cat_keyboard")}: ${t("prof_win_lock")} <strong>${kb.win_key_lock ? t("stat_open") : t("stat_closed")}</strong>
+            ${triggers ? `<br/>${t("prof_auto_label")}: <code>${escapeHtml(triggers)}</code>` : ""}
           </div>
-          <div style="display: flex; gap: 8px; margin-top: 2px;">
+          <div class="profile-card-actions">
             <button class="${isActive ? "btn-secondary" : "btn-primary"} profile-apply-btn" data-id="${p.id}" style="flex: 1;">
-              ${isActive ? "Yeniden Uygula" : "Profili Aktif Et"}
+              ${isActive ? t("prof_reapply") : t("prof_activate")}
             </button>
-            <button class="btn-secondary profile-edit-btn" data-id="${p.id}">Düzenle</button>
-            <button class="btn-ghost profile-exp-btn" data-id="${p.id}" title="JSON Olarak Dışa Aktar">Paylaş</button>
-            ${!p.builtin ? `<button class="btn-ghost profile-del-btn" data-id="${p.id}">Sil</button>` : ""}
+            <button class="btn-secondary profile-edit-btn" data-id="${p.id}">${t("prof_edit")}</button>
+            <button class="btn-ghost profile-exp-btn" data-id="${p.id}">${t("prof_share")}</button>
+            ${!p.builtin ? `<button class="btn-ghost profile-del-btn" data-id="${p.id}">${t("prof_delete")}</button>` : ""}
           </div>
         </div>
         `;
@@ -1446,50 +1547,52 @@ async function openProfilesView() {
 
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Mevcut Ayarlardan Yeni Profil Oluştur</div>
-        <span class="badge">G733 + W1 + Klavye</span>
+        <div class="card-title">${t("prof_new_title")}</div>
       </div>
       <div class="grid-2">
         <div class="control-row">
-          <label class="muted">Profil Adı</label>
-          <input id="inp-prof-name" class="field-input" type="text" placeholder="Örn: Valorant Rank" />
+          <label class="muted">${t("prof_name_label")}</label>
+          <input id="inp-prof-name" class="field-input" type="text" placeholder="${t("prof_name_placeholder")}" />
         </div>
         <div class="control-row">
-          <label class="muted">Otomatik Oyun (.exe, virgülle ayır)</label>
-          <input id="inp-prof-exes" class="field-input" type="text" placeholder="Örn: VALORANT-Win64-Shipping.exe, cs2.exe" />
+          <label class="muted">${t("prof_apps_label")}</label>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button id="btn-pick-new-apps" type="button" class="btn-secondary" style="white-space: nowrap;">${t("prof_pick_apps")}</button>
+            <div id="new-prof-app-chips" class="app-chips-row"></div>
+          </div>
         </div>
       </div>
-      <div class="grid-2" style="align-items: center;">
-        <div class="control-row">
-          <label class="muted">Wraith W1 Polling Rate</label>
-          <select id="sel-prof-poll" class="field-input">
-            <option value="1000">1000 Hz</option>
-            <option value="2000">2000 Hz</option>
-            <option value="4000">4000 Hz</option>
-            <option value="8000">8000 Hz</option>
-          </select>
-        </div>
-        <div class="switch-row" style="padding-top: 18px;">
-          <span style="font-size: 13px; font-weight: 600;">Win Tuşu Kilidi (Oyun Modu)</span>
-          ${renderToggle("chk-prof-winlock", false)}
-        </div>
-      </div>
-      <button id="btn-create-profile" class="btn-primary">Profili Kaydet</button>
+      <button id="btn-create-profile" class="btn-primary">${t("prof_save")}</button>
     </div>
 
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Profil İçe Aktar (Paylaşılan Profil)</div>
+        <div class="card-title">${t("prof_import_title")}</div>
         <span class="badge">JSON</span>
       </div>
-      <textarea id="inp-import-json" class="field-input" rows="3" placeholder="Arkadaşından veya GitHub'dan aldığın Perixis profil JSON kodunu buraya yapıştır..."></textarea>
-      <button id="btn-import-profile" class="btn-secondary">Profili İçe Aktar</button>
+      <textarea id="inp-import-json" class="field-input" rows="3" placeholder="${t("prof_import_placeholder")}"></textarea>
+      <button id="btn-import-profile" class="btn-secondary">${t("prof_import_btn")}</button>
     </div>
   `;
 
+  const syncNewChips = () => {
+    renderSelectedAppChips(document.getElementById("new-prof-app-chips"), newProfileApps, (exe) => {
+      newProfileApps = newProfileApps.filter((x) => x !== exe);
+      syncNewChips();
+    });
+  };
+  syncNewChips();
+
+  document.getElementById("btn-pick-new-apps").onclick = () => {
+    openInstalledAppPickerModal(newProfileApps, (picked) => {
+      newProfileApps = picked;
+      syncNewChips();
+    });
+  };
+
   document.getElementById("chk-auto-game").onchange = async (e) => {
     await window.pywebview.api.set_app_setting("auto_game_profiles", e.target.checked);
-    showToast(e.target.checked ? "Otomatik oyun algılama açıldı" : "Otomatik oyun algılama kapatıldı");
+    showToast(e.target.checked ? "Otomatik uygulama algılama açıldı" : "Otomatik uygulama algılama kapatıldı");
   };
 
   panel.querySelectorAll(".profile-apply-btn").forEach((btn) => {
@@ -1546,10 +1649,9 @@ async function openProfilesView() {
 
   document.getElementById("btn-create-profile").onclick = async () => {
     const name = document.getElementById("inp-prof-name").value;
-    const exes = document.getElementById("inp-prof-exes").value;
-    const poll = Number(document.getElementById("sel-prof-poll").value);
-    const winLock = document.getElementById("chk-prof-winlock").checked;
-    const res = await window.pywebview.api.create_profile(name, "", exes, poll, winLock);
+    const exes = newProfileApps.join(", ");
+    // Created cleanly with default settings; user can customize inside Edit
+    const res = await window.pywebview.api.create_profile(name, "", exes, 1000, false);
     if (res.ok) {
       showToast(`'${res.profile.name}' oluşturuldu`);
       await openProfilesView();
@@ -1565,74 +1667,79 @@ function openProfileEditor(profile) {
   const kb = profile.keyboard || {};
   const gains = Array.isArray(g.eq) && g.eq.length === 10 ? [...g.eq] : new Array(10).fill(0);
   let rgbMode = g.rgb_mode || "fixed";
+  let editorApps = [...(profile.exe_triggers || [])];
 
-  document.getElementById("active-device-name").textContent = `Profil Düzenle · ${profile.name}`;
-  document.getElementById("active-device-meta").textContent = "Değişiklikler kaydedilir ve profil aktifse anında ekipmanlara uygulanır";
+  document.getElementById("active-device-name").textContent = `${t("prof_edit_title")} · ${localizeProfileName(profile)}`;
+  document.getElementById("active-device-meta").textContent = "";
 
   const panel = document.getElementById("device-panel");
   panel.innerHTML = `
     <div style="display: flex; justify-content: space-between; align-items: center;">
-      <button id="btn-back-profiles" class="btn-ghost">← Profillere Dön</button>
-      <button id="btn-save-profile" class="btn-primary">Değişiklikleri Kaydet</button>
+      <button id="btn-back-profiles" class="btn-ghost">${t("prof_back")}</button>
+      <button id="btn-save-profile" class="btn-primary">${t("prof_save_changes")}</button>
     </div>
 
     <!-- General & Mouse/Keyboard -->
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">Genel & Otomatik Oyun Algılama</div>
+        <div class="card-title">${t("prof_general_card")}</div>
         <div class="control-row">
-          <label class="muted">Profil Adı</label>
-          <input id="ed-name" class="field-input" type="text" value="${profile.name || ""}" />
+          <label class="muted">${t("prof_name_label")}</label>
+          <input id="ed-name" class="field-input" type="text" value="${escapeHtml(profile.name || "")}" />
         </div>
         <div class="control-row">
-          <label class="muted">Otomatik Oyun Tetikleyicileri (.exe, virgülle ayır)</label>
-          <input id="ed-exes" class="field-input" type="text" value="${(profile.exe_triggers || []).join(", ")}" placeholder="Örn: VALORANT-Win64-Shipping.exe, cs2.exe" />
+          <label class="muted">${t("prof_linked_apps")}</label>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button id="btn-pick-ed-apps" type="button" class="btn-secondary" style="white-space: nowrap;">${t("prof_pick_apps")}</button>
+            <div id="ed-app-chips" class="app-chips-row"></div>
+          </div>
+          <input id="ed-exes" type="hidden" value="${escapeHtml(editorApps.join(", "))}" />
         </div>
         <hr class="divider" />
         <div class="switch-row">
           <div>
-            <div style="font-size: 13px; font-weight: 600;">Klavye Oyun Modu (Win Tuşu Kilidi)</div>
-            <div class="muted" style="font-size: 11.5px;">Bu profil aktifken Windows tuşunu kilitler</div>
+            <div style="font-size: 13px; font-weight: 600;">${t("prof_win_lock")}</div>
+            <div class="muted" style="font-size: 11.5px;">${t("prof_win_lock_desc")}</div>
           </div>
           ${renderToggle("ed-winlock", Boolean(kb.win_key_lock))}
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title">Wraith W1 Freestyle Ayarları</div>
+        <div class="card-title">${t("prof_mouse_card")}</div>
         <div class="control-row">
           <label class="muted">Polling Rate</label>
           <select id="ed-w1-poll" class="field-input">
-            <option value="none" ${w.polling_hz == null ? "selected" : ""}>Değiştirme (Mevcut kalsın)</option>
+            <option value="none" ${w.polling_hz == null ? "selected" : ""}>${t("prof_keep_current_long")}</option>
             ${[125, 250, 500, 1000, 2000, 4000, 8000].map((hz) => `
               <option value="${hz}" ${Number(w.polling_hz) === hz ? "selected" : ""}>${hz >= 1000 ? `${hz / 1000}K Hz (${hz})` : `${hz} Hz`}</option>
             `).join("")}
           </select>
         </div>
         <div class="control-row">
-          <label class="muted">Aktif DPI Kademesi</label>
+          <label class="muted">${t("prof_active_dpi")}</label>
           <select id="ed-w1-slot" class="field-input">
-            <option value="none" ${w.dpi_slot == null ? "selected" : ""}>Değiştirme (Mevcut kalsın)</option>
+            <option value="none" ${w.dpi_slot == null ? "selected" : ""}>${t("prof_keep_current_long")}</option>
             ${[0, 1, 2, 3].map((s) => `
-              <option value="${s}" ${w.dpi_slot != null && Number(w.dpi_slot) === s ? "selected" : ""}>Kademe ${s + 1}</option>
+              <option value="${s}" ${w.dpi_slot != null && Number(w.dpi_slot) === s ? "selected" : ""}>${t("prof_stage")} ${s + 1}</option>
             `).join("")}
           </select>
         </div>
       </div>
     </div>
 
-    <!-- G733 Lighting & Sidetone -->
+    <!-- Headset Lighting & Sidetone -->
     <div class="card">
-      <div class="card-title">Logitech G733 · Aydınlatma & Sidetone</div>
+      <div class="card-title">${t("prof_headset_card")}</div>
       <div class="grid-2">
         <div class="control-row">
-          <span class="muted">RGB Modu</span>
+          <span class="muted">${t("prof_rgb_mode")}</span>
           <div class="pill-group">
             ${[
-              ["fixed", "Sabit"],
-              ["breathing", "Nefes"],
-              ["cycle", "Gökkuşağı"],
-              ["off", "Kapalı"],
+              ["fixed", t("prof_rgb_fixed")],
+              ["breathing", t("prof_rgb_breathing")],
+              ["cycle", t("prof_rgb_cycle")],
+              ["off", t("prof_rgb_off")],
             ].map(([m, label]) => `
               <button class="pill ed-rgb-mode ${rgbMode === m ? "active" : ""}" data-mode="${m}">${label}</button>
             `).join("")}
@@ -1640,22 +1747,22 @@ function openProfileEditor(profile) {
         </div>
         <div class="grid-2" style="gap: 10px;">
           <div class="rgb-row sub-box" style="flex-direction: row;">
-            <span style="font-size: 12.5px; font-weight: 600;">Üst Renk</span>
+            <span style="font-size: 12.5px; font-weight: 600;">${t("prof_top_color")}</span>
             <input id="ed-c-top" type="color" value="${g.color_top || "#00e5ff"}" />
           </div>
           <div class="rgb-row sub-box" style="flex-direction: row;">
-            <span style="font-size: 12.5px; font-weight: 600;">Alt Renk</span>
+            <span style="font-size: 12.5px; font-weight: 600;">${t("prof_bot_color")}</span>
             <input id="ed-c-bot" type="color" value="${g.color_bottom || "#7c3aed"}" />
           </div>
         </div>
       </div>
       <div class="grid-2" style="margin-top: 4px;">
         <div class="control-row">
-          <div class="control-label"><span>RGB Parlaklık</span><strong id="lbl-ed-bright">${g.brightness ?? 100}%</strong></div>
+          <div class="control-label"><span>${t("prof_brightness")}</span><strong id="lbl-ed-bright">${g.brightness ?? 100}%</strong></div>
           <input id="ed-bright" type="range" min="5" max="100" value="${g.brightness ?? 100}" />
         </div>
         <div class="control-row">
-          <div class="control-label"><span>Sidetone (Kendi Sesini Duyma)</span><strong id="lbl-ed-side">${g.sidetone ?? 0}%</strong></div>
+          <div class="control-label"><span>${t("prof_sidetone")}</span><strong id="lbl-ed-side">${g.sidetone ?? 0}%</strong></div>
           <input id="ed-side" type="range" min="0" max="100" value="${g.sidetone ?? 0}" />
         </div>
       </div>
@@ -1684,6 +1791,26 @@ function openProfileEditor(profile) {
   `;
 
   document.getElementById("btn-back-profiles").onclick = openProfilesView;
+
+  const syncEditorChips = () => {
+    const hiddenEl = document.getElementById("ed-exes");
+    if (hiddenEl) hiddenEl.value = editorApps.join(", ");
+    renderSelectedAppChips(document.getElementById("ed-app-chips"), editorApps, (exe) => {
+      editorApps = editorApps.filter((x) => x !== exe);
+      syncEditorChips();
+    });
+  };
+  syncEditorChips();
+
+  const btnPickEdApps = document.getElementById("btn-pick-ed-apps");
+  if (btnPickEdApps) {
+    btnPickEdApps.onclick = () => {
+      openInstalledAppPickerModal(editorApps, (picked) => {
+        editorApps = picked;
+        syncEditorChips();
+      });
+    };
+  }
 
   panel.querySelectorAll(".ed-rgb-mode").forEach((btn) => {
     btn.onclick = () => {
@@ -1762,7 +1889,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
-        <div class="oled-hero-sub">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id}</div>
+        <div class="oled-hero-sub">${escapeHtml(dev.brand)}</div>
       </div>
       <div id="fh-hero-svg" class="oled-hero-media">
         ${renderCategoryHardwareSvg("headset", cw.swatch)}
@@ -1889,7 +2016,7 @@ function renderFamilyMousePanel(panel, dev, state) {
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
-        <div class="oled-hero-sub">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id}</div>
+        <div class="oled-hero-sub">${escapeHtml(dev.brand)}</div>
       </div>
       <div id="fm-hero-svg" class="oled-hero-media">
         ${renderCategoryHardwareSvg("mouse", cw.swatch)}
@@ -2115,7 +2242,7 @@ function renderGamepadPanel(panel, dev, state) {
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
-        <div class="oled-hero-sub">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id}</div>
+        <div class="oled-hero-sub">${escapeHtml(dev.brand)}</div>
       </div>
       <div id="gp-hero-svg" class="oled-hero-media">
         ${renderCategoryHardwareSvg("gamepad", cw.swatch)}
@@ -2302,7 +2429,7 @@ function renderGenericDevicePanel(panel, dev, state) {
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
-        <div class="oled-hero-sub">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id}</div>
+        <div class="oled-hero-sub">${escapeHtml(dev.brand)}</div>
       </div>
       <div id="gen-hero-svg" class="oled-hero-media">
         ${renderCategoryHardwareSvg(cat, cw.swatch)}
@@ -2314,7 +2441,7 @@ function renderGenericDevicePanel(panel, dev, state) {
       <div class="card-header">
         <div>
           <div class="card-title">${escapeHtml(dev.name)}</div>
-          <div class="muted">${escapeHtml(dev.brand)} · ${dev.vendor_id}:${dev.product_id} · Protokol: ${state.protocol || "auto"}</div>
+          <div class="muted">${escapeHtml(dev.brand)}</div>
         </div>
         ${isManual ? `<button id="btn-remove-manual" class="btn-ghost">Cihazı Kaldır</button>` : `<span class="badge green">${t("connected")}</span>`}
       </div>
@@ -2365,8 +2492,8 @@ async function openDiscoveryView() {
   activeView = "__discovery__";
   renderSidebar();
 
-  document.getElementById("active-device-name").textContent = "Cihaz Keşfi & Manuel Ekleme";
-  document.getElementById("active-device-meta").textContent = "Otomatik tanınmayan USB cihazları test et, manuel ekle veya HID geliştirici raporu al";
+  document.getElementById("active-device-name").textContent = t("discovery_title");
+  document.getElementById("active-device-meta").textContent = "";
 
   const panel = document.getElementById("device-panel");
   panel.innerHTML = `<div class="empty-state">USB portları taranıyor...</div>`;
@@ -2384,17 +2511,17 @@ async function openDiscoveryView() {
     <div class="card">
       <div class="card-header">
         <div>
-          <div class="card-title">Bağlı Ama Henüz Tanınmayan USB Cihazlar</div>
-          <div class="muted">Perixis kataloğundaki tüm cihazlar otomatik eklenir. Aşağıdakileri tek tıkla test edip manuel ekleyebilir veya geliştirici HID raporunu kopyalayabilirsin.</div>
+          <div class="card-title">${t("disc_card_title")}</div>
+          <div class="muted">${t("disc_card_desc")}</div>
         </div>
-        <button id="btn-disc-refresh" class="btn-secondary">↻ Yeniden Tara</button>
+        <button id="btn-disc-refresh" class="btn-secondary">${t("disc_rescan")}</button>
       </div>
     </div>
 
     ${unknown.length === 0 ? `
       <div class="card">
-        <div class="card-title">Tüm Desteklenebilir Ekipmanlar Tanındı</div>
-        <p class="muted">Şu an bilgisayarında Perixis'e eklenmemiş ek bir harici USB HID cihaz görünmüyor. Yeni bir kulaklık, mouse veya klavye taktığında burada otomatik listelenir.</p>
+        <div class="card-title">${t("disc_all_known_title")}</div>
+        <p class="muted">${t("disc_all_known_desc")}</p>
       </div>
     ` : `
       <div class="grid-2">
@@ -2402,26 +2529,26 @@ async function openDiscoveryView() {
           <div class="card">
             <div class="card-header">
               <div>
-                <div class="card-title">${u.product}</div>
-                <div class="muted">${u.manufacturer} · <code>${u.vid}:${u.pid}</code> · ${u.interface_count} HID kanalı</div>
+                <div class="card-title">${escapeHtml(u.product)}</div>
+                <div class="muted">${escapeHtml(u.manufacturer)} · <code>${u.vid}:${u.pid}</code> · ${u.interface_count} ${t("disc_channels")}</div>
               </div>
               <span class="badge">${categoryLabel(u.category_guess)}</span>
             </div>
             <div class="muted" style="font-size: 12px;">
-              Protokol Tahmini: <strong style="color: var(--text);">${u.protocol_label}</strong>
+              ${t("disc_proto_guess")}: <strong style="color: var(--text);">${escapeHtml(u.protocol_label)}</strong>
             </div>
             <div class="grid-2" style="gap: 8px;">
-              <input id="man-name-${idx}" class="field-input" type="text" value="${u.product}" placeholder="Cihaz adı" />
+              <input id="man-name-${idx}" class="field-input" type="text" value="${escapeHtml(u.product)}" />
               <select id="man-cat-${idx}" class="field-input">
-                <option value="headset" ${u.category_guess === "headset" ? "selected" : ""}>Kulaklık</option>
-                <option value="mouse" ${u.category_guess === "mouse" ? "selected" : ""}>Mouse</option>
-                <option value="keyboard" ${u.category_guess === "keyboard" ? "selected" : ""}>Klavye</option>
-                <option value="other" ${u.category_guess === "other" ? "selected" : ""}>Diğer</option>
+                <option value="headset" ${u.category_guess === "headset" ? "selected" : ""}>${t("cat_headset")}</option>
+                <option value="mouse" ${u.category_guess === "mouse" ? "selected" : ""}>${t("cat_mouse")}</option>
+                <option value="keyboard" ${u.category_guess === "keyboard" ? "selected" : ""}>${t("cat_keyboard")}</option>
+                <option value="other" ${u.category_guess === "other" ? "selected" : ""}>${t("cat_other")}</option>
               </select>
             </div>
             <div style="display: flex; gap: 8px;">
-              <button class="btn-primary disc-add-btn" data-idx="${idx}" style="flex: 1;">+ Perixis'e Ekle</button>
-              <button class="btn-secondary disc-copy-btn" data-idx="${idx}">HID Raporu Kopyala</button>
+              <button class="btn-primary disc-add-btn" data-idx="${idx}" style="flex: 1;">${t("disc_add_btn")}</button>
+              <button class="btn-secondary disc-copy-btn" data-idx="${idx}">${t("disc_copy_btn")}</button>
             </div>
           </div>
         `).join("")}
@@ -2468,7 +2595,7 @@ async function openSettingsView() {
   renderSidebar();
 
   document.getElementById("active-device-name").textContent = t("settings_title");
-  document.getElementById("active-device-meta").textContent = t("settings_sub");
+  document.getElementById("active-device-meta").textContent = "";
 
   const panel = document.getElementById("device-panel");
   const cfg = await window.pywebview.api.get_settings();
@@ -2496,13 +2623,32 @@ async function openSettingsView() {
         </div>
       </div>
 
-      <div class="card">
+      <div id="card-settings-update" class="card">
         <div class="card-header">
           <div>
             <div class="card-title">${t("settings_update_title")}</div>
-            <div id="lbl-manual-upd-status" class="muted">Perixis v${catInfo.app_version || "1.6.0"}</div>
+            <div id="lbl-manual-upd-status" class="muted">${
+              latestUpdateInfo && latestUpdateInfo.update_available
+                ? `v${catInfo.app_version || "2.1.2"} → v${latestUpdateInfo.latest_version}`
+                : `Perixis v${catInfo.app_version || "2.1.2"}`
+            }</div>
           </div>
-          <button id="btn-manual-check-upd" class="btn-secondary">${t("settings_update_btn")}</button>
+          <div class="upd-actions">
+            <button id="btn-install-upd" class="btn-update-green ${latestUpdateInfo && latestUpdateInfo.update_available ? "" : "hidden"}">
+              <span class="update-dot" style="background:#fff;box-shadow:none;width:6px;height:6px;"></span>
+              <span id="lbl-install-upd">${t("settings_install_btn")}${latestUpdateInfo && latestUpdateInfo.latest_version ? ` (v${latestUpdateInfo.latest_version})` : ""}</span>
+            </button>
+            <button id="btn-manual-check-upd" class="btn-secondary">${t("settings_update_btn")}</button>
+          </div>
+        </div>
+        <div id="upd-progress-wrap" class="upd-progress-wrap hidden">
+          <div class="upd-progress-meta">
+            <span id="upd-progress-stage" class="upd-progress-stage">Hazırlanıyor...</span>
+            <span id="upd-progress-stats" class="upd-progress-stats">0%</span>
+          </div>
+          <div class="upd-progress-track">
+            <div id="upd-progress-fill" class="upd-progress-fill"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -2510,7 +2656,7 @@ async function openSettingsView() {
     <!-- Appearance & Theme Card -->
     <div class="card">
       <div class="card-header">
-        <div class="card-title">${lang === "en" ? "Appearance & Theme" : "Görünüm & Tema"}</div>
+        <div class="card-title">${t("settings_appearance")}</div>
         <div class="pill-group">
           <button class="pill theme-mode-btn ${theme === "dark" ? "active" : ""}" data-theme="dark">${t("dark_theme")}</button>
           <button class="pill theme-mode-btn ${theme === "light" ? "active" : ""}" data-theme="light">${t("light_theme")}</button>
@@ -2518,12 +2664,12 @@ async function openSettingsView() {
       </div>
 
       <div class="control-row">
-        <div class="control-label"><span>Renk Teması</span></div>
+        <div class="control-label"><span>${t("settings_accent")}</span></div>
         <div class="swatch-grid">
           ${ACCENT_OPTIONS.map((opt) => `
             <button class="swatch-btn ${accent === opt.id ? "active" : ""}" data-accent="${opt.id}">
               <span class="swatch-dot" style="background: ${opt.dot};"></span>
-              <span>${opt.label}</span>
+              <span>${t("accent_" + opt.id)}</span>
             </button>
           `).join("")}
         </div>
@@ -2533,43 +2679,43 @@ async function openSettingsView() {
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
-          <div class="card-title">Otomasyon & Başlangıç</div>
-          <span class="badge">Arka Plan</span>
+          <div class="card-title">${t("settings_auto_title")}</div>
+          <span class="badge">${t("settings_auto_badge")}</span>
         </div>
 
         <div class="switch-row">
-          <span style="font-size: 13px; font-weight: 600;">Cihaz açılınca ayarları otomatik uygula</span>
+          <span style="font-size: 13px; font-weight: 600;">${t("settings_auto_reapply")}</span>
           ${renderToggle("chk-auto-reapply", appCfg.auto_reapply)}
         </div>
 
         <div class="switch-row">
-          <span style="font-size: 13px; font-weight: 600;">Windows başlangıcında başlat</span>
+          <span style="font-size: 13px; font-weight: 600;">${t("settings_auto_startup")}</span>
           ${renderToggle("chk-autostart", appCfg.start_with_windows)}
         </div>
 
         <div class="switch-row">
-          <span style="font-size: 13px; font-weight: 600;">Görev çubuğunda ayrı pil yüzdesi ikonları</span>
+          <span style="font-size: 13px; font-weight: 600;">${t("settings_auto_tray_bats")}</span>
           ${renderToggle("chk-tray-bats", appCfg.tray_battery_icons !== false)}
         </div>
 
         <div class="switch-row">
-          <span style="font-size: 13px; font-weight: 600;">Oyun içi / profil geçiş bildirimleri</span>
+          <span style="font-size: 13px; font-weight: 600;">${t("settings_auto_osd")}</span>
           ${renderToggle("chk-osd", Boolean(appCfg.osd_notifications))}
         </div>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <div class="card-title">Global Kısayollar</div>
+          <div class="card-title">${t("settings_hotkeys_title")}</div>
           <div style="display: flex; align-items: center; gap: 8px;">
-            <button id="btn-reset-hotkeys" class="btn-ghost" style="padding: 4px 8px; font-size: 11px;">Sıfırla</button>
+            <button id="btn-reset-hotkeys" class="btn-ghost" style="padding: 4px 8px; font-size: 11px;">${t("settings_reset")}</button>
             ${renderToggle("chk-hotkeys", appCfg.hotkeys_enabled !== false)}
           </div>
         </div>
         <div style="display: flex; flex-direction: column; gap: 6px;">
           ${(hotkeysInfo || []).map((hk) => `
             <div class="rgb-row" style="padding: 6px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); opacity: ${hk.enabled === false ? "0.55" : "1"};">
-              <span style="font-size: 12px; font-weight: 600;">${hk.label}</span>
+              <span style="font-size: 12px; font-weight: 600;">${t("hk_" + hk.action) !== "hk_" + hk.action ? t("hk_" + hk.action) : escapeHtml(hk.label)}</span>
               <div style="display: flex; align-items: center; gap: 8px;">
                 <button class="pill hk-bind-btn" data-action="${hk.action}" style="font-family: var(--font-mono); font-size: 11px;">${hk.combo}</button>
                 <label class="toggle">
@@ -2583,8 +2729,8 @@ async function openSettingsView() {
 
         <hr class="divider" />
         <div class="card-header">
-          <div class="card-title">Düşük Pil Bildirimi</div>
-          <span class="badge green">Aktif</span>
+          <div class="card-title">${t("settings_low_bat")}</div>
+          <span class="badge green">${t("badge_active")}</span>
         </div>
         <div class="pill-group">
           ${[10, 15, 20, 25].map((val) => `
@@ -2648,6 +2794,10 @@ async function openSettingsView() {
   });
 
   const btnManualUpd = document.getElementById("btn-manual-check-upd");
+  const btnInstallUpd = document.getElementById("btn-install-upd");
+  if (btnInstallUpd) {
+    btnInstallUpd.onclick = () => startHybridUpdateFlow();
+  }
   if (btnManualUpd) {
     btnManualUpd.onclick = async () => {
       const stEl = document.getElementById("lbl-manual-upd-status");
@@ -2656,10 +2806,18 @@ async function openSettingsView() {
       const res = await window.pywebview.api.check_app_update(null);
       btnManualUpd.disabled = false;
       if (res && res.ok && res.update_available) {
+        latestUpdateInfo = res;
         showSidebarUpdateButton(res);
-        if (stEl) stEl.textContent = `v${res.latest_version} hazır!`;
+        if (stEl) stEl.textContent = `v${res.current_version} → v${res.latest_version}`;
+        if (btnInstallUpd) {
+          btnInstallUpd.classList.remove("hidden");
+          const lbl = document.getElementById("lbl-install-upd");
+          if (lbl) lbl.textContent = `${t("settings_install_btn")} (v${res.latest_version})`;
+        }
         showToast(`v${res.latest_version} mevcut!`);
       } else if (res && res.ok) {
+        latestUpdateInfo = res;
+        if (btnInstallUpd) btnInstallUpd.classList.add("hidden");
         if (stEl) stEl.textContent = `${t("settings_up_to_date")} (v${res.current_version})`;
         showToast(t("settings_up_to_date"));
       } else {
@@ -2667,6 +2825,8 @@ async function openSettingsView() {
       }
     };
   }
+  // If an update download is already in progress, re-attach the live progress bar
+  syncUpdateProgressUi();
 
   document.getElementById("chk-hotkeys").onchange = async (e) => {
     await window.pywebview.api.set_app_setting("hotkeys_enabled", e.target.checked);
@@ -2780,31 +2940,115 @@ document.getElementById("btn-mixer").onclick = () => openMixerView(false);
 document.getElementById("btn-profiles").onclick = openProfilesView;
 document.getElementById("btn-discovery").onclick = openDiscoveryView;
 document.getElementById("btn-settings").onclick = openSettingsView;
-document.getElementById("btn-rescan").onclick = loadDevices;
-document.getElementById("btn-spatial").onclick = () => window.pywebview.api.open_url("ms-settings:sound");
+const _btnRescanEl = document.getElementById("btn-rescan");
+if (_btnRescanEl) _btnRescanEl.onclick = loadDevices;
+const _btnSpatialEl = document.getElementById("btn-spatial");
+if (_btnSpatialEl) _btnSpatialEl.onclick = () => window.pywebview.api.open_url("ms-settings:sound");
+
+let latestUpdateInfo = null;
+let _updatePollTimer = null;
 
 function showSidebarUpdateButton(res) {
+  latestUpdateInfo = res;
   const btn = document.getElementById("btn-sidebar-update");
   const lbl = document.getElementById("lbl-sidebar-update");
   if (!btn || !lbl) return;
-  lbl.textContent = `Güncelleme var (v${res.latest_version}) · Güncelle`;
+  lbl.textContent = `${t("sidebar_update_avail")} (v${res.latest_version})`;
   btn.classList.remove("hidden");
   btn.onclick = async () => {
-    if (!res.download_url) {
-      if (res.html_url) window.pywebview.api.open_url(res.html_url);
-      return;
-    }
-    lbl.textContent = "Güncelleniyor...";
-    btn.disabled = true;
-    const ires = await window.pywebview.api.install_app_update(res.download_url);
-    if (!ires.ok) {
-      showToast(ires.error || "Güncelleme başarısız");
-      lbl.textContent = `Güncelleme var (v${res.latest_version}) · Güncelle`;
-      btn.disabled = false;
-    } else {
-      showToast("Güncelleme indirildi! Perixis yeniden başlatılıyor...");
+    await openSettingsView();
+    const card = document.getElementById("card-settings-update");
+    if (card) {
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      card.classList.add("card-highlight-pulse");
+      setTimeout(() => card.classList.remove("card-highlight-pulse"), 1800);
     }
   };
+}
+
+function renderUpdateProgressState(prog) {
+  const wrap = document.getElementById("upd-progress-wrap");
+  const stageEl = document.getElementById("upd-progress-stage");
+  const statsEl = document.getElementById("upd-progress-stats");
+  const fillEl = document.getElementById("upd-progress-fill");
+  const btnInstall = document.getElementById("btn-install-upd");
+  const btnCheck = document.getElementById("btn-manual-check-upd");
+  if (!wrap || !prog || prog.state === "idle") return;
+
+  wrap.classList.remove("hidden");
+  if (stageEl) stageEl.textContent = prog.message || "Güncelleniyor...";
+  if (fillEl) {
+    fillEl.style.width = `${Math.max(4, Math.min(100, prog.percent || 0))}%`;
+    fillEl.classList.toggle("error", prog.state === "error");
+  }
+  if (statsEl) {
+    if (prog.state === "error") {
+      statsEl.textContent = "Hata";
+    } else if (prog.state === "downloading" && prog.total_mb > 0) {
+      statsEl.textContent = `%${prog.percent} · ${prog.downloaded_mb} / ${prog.total_mb} MB (${prog.speed_mbps} MB/s)`;
+    } else {
+      statsEl.textContent = `%${prog.percent || 0}`;
+    }
+  }
+
+  const busy = ["downloading", "verifying", "extracting", "applying"].includes(prog.state);
+  if (btnInstall) btnInstall.disabled = busy;
+  if (btnCheck) btnCheck.disabled = busy;
+}
+
+async function syncUpdateProgressUi() {
+  try {
+    const prog = await window.pywebview.api.get_update_progress();
+    if (prog && prog.state && prog.state !== "idle") {
+      renderUpdateProgressState(prog);
+      if (["downloading", "verifying", "extracting", "applying"].includes(prog.state) && !_updatePollTimer) {
+        startUpdateProgressPolling();
+      }
+    }
+  } catch (_) {}
+}
+
+function startUpdateProgressPolling() {
+  if (_updatePollTimer) clearInterval(_updatePollTimer);
+  _updatePollTimer = setInterval(async () => {
+    try {
+      const prog = await window.pywebview.api.get_update_progress();
+      renderUpdateProgressState(prog);
+      if (prog && prog.state === "error") {
+        clearInterval(_updatePollTimer);
+        _updatePollTimer = null;
+        showToast(prog.error || "Güncelleme başarısız");
+      }
+    } catch (_) {}
+  }, 150);
+}
+
+async function startHybridUpdateFlow() {
+  if (!latestUpdateInfo || (!latestUpdateInfo.setup_url && !latestUpdateInfo.download_url)) {
+    if (latestUpdateInfo && latestUpdateInfo.html_url) {
+      window.pywebview.api.open_url(latestUpdateInfo.html_url);
+    }
+    return;
+  }
+  const btnInstall = document.getElementById("btn-install-upd");
+  const btnCheck = document.getElementById("btn-manual-check-upd");
+  if (btnInstall) btnInstall.disabled = true;
+  if (btnCheck) btnCheck.disabled = true;
+
+  const res = await window.pywebview.api.start_app_update(
+    latestUpdateInfo.setup_url || null,
+    latestUpdateInfo.download_url || null,
+    latestUpdateInfo.latest_version || "",
+    latestUpdateInfo.sha256_setup || null,
+    latestUpdateInfo.sha256_zip || null
+  );
+  if (!res || !res.ok) {
+    if (btnInstall) btnInstall.disabled = false;
+    if (btnCheck) btnCheck.disabled = false;
+    showToast((res && res.error) || "Güncelleme başlatılamadı");
+    return;
+  }
+  startUpdateProgressPolling();
 }
 
 let _lastUpdateCheckTs = 0;
@@ -2822,6 +3066,12 @@ window.addEventListener("pywebviewready", async () => {
   await initThemeFromConfig();
   await loadDevices();
   startBatteryAutoRefresh();
+  try {
+    const justUpd = await window.pywebview.api.consume_just_updated();
+    if (justUpd && justUpd.to) {
+      showToast(`Perixis v${justUpd.to} ${t("updated_toast")}`);
+    }
+  } catch (_) {}
   setTimeout(checkStartupUpdateBadge, 2000);
   // Periodically check every 5 minutes so running apps see newly published updates automatically
   setInterval(checkStartupUpdateBadge, 5 * 60 * 1000);

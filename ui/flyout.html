@@ -148,6 +148,7 @@
         document.getElementById("fly-lbl-vol").textContent = isEn ? "Master Volume" : "Hoparlör Sesi";
         document.getElementById("fly-lbl-profs").textContent = isEn ? "QUICK PROFILES" : "HIZLI PROFİLLER";
         document.getElementById("fly-open-main").textContent = isEn ? "Open Perixis" : "Perixis'i Aç";
+        document.getElementById("fly-close").title = isEn ? "Close" : "Kapat";
 
         const ov = await window.pywebview.api.get_overview_state();
         const devs = ov.devices_summary || [];
@@ -186,10 +187,18 @@
         winBtn.textContent = winLocked ? (isEn ? "🔒 Win: Locked" : "🔒 Win: Kilitli") : (isEn ? "🔓 Win: Open" : "🔓 Win: Açık");
         winBtn.className = winLocked ? "btn-primary" : "btn-secondary";
 
+        const profName = (p) => {
+          if (!isEn) return p.name;
+          if (p.id === "default") return "Default (Desktop)";
+          if (p.id === "fps") return "FPS Mode";
+          if (p.id === "music") return "Music & Cinema";
+          if (p.id === "night") return "Night Mode (Lights Off)";
+          return p.name;
+        };
         const profEl = document.getElementById("fly-profiles");
         const activeId = ov.active_profile_id || "default";
         profEl.innerHTML = (ov.profiles || []).slice(0, 4).map((p) => `
-          <button class="pill fly-p-btn ${p.id === activeId ? "active" : ""}" data-id="${p.id}">${p.name}</button>
+          <button class="pill fly-p-btn ${p.id === activeId ? "active" : ""}" data-id="${p.id}">${profName(p)}</button>
         `).join("");
 
         profEl.querySelectorAll(".fly-p-btn").forEach((b) => {

@@ -27,8 +27,131 @@ ADAPTER_CLASSES: list[type[BaseDevice]] = [
     GamepowerKeyboard,
 ]
 
-# Virtual / internal system VIDs to hide from unknown peripheral discovery
-IGNORED_VIDS = {0x0000, 0x045E, 0x048D, 0x2808, 0x8087, 0x1022}
+# Virtual / internal system & laptop controller VIDs to hide from peripheral detection
+IGNORED_VIDS = {
+    0x0000,
+    0x045E,  # Microsoft virtual / ACPI (Xbox controllers handled earlier by UniversalGamepad)
+    0x048D,  # ITE Tech (Monster / Clevo / TongFang / ASUS / Lenovo / Acer laptop EC & backlight)
+    0x04F3,  # ELAN Microelectronics (laptop touchpads & touchscreens)
+    0x06CB,  # Synaptics (laptop touchpads)
+    0x044E,  # Alps Electric (laptop touchpads)
+    0x27C6,  # Goodix (laptop fingerprint & touch)
+    0x2808,  # FocalTech (laptop touchpads)
+    0x04F2,  # Chicony (internal laptop webcams / sensors)
+    0x13D3,  # IMC Networks (internal laptop cameras / BT)
+    0x8087,  # Intel internal sensors / ISH
+    0x8086,  # Intel internal HID
+    0x1022,  # AMD internal sensors
+}
+
+# Known internal laptop / motherboard VID:PID pairs (ASUS ROG/TUF, MSI, Lenovo, HP, Acer, Dell)
+IGNORED_INTERNAL_PAIRS: set[tuple[int, int]] = {
+    # ASUS ROG / TUF laptop internal I2C / N-Key / Aura controllers
+    (0x0B05, 0x19B6),
+    (0x0B05, 0x1866),
+    (0x0B05, 0x1869),
+    (0x0B05, 0x1854),
+    (0x0B05, 0x18C6),
+    (0x0B05, 0x193B),
+    (0x0B05, 0x1A30),
+    (0x0B05, 0x18F3),
+    (0x0B05, 0x19AF),
+    # MSI laptop / motherboard Mystic Light & EC controllers
+    (0x1462, 0x7C95),
+    (0x1462, 0x1562),
+    (0x1462, 0x3FA4),
+    # Logitech G HUB virtual keyboard
+    (0x046D, 0xC232),
+}
+
+# Internal laptop / motherboard HID name substrings (all brands: ASUS, MSI, Monster, Lenovo, HP, Acer, Dell, etc.)
+INTERNAL_NAME_KEYWORDS: tuple[str, ...] = (
+    "hidi2c",
+    "i2c hid",
+    "hid over i2c",
+    "touchpad",
+    "touch screen",
+    "touchscreen",
+    "trackpad",
+    "trackpoint",
+    "precision touch",
+    "fingerprint",
+    "biometric",
+    "elan",
+    "synaptics",
+    "alps",
+    "goodix",
+    "ite device",
+    "aura led",
+    "mystic light",
+    "rgb fusion",
+    "polychrome",
+    "motherboard",
+    "mainboard",
+    "ec controller",
+    "embedded controller",
+    "system control",
+    "acpi",
+    "lid switch",
+    "power button",
+    "converted portable",
+    "sensor hub",
+    "hid sensor",
+    "ambient light",
+    "accelerometer",
+    "gyroscope",
+    "asus n-key",
+    "n-key device",
+    "laptop keyboard",
+    "internal keyboard",
+    "integrated camera",
+    "ir camera",
+)
+
+# Windows HID device-path markers that exclusively belong to internal I2C / ACPI / motherboard buses
+INTERNAL_PATH_MARKERS: tuple[str, ...] = (
+    "hidi2c",
+    "hid#acpi",
+    "hid#ven_",
+    "hid#asue",
+    "hid#elan",
+    "hid#syn",
+    "hid#msft",
+    "hid#int",
+    "hid#alps",
+    "hid#gxd",
+    "hid#ftcs",
+    "hid#dell",
+    "hid#len",
+    "hid#cust",
+)
+
+
+def is_internal_laptop_hid(vid: int, pid: int, ifaces: list[dict[str, Any]]) -> bool:
+    """Return True if a HID device is an internal laptop/motherboard component rather than an external peripheral."""
+    if vid in IGNORED_VIDS or (vid, pid) in IGNORED_INTERNAL_PAIRS:
+        return True
+
+    for iface in ifaces:
+        # hidapi bus_type: 1=USB, 2=Bluetooth, 3=I2C, 4=SPI -> I2C/SPI are always internal laptop buses
+        if iface.get("bus_type") in (3, 4):
+            return True
+        raw_path = iface.get("path") or b""
+        path_str = (
+            raw_path.decode("utf-8", errors="ignore")
+            if isinstance(raw_path, (bytes, bytearray))
+            else str(raw_path)
+        ).lower()
+        if any(marker in path_str for marker in INTERNAL_PATH_MARKERS):
+            return True
+
+        prod = (iface.get("product_string") or "").lower()
+        mfr = (iface.get("manufacturer_string") or "").lower()
+        combined = f"{mfr} {prod}"
+        if any(kw in combined for kw in INTERNAL_NAME_KEYWORDS):
+            return True
+
+    return False
 
 # Smart Brand Auto-Detection: 65+ global, Wraith Esports, boutique & Turkey-popular peripheral brands
 KNOWN_BRAND_KEYWORDS: list[tuple[str, str]] = [
@@ -234,11 +357,13 @@ class DeviceManager:
         by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
         for d in all_hid:
             key = (d["vendor_id"], d["product_id"])
-            if key[0] in IGNORED_VIDS or key in claimed_pairs or key == (0x046D, 0xC232):
+            if key[0] in IGNORED_VIDS or key in claimed_pairs or key in IGNORED_INTERNAL_PAIRS:
                 continue
             by_pair.setdefault(key, []).append(d)
 
         for (vid, pid), ifaces in by_pair.items():
+            if is_internal_laptop_hid(vid, pid, ifaces):
+                continue
             prod = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
             mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
             combined = f"{mfr} {prod}".lower()
@@ -321,12 +446,14 @@ class DeviceManager:
         known_pairs.add((0x046D, 0xC232))
 
         grouped: dict[tuple[int, int], dict[str, Any]] = {}
+        ifaces_by_key: dict[tuple[int, int], list[dict[str, Any]]] = {}
         for d in hid.enumerate():
             vid = d["vendor_id"]
             pid = d["product_id"]
-            if vid in IGNORED_VIDS or (vid, pid) in known_pairs:
+            if vid in IGNORED_VIDS or (vid, pid) in known_pairs or (vid, pid) in IGNORED_INTERNAL_PAIRS:
                 continue
             key = (vid, pid)
+            ifaces_by_key.setdefault(key, []).append(d)
             if key not in grouped:
                 grouped[key] = {
                     "vid": f"0x{vid:04X}",
@@ -340,7 +467,9 @@ class DeviceManager:
             grouped[key]["interface_count"] += 1
 
         results: list[dict[str, Any]] = []
-        for item in grouped.values():
+        for key, item in grouped.items():
+            if is_internal_laptop_hid(key[0], key[1], ifaces_by_key.get(key, [])):
+                continue
             probe = probe_usb_protocol(item["vid_int"], item["pid_int"])
             results.append(
                 {

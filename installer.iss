@@ -44,3 +44,4 @@ Name: "{autodesktop}\Perixis"; Filename: "{app}\Perixis.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Perixis.exe"; Description: "{cm:LaunchProgram,Perixis}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Perixis.exe"; Flags: nowait; Check: WizardSilent

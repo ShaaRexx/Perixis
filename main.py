@@ -43,7 +43,22 @@ import pystray
 import webview
 from PIL import Image, ImageDraw
 
-from core.audio_manager import AudioManager, get_app_audio_sessions, set_app_audio_mute, set_app_audio_volume
+from core.app_scanner import list_installed_apps
+from core.audio_manager import (
+    AudioEndpointWatcher,
+    AudioManager,
+    get_app_audio_sessions,
+    get_default_audio_state,
+    get_mixer_snapshot,
+    list_audio_endpoints,
+    set_app_audio_mute,
+    set_app_audio_volume,
+    set_default_audio_endpoint,
+    set_default_mic_mute,
+    set_default_mic_volume,
+    set_default_output_mute,
+    set_default_output_volume,
+)
 from core.battery_tray import BatteryTrayIcon, GuidTrayIcon
 from core.catalog_updater import APP_VERSION, load_effective_catalog, update_catalog_from_url
 from core.config_manager import ConfigManager
@@ -52,7 +67,13 @@ from core.macro_engine import MouseMacroEngine
 from core.monitor import BackgroundMonitor
 from core.profiles import ProfileEngine
 from core.scanner import DeviceManager
-from core.updater import DEFAULT_GITHUB_REPO, check_for_updates, download_and_launch_updater
+from core.updater import (
+    DEFAULT_GITHUB_REPO,
+    check_for_updates,
+    consume_just_updated_marker,
+    download_and_launch_updater,
+    update_session,
+)
 from devices.compx_mouse import CompxMouse
 from devices.gamepad_family import UniversalGamepad
 from devices.generic_keyboard import GamepowerKeyboard
@@ -302,21 +323,40 @@ class GearHubAPI:
 
     def get_master_audio(self) -> dict[str, Any]:
         try:
-            return self._active_audio().get_audio_state()
+            return get_default_audio_state()
         except Exception:
             return {"output_volume": 50, "output_muted": False, "mic_volume": 80, "mic_muted": False}
 
     def set_master_volume(self, percent: int) -> dict[str, Any]:
-        return self._active_audio().set_output_volume(percent)
+        return set_default_output_volume(percent)
 
     def set_master_mute(self, muted: bool) -> dict[str, Any]:
-        return self._active_audio().set_output_mute(muted)
+        return set_default_output_mute(muted)
 
     def set_master_mic_volume(self, percent: int) -> dict[str, Any]:
-        return self._active_audio().set_mic_volume(percent)
+        return set_default_mic_volume(percent)
 
     def set_master_mic_mute(self, muted: bool) -> dict[str, Any]:
-        return self._active_audio().set_mic_mute(muted)
+        return set_default_mic_mute(muted)
+
+    def get_audio_endpoints(self) -> dict[str, Any]:
+        try:
+            return list_audio_endpoints()
+        except Exception:
+            return {"outputs": [], "inputs": [], "default_output_id": "", "default_output_name": "", "default_input_id": "", "default_input_name": ""}
+
+    def get_mixer_snapshot(self) -> dict[str, Any]:
+        try:
+            return get_mixer_snapshot()
+        except Exception:
+            return {
+                "master": {"output_volume": 50, "output_muted": False, "mic_volume": 80, "mic_muted": False},
+                "sessions": [],
+                "endpoints": {"outputs": [], "inputs": [], "default_output_id": "", "default_output_name": "", "default_input_id": "", "default_input_name": ""},
+            }
+
+    def set_default_audio_device(self, device_id: str) -> dict[str, Any]:
+        return set_default_audio_endpoint(device_id)
 
     def get_audio_mixer(self) -> list[dict[str, Any]]:
         try:
@@ -380,11 +420,35 @@ class GearHubAPI:
             return {"ok": False, "update_available": False, "current_version": APP_VERSION, "error": "GitHub reposu henüz bağlanmadı."}
         return check_for_updates(target_repo)
 
+    def start_app_update(
+        self,
+        setup_url: str | None = None,
+        zip_url: str | None = None,
+        latest_version: str = "",
+        sha256_setup: str | None = None,
+        sha256_zip: str | None = None,
+    ) -> dict[str, Any]:
+        return update_session.start(
+            setup_url=setup_url,
+            zip_url=zip_url,
+            latest_version=latest_version,
+            sha256_setup=sha256_setup,
+            sha256_zip=sha256_zip,
+            on_ready_to_quit=self.on_quit_app,
+        )
+
+    def get_update_progress(self) -> dict[str, Any]:
+        return update_session.get_progress()
+
+    def consume_just_updated(self) -> dict[str, Any] | None:
+        return consume_just_updated_marker()
+
     def install_app_update(self, download_url: str) -> dict[str, Any]:
-        res = download_and_launch_updater(download_url)
-        if res.get("ok") and callable(self.on_quit_app):
-            threading.Timer(0.4, self.on_quit_app).start()
-        return res
+        return update_session.start(
+            setup_url=download_url if (download_url or "").lower().endswith(".exe") else None,
+            zip_url=download_url if (download_url or "").lower().endswith(".zip") else None,
+            on_ready_to_quit=self.on_quit_app,
+        )
 
     # --- Logitech G733 controls ---
     def _get_g733(self) -> LogitechG733 | None:
@@ -574,6 +638,12 @@ class GearHubAPI:
 
     def apply_profile(self, profile_id: str) -> dict[str, Any]:
         return self.profiles.apply_profile(profile_id)
+
+    def list_installed_apps(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+        try:
+            return list_installed_apps(force_refresh=bool(force_refresh))
+        except Exception:
+            return []
 
     def create_profile(
         self, name: str, icon: str, exe_triggers: str, polling_hz: int, win_key_lock: bool
@@ -921,6 +991,9 @@ def main() -> None:
     )
     api = GearHubAPI(manager, config, profiles, monitor)
 
+    saved_theme = str(config.get_all().get("app", {}).get("theme") or "dark")
+    win_bg = "#f4f5f7" if saved_theme == "light" else "#06070a"
+
     window = webview.create_window(
         title="Perixis",
         url=UI_PATH.as_uri(),
@@ -928,7 +1001,7 @@ def main() -> None:
         width=1160,
         height=760,
         min_size=(940, 640),
-        background_color="#06070a",
+        background_color=win_bg,
         hidden=start_minimized,
     )
 
@@ -999,9 +1072,19 @@ def main() -> None:
     def reapply_from_tray(_icon=None, _item=None):
         monitor.apply_g733_saved_settings()
 
+    def on_audio_device_event():
+        try:
+            window.evaluate_js("if (window.onAudioDevicesChanged) window.onAudioDevicesChanged();")
+        except Exception:
+            pass
+
+    audio_watcher = AudioEndpointWatcher(on_change=on_audio_device_event)
+    audio_watcher.start()
+
     def quit_app(icon=None, _item=None):
         quitting["value"] = True
         sync_battery_icons_enabled(False)
+        audio_watcher.stop()
         monitor.stop()
         manager.close_all()
         if icon is not None:
@@ -1015,21 +1098,38 @@ def main() -> None:
     def make_profile_action(pid: str):
         return lambda _icon=None, _item=None: profiles.apply_profile(pid)
 
+    def _is_en() -> bool:
+        return str(config.get_all().get("app", {}).get("language") or "tr") == "en"
+
+    def _tray_prof_label(p: dict[str, Any]) -> str:
+        pid = p.get("id", "")
+        if _is_en():
+            en_names = {
+                "default": "Default (Desktop)",
+                "fps": "FPS Mode",
+                "music": "Music & Cinema",
+                "night": "Night Mode (Lights Off)",
+            }
+            name = en_names.get(pid, p.get("name", pid))
+        else:
+            name = p.get("name", pid)
+        return f"{p.get('icon', '⚡')} {name}"
+
     def run_tray():
         profile_items = [
             pystray.MenuItem(
-                f"{p.get('icon', '⚡')} {p.get('name', p['id'])}",
+                (lambda _item, prof=p: _tray_prof_label(prof)),
                 make_profile_action(p["id"]),
             )
             for p in config.get_profiles()
         ]
-        # Left-click triggers default=True (Hızlı Pencere); Right-click shows clean universal menu
+        # Left-click triggers default=True (Quick Control); Right-click dynamically reflects TR/EN
         menu_items = [
-            pystray.MenuItem("Hızlı Pencere", toggle_flyout, default=True),
-            pystray.MenuItem("Perixis'i Aç", show_window),
-            pystray.MenuItem("Profiller", pystray.Menu(*profile_items)),
+            pystray.MenuItem(lambda _: "Quick Control" if _is_en() else "Hızlı Pencere", toggle_flyout, default=True),
+            pystray.MenuItem(lambda _: "Open Perixis" if _is_en() else "Perixis'i Aç", show_window),
+            pystray.MenuItem(lambda _: "Profiles" if _is_en() else "Profiller", pystray.Menu(*profile_items)),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Çıkış", quit_app),
+            pystray.MenuItem(lambda _: "Quit" if _is_en() else "Çıkış", quit_app),
         ]
         menu = pystray.Menu(*menu_items)
         icon = GuidTrayIcon("Perixis", _create_tray_icon_image(), "Perixis", menu, guid_key="Perixis-Main")
@@ -1038,19 +1138,28 @@ def main() -> None:
 
     def handle_hotkey(action: str) -> None:
         show_osd = bool(config.get_all()["app"].get("osd_notifications", False))
+        en = _is_en()
         if action.startswith("profile:"):
             pid = action.split(":", 1)[1]
             res = profiles.apply_profile(pid)
             if res.get("ok") and show_osd:
-                send_tray_notification("Perixis Kısayol", f"{res['profile']['name']} aktif edildi.")
+                pname = _tray_prof_label(res["profile"]).split(" ", 1)[-1]
+                send_tray_notification(
+                    "Perixis Hotkey" if en else "Perixis Kısayol",
+                    f"{pname} activated." if en else f"{pname} aktif edildi.",
+                )
         elif action == "mic_toggle":
-            g733 = api._get_g733()
-            if g733:
-                st = g733.audio.get_audio_state()
+            try:
+                st = get_default_audio_state()
                 nxt = not bool(st.get("mic_muted"))
-                g733.audio.set_mic_mute(nxt)
+                set_default_mic_mute(nxt)
                 if show_osd:
-                    send_tray_notification("Perixis Mikrofon", "Mikrofon susturuldu." if nxt else "Mikrofon açıldı.")
+                    send_tray_notification(
+                        "Perixis Microphone" if en else "Perixis Mikrofon",
+                        ("Microphone muted." if nxt else "Microphone unmuted.") if en else ("Mikrofon susturuldu." if nxt else "Mikrofon açıldı."),
+                    )
+            except Exception:
+                pass
 
     hotkeys = GlobalHotkeyManager(
         on_trigger=handle_hotkey,

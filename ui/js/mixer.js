@@ -1,6 +1,10 @@
-/* Perixis — Dedicated Vertical Studio Audio Mixer Module (with smart auto-refresh) */
+/* Perixis — Dedicated Vertical Studio Audio Mixer Module
+ * Uses Windows CoreAudio IMMNotificationClient push events for instant
+ * zero-polling output/input device switching, plus smart session refresh.
+ */
 let _mixerPollTimer = null;
 let _mixerDragging = false;
+let _mixerLoading = false;
 let _lastMixerSig = "";
 
 function stopMixerAutoRefresh() {
@@ -10,13 +14,36 @@ function stopMixerAutoRefresh() {
   }
 }
 
+// Push callback invoked by Python AudioEndpointWatcher (IMMNotificationClient)
+// whenever Windows default speaker/microphone changes or a device is plugged/unplugged
+let _audioEventTimer = null;
+window.onAudioDevicesChanged = function () {
+  _lastMixerSig = "";
+  if (_audioEventTimer) clearTimeout(_audioEventTimer);
+  _audioEventTimer = setTimeout(() => {
+    const active = document.activeElement;
+    if (active && active.tagName === "SELECT") return;
+    if (typeof activeView !== "undefined" && activeView === "__mixer__" && !_mixerDragging) {
+      openMixerView(true);
+    }
+  }, 400);
+};
+
+function _shortAudioLabel(fullName, fallback) {
+  const s = (fullName || "").trim();
+  if (!s) return fallback;
+  return s.length > 26 ? s.slice(0, 24) + "…" : s;
+}
+
 async function openMixerView(silent = false) {
   const isSilent = silent === true;
+  if (_mixerLoading && isSilent) return;
+  _mixerLoading = true;
   if (!isSilent) {
     activeView = "__mixer__";
     renderSidebar();
     document.getElementById("active-device-name").textContent = t("mixer_title");
-    document.getElementById("active-device-meta").textContent = t("mixer_sub");
+    document.getElementById("active-device-meta").textContent = "";
   }
 
   const panel = document.getElementById("device-panel");
@@ -26,20 +53,32 @@ async function openMixerView(silent = false) {
 
   let master = { output_volume: 50, output_muted: false, mic_volume: 80, mic_muted: false };
   let sessions = [];
+  let endpoints = {
+    outputs: [],
+    inputs: [],
+    default_output_id: "",
+    default_output_name: "",
+    default_input_id: "",
+    default_input_name: "",
+  };
   try {
-    [master, sessions] = await Promise.all([
-      window.pywebview.api.get_master_audio(),
-      window.pywebview.api.get_audio_mixer(),
-    ]);
+    const snap = await window.pywebview.api.get_mixer_snapshot();
+    if (snap) {
+      master = snap.master || master;
+      sessions = snap.sessions || [];
+      endpoints = snap.endpoints || endpoints;
+    }
   } catch (_) {}
+  _mixerLoading = false;
   if (activeView !== "__mixer__") {
     stopMixerAutoRefresh();
     return;
   }
 
-  // On silent auto-refresh, skip full DOM re-render if user is dragging or nothing changed
+  // On silent refresh, skip full DOM re-render if user is dragging or nothing changed
   const sig = JSON.stringify({
     m: [master.output_volume, master.output_muted, master.mic_volume, master.mic_muted],
+    e: [endpoints.default_output_id, endpoints.default_input_id, (endpoints.outputs || []).length, (endpoints.inputs || []).length],
     s: sessions.map((x) => [x.process, x.volume, x.muted]),
     l: window.currentLang,
   });
@@ -52,6 +91,8 @@ async function openMixerView(silent = false) {
   const outMuted = Boolean(master.output_muted);
   const micVol = master.mic_volume ?? 80;
   const micMuted = Boolean(master.mic_muted);
+  const outputs = endpoints.outputs || [];
+  const inputs = endpoints.inputs || [];
 
   panel.innerHTML = `
     <div class="card">
@@ -60,14 +101,40 @@ async function openMixerView(silent = false) {
           <div class="card-title">${t("mixer_card_title")}</div>
           <div class="muted">${t("mixer_card_sub")}</div>
         </div>
-        <button id="btn-mixer-refresh" class="btn-secondary">${t("mixer_refresh")}</button>
+        <div class="upd-actions">
+          <button id="btn-mixer-win-sound" class="btn-ghost" style="font-size: 12px; padding: 7px 11px;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: -2px; margin-right: 4px;"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            ${t("mixer_win_sound")}
+          </button>
+          <button id="btn-mixer-refresh" class="btn-secondary">${t("mixer_refresh")}</button>
+        </div>
+      </div>
+
+      <!-- Active Audio Output & Input Switcher (Event-Driven via Windows CoreAudio) -->
+      <div class="grid-2" style="margin-bottom: 14px;">
+        <div class="control-row" style="margin: 0;">
+          <label class="muted" style="font-size: 11.5px; font-weight: 600;">${t("mixer_out_device")}</label>
+          <select id="sel-audio-out" class="field-input">
+            ${outputs.length
+              ? outputs.map((d) => `<option value="${escapeHtml(d.id)}" ${d.is_default ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")
+              : `<option value="">${t("mixer_speaker")}</option>`}
+          </select>
+        </div>
+        <div class="control-row" style="margin: 0;">
+          <label class="muted" style="font-size: 11.5px; font-weight: 600;">${t("mixer_in_device")}</label>
+          <select id="sel-audio-in" class="field-input">
+            ${inputs.length
+              ? inputs.map((d) => `<option value="${escapeHtml(d.id)}" ${d.is_default ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")
+              : `<option value="">${t("mixer_mic")}</option>`}
+          </select>
+        </div>
       </div>
 
       <div class="mixer-console">
         <div class="mixer-channel master-channel">
           <div class="mixer-ch-head">
-            <div class="mixer-ch-name" title="${t("mixer_master")}">${t("mixer_master")}</div>
-            <div class="mixer-ch-tag">${t("mixer_speaker")}</div>
+            <div class="mixer-ch-name" title="${escapeHtml(endpoints.default_output_name || t("mixer_master"))}">${t("mixer_master")}</div>
+            <div class="mixer-ch-tag" title="${escapeHtml(endpoints.default_output_name || "")}">${escapeHtml(_shortAudioLabel(endpoints.default_output_name, t("mixer_speaker")))}</div>
           </div>
           <div id="mx-master-out-val" class="mixer-ch-val">${outVol}%</div>
           <div class="mixer-fader-wrap">
@@ -80,8 +147,8 @@ async function openMixerView(silent = false) {
 
         <div class="mixer-channel master-channel">
           <div class="mixer-ch-head">
-            <div class="mixer-ch-name" title="${t("mixer_mic")}">${t("mixer_mic")}</div>
-            <div class="mixer-ch-tag">${t("mixer_input")}</div>
+            <div class="mixer-ch-name" title="${escapeHtml(endpoints.default_input_name || t("mixer_mic"))}">${t("mixer_mic")}</div>
+            <div class="mixer-ch-tag" title="${escapeHtml(endpoints.default_input_name || "")}">${escapeHtml(_shortAudioLabel(endpoints.default_input_name, t("mixer_input")))}</div>
           </div>
           <div id="mx-master-mic-val" class="mixer-ch-val">${micVol}%</div>
           <div class="mixer-fader-wrap">
@@ -120,10 +187,50 @@ async function openMixerView(silent = false) {
     el.addEventListener("pointercancel", () => { _mixerDragging = false; });
   });
 
+  document.getElementById("btn-mixer-win-sound").onclick = () => {
+    window.pywebview.api.open_url("ms-settings:sound");
+  };
+
   document.getElementById("btn-mixer-refresh").onclick = () => {
     _lastMixerSig = "";
     openMixerView(false);
   };
+
+  const selOut = document.getElementById("sel-audio-out");
+  if (selOut) {
+    selOut.onchange = async (e) => {
+      if (!e.target.value) return;
+      selOut.blur();
+      selOut.disabled = true;
+      const res = await window.pywebview.api.set_default_audio_device(e.target.value);
+      selOut.disabled = false;
+      if (res && res.ok) {
+        showToast(t("mixer_dev_switched"));
+        _lastMixerSig = "";
+        setTimeout(() => openMixerView(true), 450);
+      } else {
+        showToast((res && res.error) || "Değiştirilemedi");
+      }
+    };
+  }
+
+  const selIn = document.getElementById("sel-audio-in");
+  if (selIn) {
+    selIn.onchange = async (e) => {
+      if (!e.target.value) return;
+      selIn.blur();
+      selIn.disabled = true;
+      const res = await window.pywebview.api.set_default_audio_device(e.target.value);
+      selIn.disabled = false;
+      if (res && res.ok) {
+        showToast(t("mixer_dev_switched"));
+        _lastMixerSig = "";
+        setTimeout(() => openMixerView(true), 450);
+      } else {
+        showToast((res && res.error) || "Değiştirilemedi");
+      }
+    };
+  }
 
   let mOutMuted = outMuted;
   let mMicMuted = micMuted;
@@ -176,7 +283,8 @@ async function openMixerView(silent = false) {
     };
   });
 
-  // Start lightweight 4-second auto-refresh while Audio Mixer tab stays open
+  // Lightweight 4-second refresh only for newly opened app audio sessions while Mixer is open
+  // (Device changes arrive instantly via IMMNotificationClient push events!)
   if (!_mixerPollTimer) {
     _mixerPollTimer = setInterval(() => {
       if (activeView !== "__mixer__") {

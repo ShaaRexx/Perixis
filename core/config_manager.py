@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import ctypes
 import json
 import os
 import sys
@@ -9,6 +10,15 @@ import threading
 import winreg
 from pathlib import Path
 from typing import Any
+
+
+def detect_default_language() -> str:
+    """Auto-detect Windows UI language on first launch ('tr' for Turkish Windows, 'en' otherwise)."""
+    try:
+        lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        return "tr" if (lang_id & 0x3FF) == 0x1F else "en"
+    except Exception:
+        return "en"
 
 
 def _resolve_config_path() -> Path:
@@ -221,15 +231,17 @@ class ConfigManager:
                 pass
 
     def _load(self) -> dict[str, Any]:
+        defaults = copy.deepcopy(DEFAULT_CONFIG)
+        defaults["app"]["language"] = detect_default_language()
         if not self.path.exists():
-            return copy.deepcopy(DEFAULT_CONFIG)
+            return defaults
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                return _deep_merge(DEFAULT_CONFIG, raw)
+                return _deep_merge(defaults, raw)
         except Exception as exc:
             print(f"[ConfigManager] Failed to load config.json: {exc}")
-        return copy.deepcopy(DEFAULT_CONFIG)
+        return defaults
 
     def save(self) -> None:
         with self._lock:

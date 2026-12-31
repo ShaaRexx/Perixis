@@ -10,7 +10,15 @@ from pathlib import Path
 from core.catalog_updater import APP_VERSION, load_effective_catalog, update_catalog_from_url
 from core.config_manager import ConfigManager
 from core.macro_engine import VK_MAP
-from core.updater import _is_trusted_github_url, _parse_ver, _safe_extract_zip
+from core.scanner import is_internal_laptop_hid
+from core.updater import (
+    HybridUpdateSession,
+    _extract_sha256_map,
+    _is_trusted_github_url,
+    _parse_ver,
+    _safe_extract_zip,
+    is_setup_installation,
+)
 from devices.compx_mouse import COMPX_MICE
 from devices.gamepad_family import GAMEPAD_BRAND_VIDS, GAMEPAD_MODELS
 from devices.headset_family import HEADSET_MODELS
@@ -46,6 +54,47 @@ class TestPerixisSecurity(unittest.TestCase):
         res = update_catalog_from_url("http://example.com/catalog.json")
         self.assertFalse(res["ok"])
 
+    def test_hybrid_updater_sha256_parser_and_setup_detection(self):
+        fake_sha_setup = "a" * 64
+        fake_sha_zip = "b" * 64
+        notes = (
+            f"SHA-256:\n"
+            f"{fake_sha_setup}  Perixis-Setup.exe\n"
+            f"`Perixis-Windows.zip`: `{fake_sha_zip}`\n"
+        )
+        parsed = _extract_sha256_map(notes)
+        self.assertEqual(parsed.get("perixis-setup.exe"), fake_sha_setup)
+        self.assertEqual(parsed.get("perixis-windows.zip"), fake_sha_zip)
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self.assertFalse(is_setup_installation(d))
+            (d / "unins000.exe").write_bytes(b"MZ")
+            self.assertTrue(is_setup_installation(d))
+
+        sess = HybridUpdateSession()
+        prog = sess.get_progress()
+        self.assertEqual(prog["state"], "idle")
+        self.assertEqual(prog["percent"], 0)
+
+    def test_internal_laptop_hid_filter(self):
+        # ASUS TUF/ROG internal HIDI2C controller must be filtered out
+        self.assertTrue(
+            is_internal_laptop_hid(0x0B05, 0x19B6, [{"product_string": "HIDI2C Device", "manufacturer_string": "ASUS"}])
+        )
+        # Generic I2C bus_type=3 laptop touchpad must be filtered out
+        self.assertTrue(
+            is_internal_laptop_hid(0x1234, 0x5678, [{"bus_type": 3, "product_string": "Touchpad"}])
+        )
+        # Real external ASUS ROG mouse over USB must NOT be filtered out
+        self.assertFalse(
+            is_internal_laptop_hid(
+                0x0B05,
+                0x1958,
+                [{"bus_type": 1, "path": b"\\\\?\\hid#vid_0b05&pid_1958", "product_string": "ROG Gladius III", "manufacturer_string": "ASUSTeK"}],
+            )
+        )
+
 
 class TestPerixisCore(unittest.TestCase):
     def test_catalog_loads_valid_json(self):
@@ -70,9 +119,11 @@ class TestPerixisCore(unittest.TestCase):
     def test_config_manager_macros_and_language(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = ConfigManager(path=Path(td) / "config.json")
-            self.assertEqual(cfg.get_all()["app"]["language"], "tr")
+            self.assertIn(cfg.get_all()["app"]["language"], ("tr", "en"))
             cfg.set_app_setting("language", "en")
             self.assertEqual(cfg.get_all()["app"]["language"], "en")
+            cfg.set_app_setting("language", "tr")
+            self.assertEqual(cfg.get_all()["app"]["language"], "tr")
 
             cfg.upsert_macro({
                 "id": "m1",
