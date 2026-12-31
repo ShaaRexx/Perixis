@@ -12,7 +12,7 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 
 <br/>
 
-[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir_(Setup)-v2.1.2-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
+[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir_(Setup)-v2.3.1-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
 
 <sub>Tek tıkla <strong>Perixis-Setup.exe</strong>'yi indirip kur — masaüstü kısayolu otomatik oluşur, sonraki güncellemeler uygulama içinden tek tıkla yapılır. · <a href="https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip">Taşınabilir ZIP İndir</a></sub>
 
@@ -69,10 +69,10 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 
 | Kategori | Desteklenen Modeller / Aileler |
 | :--- | :--- |
-| **Kulaklıklar** | Logitech G733 LIGHTSPEED (tam donanım kontrolü), SteelSeries Arctis / Nova, HyperX Cloud Flight / II / III / Alpha, Corsair Void / HS70 / HS80 / Virtuoso, Razer BlackShark / Barracuda |
-| **Mouse'lar** | Wraith W1 Freestyle (PAW3950 8K tam kontrol), ATK F1, Scyrox V8, Ninjutso Sora V2, VXE Mad R / R1, VGN Dragonfly F1, Lamzu Atlantis / Thorn / Maya, WLmouse Beast X, Pulsar X2, Darmoshark M3, Logitech G Pro X Superlight 1/2, G305, G502 X, G703 |
-| **Klavyeler** | Gamepower Mekanik Klavyeler, Wraith W75 (Hall Effect) ve manuel eklenen USB klavyeler |
-| **Gamepad'ler** | Sony DualSense (PS5) / Edge & DualShock 4 (titreşim + Lightbar RGB), Xbox Series / One / 360, Flydigi, 8BitDo, GameSir |
+| **Kulaklıklar** | Logitech G733 LIGHTSPEED (tam donanım kontrolü), ATK Neptune N9 / N9 V2 / Mercury M1, VXE Siren V1, MCHOSE V9/S9, Wraith EVA/Sense, ASUS ROG / TUF (Strix Go, Delta, Pelta, Fusion), SteelSeries Arctis / Nova, HyperX Cloud Flight / II / III / Alpha, Corsair Void / HS70 / HS80 / Virtuoso, Razer BlackShark / Barracuda, Havit Gamenote |
+| **Mouse'lar** | Wraith W1 Freestyle (PAW3950 8K tam kontrol), ASUS ROG / TUF (Harpe Ace, Gladius III, Keris, Chakram, Spatha, Omni), ATK F1 / X1 / Z1, Scyrox V8, Ninjutso Sora V2, VXE Mad R / R1, VGN Dragonfly F1, Lamzu Atlantis / Thorn / Maya, WLmouse Beast X, Pulsar X2, MCHOSE, Zaopin, Endgame Gear, Darmoshark M3, Logitech G Pro X Superlight 1/2, G305, G502 X, G703 |
+| **Klavyeler** | Gamepower, Monster Pusat, Rampage, GameBooster, James Donkey, Redragon, ASUS ROG / TUF (Azoth, Falchion, Scope), Wraith W75, Wooting, Fantech HE68, ATK / Madlions ve manuel eklenen USB klavyeler |
+| **Gamepad'ler** | Sony DualSense (PS5) / Edge & DualShock 4 (titreşim + Lightbar RGB), Xbox Series / One / 360, Flydigi, 8BitDo, GameSir, BigBig Won, Fantech, Monster Pusat, EasySMX, GuliKit |
 
 > Listede olmayan bir ekipmanın varsa uygulama içindeki **Cihaz Keşfi & Manuel Ekle** sekmesinden ekleyebilirsin.
 

@@ -8,7 +8,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 
 
 def get_live_catalog_path() -> Path:
@@ -27,21 +27,35 @@ def get_bundled_catalog_path() -> Path:
 
 
 def load_effective_catalog() -> dict[str, Any]:
-    """Load live AppData catalog if present & valid, otherwise fall back to bundled catalog."""
-    for path in (get_live_catalog_path(), get_bundled_catalog_path()):
+    """Load the newest valid catalog between bundled and live AppData override.
+
+    Prevents an older cached %APPDATA%\\Perixis\\catalog.json from shadowing
+    new devices shipped in a newer Perixis app update.
+    """
+    candidates: list[dict[str, Any]] = []
+    for src, path in (("live", get_live_catalog_path()), ("bundled", get_bundled_catalog_path())):
         if path.exists():
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(data, dict) and isinstance(data.get("devices"), list):
-                    return {
-                        "source": "live" if path == get_live_catalog_path() else "bundled",
-                        "version": data.get("version", 1),
-                        "devices": data["devices"],
-                        "path": str(path),
-                    }
+                    candidates.append(
+                        {
+                            "source": src,
+                            "version": int(data.get("version", 1)),
+                            "devices": data["devices"],
+                            "path": str(path),
+                        }
+                    )
             except Exception:
                 continue
-    return {"source": "empty", "version": 0, "devices": [], "path": ""}
+    if not candidates:
+        return {"source": "empty", "version": 0, "devices": [], "path": ""}
+    # Prefer higher catalog version; on tie prefer larger device list (or bundled on exact tie)
+    candidates.sort(
+        key=lambda c: (c["version"], len(c["devices"]), 1 if c["source"] == "bundled" else 0),
+        reverse=True,
+    )
+    return candidates[0]
 
 
 def update_catalog_from_url(url: str) -> dict[str, Any]:

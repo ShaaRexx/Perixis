@@ -151,6 +151,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "github_repo": "",
         "low_battery_threshold": 15,
         "active_profile_id": "default",
+        "last_seen_version": "",
         "hotkeys": DEFAULT_HOTKEYS,
     },
     "g733": {
@@ -165,6 +166,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "profiles": DEFAULT_PROFILES,
     "custom_devices": [],
+    "hidden_devices": [],
     "macros": DEFAULT_MACROS,
     "device_colorways": {},
 }
@@ -366,6 +368,68 @@ class ConfigManager:
         if removed:
             self.save()
         return removed
+
+    def purge_custom_devices_by_pairs(self, pairs: set[tuple[int, int]]) -> int:
+        """Remove stale manual devices whose (vid, pid) is now natively supported or filtered."""
+        if not pairs:
+            return 0
+        with self._lock:
+            items = self.data.get("custom_devices", [])
+            kept: list[dict[str, Any]] = []
+            purged = 0
+            for d in items:
+                try:
+                    pair = (int(str(d.get("vid", "0")), 16), int(str(d.get("pid", "0")), 16))
+                except Exception:
+                    kept.append(d)
+                    continue
+                if pair in pairs:
+                    purged += 1
+                else:
+                    kept.append(d)
+            if purged:
+                self.data["custom_devices"] = kept
+        if purged:
+            self.save()
+        return purged
+
+    # --- Hidden / Removed Auto-Detected Devices (VID:PID pairs) ---
+    def get_hidden_device_pairs(self) -> set[tuple[int, int]]:
+        out: set[tuple[int, int]] = set()
+        with self._lock:
+            raw = self.data.get("hidden_devices", [])
+        for item in raw if isinstance(raw, list) else []:
+            try:
+                v_s, p_s = str(item).split(":", 1)
+                out.add((int(v_s, 16), int(p_s, 16)))
+            except Exception:
+                continue
+        return out
+
+    def hide_device_pair(self, vid: int, pid: int) -> None:
+        key = f"0x{int(vid):04X}:0x{int(pid):04X}"
+        with self._lock:
+            items = self.data.setdefault("hidden_devices", [])
+            if all(str(x).upper() != key.upper() for x in items):
+                items.append(key)
+        self.save()
+
+    def unhide_device_pair(self, vid: int, pid: int) -> None:
+        key_up = f"0x{int(vid):04X}:0x{int(pid):04X}".upper()
+        with self._lock:
+            items = self.data.get("hidden_devices", [])
+            before = len(items)
+            self.data["hidden_devices"] = [x for x in items if str(x).upper() != key_up]
+            changed = len(self.data["hidden_devices"]) < before
+        if changed:
+            self.save()
+
+    def clear_hidden_devices(self) -> None:
+        with self._lock:
+            had = bool(self.data.get("hidden_devices"))
+            self.data["hidden_devices"] = []
+        if had:
+            self.save()
 
     # --- Customizable Global Hotkeys ---
     def get_hotkeys(self) -> list[dict[str, Any]]:

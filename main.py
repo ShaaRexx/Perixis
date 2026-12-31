@@ -148,8 +148,8 @@ class GearHubAPI:
                 dev._last_rgb[zone] = dict(z)
         dev._last_sidetone = int(saved.get("sidetone", 0))
 
-    def scan_devices(self) -> list[dict[str, Any]]:
-        found = self.manager.scan()
+    def scan_devices(self, reset_hidden: bool = False) -> list[dict[str, Any]]:
+        found = self.manager.scan(reset_hidden=bool(reset_hidden))
         self._hydrate_g733_from_config()
         return found
 
@@ -692,14 +692,31 @@ class GearHubAPI:
             "protocol": protocol or "generic",
         }
         self.config.add_custom_device(entry)
+        try:
+            self.config.unhide_device_pair(int(str(vid_hex), 16), int(str(pid_hex), 16))
+        except Exception:
+            pass
         self.manager.scan()
         return {"ok": True, "device": entry}
 
     def remove_manual_device(self, device_id: str) -> dict[str, Any]:
-        ok = self.config.remove_custom_device(device_id)
-        if ok:
-            self.manager.scan()
-        return {"ok": ok}
+        return self.remove_or_hide_device(device_id)
+
+    def remove_or_hide_device(self, device_id: str) -> dict[str, Any]:
+        """Remove a manually added device or hide an auto-detected device until next full rescan."""
+        removed_manual = self.config.remove_custom_device(device_id)
+        dev = self.manager.get(device_id)
+        hid_auto = False
+        if dev is not None and not removed_manual:
+            try:
+                info = dev.get_info()
+                self.config.hide_device_pair(info.vendor_id, info.product_id)
+                hid_auto = True
+            except Exception:
+                pass
+        found = self.manager.scan(reset_hidden=False)
+        self._hydrate_g733_from_config()
+        return {"ok": bool(removed_manual or hid_auto), "devices": found}
 
     def get_hotkeys_info(self) -> list[dict[str, str]]:
         return self.config.get_hotkeys()

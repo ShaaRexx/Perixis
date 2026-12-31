@@ -1416,6 +1416,28 @@ input[type="color"] {
   color: var(--muted);
 }
 
+.overview-section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.overview-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ov-rescan-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .overview-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1423,6 +1445,7 @@ input[type="color"] {
 }
 
 .overview-card {
+  position: relative;
   background: var(--surface);
   backdrop-filter: blur(12px);
   border-radius: var(--radius);
@@ -1436,6 +1459,36 @@ input[type="color"] {
 }
 .overview-card:hover { box-shadow: 0 0 0 1px var(--accent-border), 0 0 24px -8px var(--accent-glow); }
 .overview-card:active { transform: scale(0.985); }
+
+.ov-remove-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease, background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.overview-card:hover .ov-remove-btn,
+.ov-remove-btn:focus-visible {
+  opacity: 0.9;
+}
+.ov-remove-btn:hover {
+  opacity: 1;
+  background: var(--danger-soft);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: var(--danger);
+}
 
 .overview-thumb {
   width: 100%;

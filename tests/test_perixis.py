@@ -147,6 +147,50 @@ class TestPerixisCore(unittest.TestCase):
             self.assertTrue(any(m["id"] == "m1" for m in macros))
             self.assertTrue(cfg.delete_macro("m1"))
 
+    def test_self_heal_purge_and_hidden_devices(self):
+        from unittest.mock import patch
+        import core.catalog_updater as cu
+        from core.scanner import DeviceManager
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            cfg = ConfigManager(path=td_path / "config.json")
+
+            # 1. Manual devices superseded by native/filter pairs get purged while others stay
+            cfg.add_custom_device({"id": "c-atk", "name": "ATK Old", "vid": "0x373B", "pid": "0x1043", "category": "headset"})
+            cfg.add_custom_device({"id": "c-keep", "name": "My DAC", "vid": "0x1234", "pid": "0x5678", "category": "headset"})
+            purged = cfg.purge_custom_devices_by_pairs({(0x373B, 0x1043)})
+            self.assertEqual(purged, 1)
+            remaining_ids = [d["id"] for d in cfg.get_custom_devices()]
+            self.assertEqual(remaining_ids, ["c-keep"])
+
+            # 2. Hide / unhide / clear hidden device pairs
+            cfg.hide_device_pair(0x0B05, 0x1958)
+            self.assertIn((0x0B05, 0x1958), cfg.get_hidden_device_pairs())
+            cfg.unhide_device_pair(0x0B05, 0x1958)
+            self.assertNotIn((0x0B05, 0x1958), cfg.get_hidden_device_pairs())
+            cfg.hide_device_pair(0x373B, 0x1043)
+            self.assertIn((0x373B, 0x1043), cfg.get_hidden_device_pairs())
+
+            # 3. Version upgrade triggers automatic self-heal (clears hidden devices & updates last_seen_version)
+            cfg.set_app_setting("last_seen_version", "2.2.1")
+            dm = DeviceManager(config=cfg)
+            self.assertEqual(cfg.get_hidden_device_pairs(), set())
+            self.assertEqual(cfg.get_all()["app"]["last_seen_version"], APP_VERSION)
+            dm.close_all()
+
+            # 4. Catalog version precedence: newer bundled catalog beats older live cache
+            old_live = td_path / "live_catalog.json"
+            new_bundled = td_path / "bundled_catalog.json"
+            old_live.write_text(json.dumps({"version": 1, "devices": [{"id": "old"}]}), encoding="utf-8")
+            new_bundled.write_text(json.dumps({"version": 2, "devices": [{"id": "new1"}, {"id": "new2"}]}), encoding="utf-8")
+            with patch.object(cu, "get_live_catalog_path", return_value=old_live), \
+                 patch.object(cu, "get_bundled_catalog_path", return_value=new_bundled):
+                eff = cu.load_effective_catalog()
+                self.assertEqual(eff["source"], "bundled")
+                self.assertEqual(eff["version"], 2)
+                self.assertEqual(len(eff["devices"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

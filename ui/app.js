@@ -164,9 +164,20 @@ async function loadDevices() {
       <div class="card" style="max-width: 560px; margin: 24px auto; text-align: center; align-items: center; padding: 28px;">
         <div class="card-title" style="font-size: 16px;">${t("no_devices_title")}</div>
         <p class="muted" style="line-height: 1.6;">${t("no_devices_desc")}</p>
-        <button id="btn-empty-discovery" class="btn-primary" style="margin-top: 6px;">${t("no_devices_btn")}</button>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 6px;">
+          <button id="btn-empty-rescan" class="btn-secondary">${t("btn_rescan_devices")}</button>
+          <button id="btn-empty-discovery" class="btn-primary">${t("no_devices_btn")}</button>
+        </div>
       </div>
     `;
+    const btnEmptyRescan = document.getElementById("btn-empty-rescan");
+    if (btnEmptyRescan) {
+      btnEmptyRescan.onclick = async () => {
+        devices = await window.pywebview.api.scan_devices(true);
+        showToast(t("toast_rescanned"));
+        await loadDevices();
+      };
+    }
     const btnEmpty = document.getElementById("btn-empty-discovery");
     if (btnEmpty) btnEmpty.onclick = openDiscoveryView;
     return;
@@ -314,9 +325,9 @@ async function selectDevice(deviceId) {
     renderWraithW1Panel(panel, dev, state);
   } else if (deviceId === "gamepower-kb") {
     renderKeyboardPanel(panel, dev, state);
-  } else if (state.family && ["steelseries_arctis", "steelseries_nova", "hyperx_flight", "hyperx_alpha", "corsair_void", "razer_headset"].includes(state.family)) {
+  } else if (state.family && ["steelseries_arctis", "steelseries_nova", "hyperx_flight", "hyperx_alpha", "corsair_void", "razer_headset", "blk_5565", "asus_headset"].includes(state.family)) {
     renderFamilyHeadsetPanel(panel, dev, state);
-  } else if (state.family === "logitech_hidpp_mouse" || state.family === "compx_mouse") {
+  } else if (state.family === "logitech_hidpp_mouse" || state.family === "compx_mouse" || state.family === "asus_rog_mouse") {
     renderFamilyMousePanel(panel, dev, state);
   } else if (state.family === "gamepad") {
     renderGamepadPanel(panel, dev, state);
@@ -503,6 +514,11 @@ async function openOverviewView() {
     </div>
 
     <!-- Dynamic Connected Devices Grid -->
+    <div class="overview-section-bar">
+      <div class="overview-section-title">${t("ov_devices_heading")}</div>
+      <button id="btn-ov-rescan" class="btn-secondary ov-rescan-btn">${t("btn_rescan_devices")}</button>
+    </div>
+
     ${devsSummary.length === 0 ? `
       <div class="card" style="text-align: center; align-items: center; padding: 24px;">
         <div class="card-title">${t("no_devices_title")}</div>
@@ -519,6 +535,7 @@ async function openOverviewView() {
           const badgeCls = (b.available || d.id !== "logitech-g733") ? "green" : "";
           return `
             <div class="overview-card ov-dyn-card" data-dev-id="${escapeHtml(d.id)}">
+              <button type="button" class="ov-remove-btn" data-dev-id="${escapeHtml(d.id)}" title="${t("ov_remove_device")}" aria-label="${t("ov_remove_device")}">×</button>
               <div class="overview-thumb">
                 <img data-device-img="${escapeHtml(d.id)}" src="${getDeviceAsset(d.id)}" alt="${escapeHtml(d.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" />
                 <span style="display: none; place-items: center; color: var(--muted); transform: scale(1.8);">${categorySvg(d.category)}</span>
@@ -552,6 +569,38 @@ async function openOverviewView() {
 
   const ovDisc = document.getElementById("ov-open-disc");
   if (ovDisc) ovDisc.onclick = openDiscoveryView;
+
+  const btnOvRescan = document.getElementById("btn-ov-rescan");
+  if (btnOvRescan) {
+    btnOvRescan.onclick = async () => {
+      btnOvRescan.disabled = true;
+      try {
+        devices = await window.pywebview.api.scan_devices(true);
+        cachedBatteries = {};
+        renderSidebar();
+        await refreshAllBatteries();
+        showToast(t("toast_rescanned"));
+        await openOverviewView();
+      } catch (_) {
+        btnOvRescan.disabled = false;
+      }
+    };
+  }
+
+  panel.querySelectorAll(".ov-remove-btn").forEach((rmBtn) => {
+    rmBtn.onclick = async (e) => {
+      e.stopPropagation();
+      const devId = rmBtn.dataset.devId;
+      const res = await window.pywebview.api.remove_or_hide_device(devId);
+      if (res && res.ok) {
+        devices = res.devices || [];
+        delete cachedBatteries[devId];
+        renderSidebar();
+        showToast(t("toast_device_removed"));
+        await openOverviewView();
+      }
+    };
+  });
 
   panel.querySelectorAll(".ov-dyn-card").forEach((card) => {
     card.onclick = () => selectDevice(card.dataset.devId);
@@ -2005,7 +2054,7 @@ function renderFamilyMousePanel(panel, dev, state) {
   const bat = state.battery || {};
   const pct = bat.available && bat.percent != null ? bat.percent : null;
   const isLogi = state.family === "logitech_hidpp_mouse";
-  const isCompx = state.family === "compx_mouse";
+  const isCompx = state.family === "compx_mouse" || state.family === "asus_rog_mouse";
   const pollList = isLogi ? [125, 250, 500, 1000] : [125, 250, 500, 1000, 2000, 4000, 8000];
   const dpiSlots = state.dpi_slots || [{ slot: 0, dpi: 400 }, { slot: 1, dpi: 800 }, { slot: 2, dpi: 1600 }, { slot: 3, dpi: 3200 }];
   let activeSlot = Number(state.active_dpi_slot ?? 0);
@@ -2443,7 +2492,10 @@ function renderGenericDevicePanel(panel, dev, state) {
           <div class="card-title">${escapeHtml(dev.name)}</div>
           <div class="muted">${escapeHtml(dev.brand)}</div>
         </div>
-        ${isManual ? `<button id="btn-remove-manual" class="btn-ghost">Cihazı Kaldır</button>` : `<span class="badge green">${t("connected")}</span>`}
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span class="badge green">${t("connected")}</span>
+          <button id="btn-remove-manual" class="btn-ghost">${t("ov_remove_device")}</button>
+        </div>
       </div>
       ${controlsHtml}
     </div>
@@ -2463,9 +2515,9 @@ function renderGenericDevicePanel(panel, dev, state) {
   const btnRm = document.getElementById("btn-remove-manual");
   if (btnRm) {
     btnRm.onclick = async () => {
-      await window.pywebview.api.remove_manual_device(dev.id);
-      showToast("Cihaz kaldırıldı");
-      activeView = null;
+      await window.pywebview.api.remove_or_hide_device(dev.id);
+      showToast(t("toast_device_removed"));
+      activeView = "__overview__";
       await loadDevices();
     };
   }

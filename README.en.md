@@ -12,7 +12,7 @@ Tired of running separate bloated vendor drivers for every single peripheral on 
 
 <br/>
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows_(Setup)-v2.1.2-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows_(Setup)-v2.3.1-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
 
 <sub>Run <strong>Perixis-Setup.exe</strong> to install cleanly (no admin required, automatic updates built-in). · <a href="https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip">Download Portable ZIP</a></sub>
 
@@ -69,10 +69,10 @@ Tired of running separate bloated vendor drivers for every single peripheral on 
 
 | Category | Supported Models / Families |
 | :--- | :--- |
-| **Headsets** | Logitech G733 LIGHTSPEED (full hardware EQ/RGB/battery), SteelSeries Arctis / Nova, HyperX Cloud Flight / II / III / Alpha, Corsair Void / HS70 / HS80 / Virtuoso, Razer BlackShark / Barracuda |
-| **Mice** | Wraith W1 Freestyle (PAW3950 8K full control), ATK F1, Scyrox V8, Ninjutso Sora V2, VXE Mad R / R1, VGN Dragonfly F1, Lamzu Atlantis / Thorn / Maya, WLmouse Beast X, Pulsar X2, Darmoshark M3, Logitech G Pro X Superlight 1/2, G305, G502 X, G703 |
-| **Keyboards** | Gamepower Mechanical Keyboards, Wraith W75 (Hall Effect), and manually added USB keyboards |
-| **Gamepads** | Sony DualSense (PS5) / Edge & DualShock 4 (rumble + USB Lightbar RGB), Xbox Series / One / 360, Flydigi, 8BitDo, GameSir |
+| **Headsets** | Logitech G733 LIGHTSPEED (full hardware EQ/RGB/battery), ATK Neptune N9 / N9 V2 / Mercury M1, VXE Siren V1, MCHOSE V9/S9, Wraith EVA/Sense, ASUS ROG / TUF (Strix Go, Delta, Pelta, Fusion), SteelSeries Arctis / Nova, HyperX Cloud Flight / II / III / Alpha, Corsair Void / HS70 / HS80 / Virtuoso, Razer BlackShark / Barracuda, Havit Gamenote |
+| **Mice** | Wraith W1 Freestyle (PAW3950 8K full control), ASUS ROG / TUF (Harpe Ace, Gladius III, Keris, Chakram, Spatha, Omni), ATK F1 / X1 / Z1, Scyrox V8, Ninjutso Sora V2, VXE Mad R / R1, VGN Dragonfly F1, Lamzu Atlantis / Thorn / Maya, WLmouse Beast X, Pulsar X2, MCHOSE, Zaopin, Endgame Gear, Darmoshark M3, Logitech G Pro X Superlight 1/2, G305, G502 X, G703 |
+| **Keyboards** | Gamepower, Monster Pusat, Rampage, GameBooster, James Donkey, Redragon, ASUS ROG / TUF (Azoth, Falchion, Scope), Wraith W75, Wooting, Fantech HE68, ATK / Madlions, and manually added USB keyboards |
+| **Gamepads** | Sony DualSense (PS5) / Edge & DualShock 4 (rumble + USB Lightbar RGB), Xbox Series / One / 360, Flydigi, 8BitDo, GameSir, BigBig Won, Fantech, Monster Pusat, EasySMX, GuliKit |
 
 ---
 
