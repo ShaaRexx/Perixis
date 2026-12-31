@@ -32,7 +32,8 @@ jobs:
         shell: pwsh
         run: |
           python -c "from PIL import Image; img=Image.open('ui/assets/perixis_logo.png').convert('RGBA'); img.save('ui/assets/perixis.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
-          python -m PyInstaller --noconfirm --clean --windowed --name Perixis --icon "ui/assets/perixis.ico" --add-data "ui;ui" --add-data "devices/catalog.json;devices" --collect-all webview --collect-all hid --collect-all pycaw --collect-all comtypes --hidden-import pystray._win32 main.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name Perixis --icon "ui/assets/perixis.ico" --add-data "ui;ui" --add-data "devices/catalog.json;devices" --collect-all webview --collect-all clr_loader --collect-all pythonnet --collect-binaries hid --collect-all pycaw --collect-all comtypes --hidden-import pystray._win32 --hidden-import comtypes.stream main.py
+          Set-Content -Path "dist\Perixis\Perixis.exe.config" -Value '<?xml version="1.0" encoding="utf-8"?><configuration><runtime><loadFromRemoteSources enabled="true" /></runtime></configuration>' -Encoding UTF8
           Compress-Archive -Path "dist\Perixis\*" -DestinationPath "dist\Perixis-Windows.zip" -Force
           $hash = (Get-FileHash "dist\Perixis-Windows.zip" -Algorithm SHA256).Hash
           "SHA256=$hash" >> $env:GITHUB_ENV

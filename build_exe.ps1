@@ -34,6 +34,17 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+# Allow .NET Framework (pythonnet) to load bundled DLLs even from Internet-downloaded ZIP folders
+$exeConfig = @"
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <runtime>
+    <loadFromRemoteSources enabled="true" />
+  </runtime>
+</configuration>
+"@
+Set-Content -Path "dist\Perixis\Perixis.exe.config" -Value $exeConfig -Encoding UTF8
+
 Write-Host "[3/3] Migrating config.json into AppData\Perixis (if needed)..." -ForegroundColor Cyan
 $appDataDir = Join-Path $env:APPDATA "Perixis"
 if (-not (Test-Path $appDataDir)) { New-Item -ItemType Directory -Path $appDataDir | Out-Null }

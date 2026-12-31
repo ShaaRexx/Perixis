@@ -14,6 +14,31 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+
+def _unblock_motw_dlls() -> None:
+    """Strip Windows Mark-of-the-Web (Zone.Identifier) from bundled DLLs before clr/pythonnet loads.
+
+    When users download Perixis-Windows.zip from GitHub and extract it, Windows Explorer copies
+    Zone.Identifier onto every DLL, causing .NET Framework (netfx) to block Python.Runtime.dll.
+    """
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return
+    try:
+        app_root = Path(sys.executable).parent
+        for ext in ("*.dll", "*.pyd", "*.exe"):
+            for fp in app_root.rglob(ext):
+                zone_stream = f"{fp}:Zone.Identifier"
+                if os.path.exists(zone_stream):
+                    try:
+                        os.remove(zone_stream)
+                    except OSError:
+                        pass
+    except Exception:
+        pass
+
+
+_unblock_motw_dlls()
+
 import pystray
 import webview
 from PIL import Image, ImageDraw
