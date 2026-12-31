@@ -1848,7 +1848,7 @@ function renderFamilyMousePanel(panel, dev, state) {
   const bat = state.battery || {};
   const pct = bat.available && bat.percent != null ? bat.percent : null;
   const isLogi = state.family === "logitech_hidpp_mouse";
-  const pollList = isLogi ? [125, 250, 500, 1000] : [125, 250, 500, 1000, 2000, 4000];
+  const pollList = isLogi ? [125, 250, 500, 1000] : [125, 250, 500, 1000, 2000, 4000, 8000];
   const cw = getActiveColorwayObj(dev);
 
   panel.innerHTML = `
@@ -1865,8 +1865,8 @@ function renderFamilyMousePanel(panel, dev, state) {
     </div>
 
     <div class="telemetry-strip">
-      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : "Bağlı"}</strong></div>
-      ${isLogi ? `<div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${state.dpi ?? 800}</strong></div>` : ""}
+      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong></div>
+      <div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${state.dpi ?? 800}</strong></div>
       <div class="telemetry-pill">⚡ Polling: <strong id="fm-poll-pill">${state.polling_hz ?? 1000} Hz</strong></div>
     </div>
 
@@ -1876,12 +1876,10 @@ function renderFamilyMousePanel(panel, dev, state) {
           <div class="card-title">DONANIM AYARLARI</div>
           <span class="badge accent">${dev.brand}</span>
         </div>
-        ${isLogi ? `
-          <div class="control-row">
-            <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${state.dpi ?? 800} DPI</strong></div>
-            <input id="fm-dpi" type="range" min="100" max="12800" step="50" value="${Math.min(12800, state.dpi ?? 800)}" />
-          </div>
-        ` : ""}
+        <div class="control-row">
+          <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${state.dpi ?? 800} DPI</strong></div>
+          <input id="fm-dpi" type="range" min="100" max="12800" step="50" value="${Math.min(12800, state.dpi ?? 800)}" />
+        </div>
         <div class="control-row">
           <div class="control-label"><span>Polling Rate</span></div>
           <div class="pill-group">
@@ -1918,12 +1916,13 @@ function renderFamilyMousePanel(panel, dev, state) {
     if (svg) svg.innerHTML = renderCategoryHardwareSvg("mouse", cwObj.swatch);
   });
 
-  if (isLogi) {
-    document.getElementById("fm-dpi").oninput = (e) => {
+  const dpiSl = document.getElementById("fm-dpi");
+  if (dpiSl) {
+    dpiSl.oninput = (e) => {
       document.getElementById("fm-dpi-lbl").textContent = `${e.target.value} DPI`;
       document.getElementById("fm-dpi-pill").textContent = e.target.value;
     };
-    document.getElementById("fm-dpi").onchange = async (e) => {
+    dpiSl.onchange = async (e) => {
       await window.pywebview.api.family_mouse_set(dev.id, "dpi", Number(e.target.value));
       showToast(`DPI: ${e.target.value}`);
     };

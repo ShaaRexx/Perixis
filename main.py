@@ -703,7 +703,7 @@ class GearHubAPI:
         dev = self.manager.get(device_id)
         if not isinstance(dev, (LogitechGMouse, CompxMouse)):
             return {"ok": False}
-        if kind == "dpi" and isinstance(dev, LogitechGMouse):
+        if kind == "dpi":
             return dev.set_dpi(int(value))
         if kind == "polling":
             return dev.set_polling_rate(int(value))
