@@ -76,6 +76,11 @@ class TestPerixisSecurity(unittest.TestCase):
         prog = sess.get_progress()
         self.assertEqual(prog["state"], "idle")
         self.assertEqual(prog["percent"], 0)
+        # Ensure _worker references expected_sha256 (regression test for typo bug)
+        import inspect
+        src = inspect.getsource(HybridUpdateSession._worker)
+        self.assertNotIn("expected_sha.", src)
+        self.assertIn("expected_sha256.lower()", src)
 
     def test_internal_laptop_hid_filter(self):
         # ASUS TUF/ROG internal HIDI2C controller must be filtered out

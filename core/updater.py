@@ -333,7 +333,7 @@ Set-Content -Path $log -Value ("--- Perixis Hybrid Setup Updater Started " + (Ge
 # 1. Wait cleanly for running Perixis.exe (including exact parent PID) to exit
 for ($i = 0; $i -lt 12; $i++) {{
     $procs = @(Get-Process -Name "Perixis" -ErrorAction SilentlyContinue)
-    $parent = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+    $parent = Get-Process -Id $parentPid -ErrorAction SilentlyContinue | Where-Object {{ $_.ProcessName -like "Perixis*" }}
     if ($procs.Count -eq 0 -and -not $parent) {{ break }}
     if ($i -ge 4) {{
         Log "Force-stopping remaining Perixis.exe..."
@@ -349,7 +349,8 @@ Unblock-File -Path $setup -ErrorAction SilentlyContinue
 # Properly quote /DIR so paths containing spaces or non-ASCII characters never split in PS 5.1
 $argLine = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR="' + $dst + '"'
 Log "Running silent setup: $setup $argLine"
-$proc = Start-Process -FilePath $setup -ArgumentList $argLine -Wait -PassThru
+$proc = Start-Process -FilePath $setup -ArgumentList $argLine -PassThru
+$proc.WaitForExit()
 Log ("Setup exit code: " + $proc.ExitCode)
 
 # 3. Guarantee Perixis.exe is running (Inno Setup [Run] with WizardSilent launches it,
@@ -392,7 +393,7 @@ Set-Content -Path $log -Value ("--- Perixis Hybrid ZIP Updater Started " + (Get-
 # 1. Wait cleanly for Perixis.exe to exit (force-stop after 2s if still alive)
 for ($i = 0; $i -lt 12; $i++) {{
     $procs = @(Get-Process -Name "Perixis" -ErrorAction SilentlyContinue)
-    $parent = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+    $parent = Get-Process -Id $parentPid -ErrorAction SilentlyContinue | Where-Object {{ $_.ProcessName -like "Perixis*" }}
     if ($procs.Count -eq 0 -and -not $parent) {{ break }}
     if ($i -ge 4) {{
         Log "Force-stopping remaining Perixis.exe..."
@@ -572,7 +573,7 @@ class HybridUpdateSession:
             if expected_sha256:
                 self._set(state="verifying", percent=88, message="Dosya bütünlüğü doğrulanıyor (SHA-256)...")
                 actual_sha = _compute_sha256(target_file)
-                if actual_sha != expected_sha.lower():
+                if actual_sha != expected_sha256.lower():
                     raise ValueError("SHA-256 doğrulaması başarısız! İndirilen dosya bozuk olabilir.")
 
             install_dir = Path(sys.executable).parent
