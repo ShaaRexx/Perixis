@@ -105,6 +105,8 @@ class GlobalHotkeyManager:
         registered: list[int] = []
         action_by_id: dict[int, str] = {}
         for idx, item in enumerate(self.get_bindings(), start=1):
+            if item.get("enabled") is False:
+                continue
             parsed = parse_combo(str(item.get("combo", "")))
             if not parsed:
                 continue

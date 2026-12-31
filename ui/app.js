@@ -279,7 +279,7 @@ async function selectDevice(deviceId) {
   if (!dev) return;
 
   document.getElementById("active-device-name").textContent = dev.name;
-  document.getElementById("active-device-meta").textContent = `${dev.brand} · ${dev.vendor_id}:${dev.product_id}`;
+  document.getElementById("active-device-meta").textContent = categoryLabel(dev.category);
 
   const panel = document.getElementById("device-panel");
   panel.innerHTML = `<div class="empty-state">Cihaz verileri okunuyor...</div>`;
@@ -624,7 +624,6 @@ function renderG733Panel(panel, state) {
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">LOGITECH G733 LIGHTSPEED</div>
-        <div class="oled-hero-sub">Kablosuz Oyuncu Kulaklığı · HID++ 2.0 Donanım Kontrolü</div>
       </div>
       <div class="oled-hero-media">
         <img id="g733-hero-img" data-device-img="logitech-g733" class="oled-hero-img" src="${getDeviceAsset("logitech-g733")}" alt="Logitech G733" onerror="this.style.display='none';" />
@@ -638,11 +637,11 @@ function renderG733Panel(panel, state) {
       <div class="oled-callouts">
         <div class="callout-pill">
           <span id="callout-dot-1" class="callout-dot" style="background: ${topCfg.mode === "off" ? "#52525b" : (topCfg.color || "#00e5ff")}; color: ${topCfg.color || "#00e5ff"};"></span>
-          <span>Üst Bölge (Zone 1)</span>
+          <span>Üst</span>
         </div>
         <div class="callout-pill">
           <span id="callout-dot-0" class="callout-dot" style="background: ${botCfg.mode === "off" ? "#52525b" : (botCfg.color || "#7c3aed")}; color: ${botCfg.color || "#7c3aed"};"></span>
-          <span>Alt Bölge (Zone 2)</span>
+          <span>Alt</span>
         </div>
       </div>
     </div>
@@ -700,7 +699,7 @@ function renderG733Panel(panel, state) {
           return `
           <div id="rgb-zone-box-${z}" class="sub-box" style="${z === 0 && syncZones ? "opacity: 0.4; pointer-events: none;" : ""}">
             <div class="rgb-row">
-              <strong style="font-size: 12.5px;">${z === 1 ? "Zone 1 · Üst" : "Zone 2 · Alt"}</strong>
+              <strong style="font-size: 12.5px;">${z === 1 ? "Üst" : "Alt"}</strong>
               <div style="display: flex; align-items: center; gap: 6px;">
                 <span id="hex-pill-${z}" class="hex-pill" style="background: ${hexUpper};">${hexUpper}</span>
                 <input id="rgb-color-${z}" type="color" value="${zCfg.color || "#00e5ff"}" />
@@ -1012,7 +1011,6 @@ function renderWraithW1Panel(panel, dev, state) {
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">WRAITH W1 FREESTYLE</div>
-        <div class="oled-hero-sub">${hw.sensor || "PAW3950 30K"} · 8K Kablosuz Espor Faresi</div>
       </div>
       <div class="oled-hero-media">
         <img id="w1-hero-img" data-device-img="wraith-w1" class="oled-hero-img" src="${getDeviceAsset("wraith-w1")}" alt="Wraith W1 Freestyle" style="filter: ${w1Cw.filter || "none"};" onerror="this.style.display='none';" />
@@ -1289,7 +1287,6 @@ function renderKeyboardPanel(panel, dev, state) {
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">GAMEPOWER MEKANİK KLAVYE</div>
-        <div class="oled-hero-sub">${state.usb_product || "Gaming KB"} · ${dev.vendor_id}:${dev.product_id}</div>
       </div>
       <div class="oled-hero-media">
         <img id="kb-hero-img" data-device-img="gamepower-kb" class="oled-hero-img" src="${getDeviceAsset("gamepower-kb")}" alt="Gamepower Klavye" style="filter: ${kbCw.filter || "none"};" onerror="this.style.display='none';" />
@@ -2513,10 +2510,7 @@ async function openSettingsView() {
     <!-- Appearance & Theme Card -->
     <div class="card">
       <div class="card-header">
-        <div>
-          <div class="card-title">${lang === "en" ? "Appearance & Theme" : "Görünüm & Tema"}</div>
-          <div class="muted">${lang === "en" ? "Pure OLED black in dark mode, crisp white in light mode; works with all 7 accents." : "Varsayılan olarak koyuda saf siyah, açıkta saf beyaz kullanılır; her renk iki temayla da uyumludur."}</div>
-        </div>
+        <div class="card-title">${lang === "en" ? "Appearance & Theme" : "Görünüm & Tema"}</div>
         <div class="pill-group">
           <button class="pill theme-mode-btn ${theme === "dark" ? "active" : ""}" data-theme="dark">${t("dark_theme")}</button>
           <button class="pill theme-mode-btn ${theme === "light" ? "active" : ""}" data-theme="light">${t("light_theme")}</button>
@@ -2544,34 +2538,22 @@ async function openSettingsView() {
         </div>
 
         <div class="switch-row">
-          <div>
-            <div style="font-size: 13px; font-weight: 600;">Kulaklık açılınca ayarları otomatik uygula</div>
-            <div class="muted" style="font-size: 11.5px;">G733 açıldığında kayıtlı RGB, EQ ve Sidetone yüklenir</div>
-          </div>
+          <span style="font-size: 13px; font-weight: 600;">Cihaz açılınca ayarları otomatik uygula</span>
           ${renderToggle("chk-auto-reapply", appCfg.auto_reapply)}
         </div>
 
         <div class="switch-row">
-          <div>
-            <div style="font-size: 13px; font-weight: 600;">Windows başlangıcında başlat</div>
-            <div class="muted" style="font-size: 11.5px;">Sistem tepsisinde sessizce başlar</div>
-          </div>
+          <span style="font-size: 13px; font-weight: 600;">Windows başlangıcında başlat</span>
           ${renderToggle("chk-autostart", appCfg.start_with_windows)}
         </div>
 
         <div class="switch-row">
-          <div>
-            <div style="font-size: 13px; font-weight: 600;">Görev çubuğunda ayrı pil yüzdesi ikonları</div>
-            <div class="muted" style="font-size: 11.5px;">Her kablosuz cihaz için görev çubuğunda canlı sayısal pil simgesi gösterir</div>
-          </div>
+          <span style="font-size: 13px; font-weight: 600;">Görev çubuğunda ayrı pil yüzdesi ikonları</span>
           ${renderToggle("chk-tray-bats", appCfg.tray_battery_icons !== false)}
         </div>
 
         <div class="switch-row">
-          <div>
-            <div style="font-size: 13px; font-weight: 600;">Oyun içi / profil geçiş bildirimleri</div>
-            <div class="muted" style="font-size: 11.5px;">Kapalıyken tüm profil ve kısayol geçişleri tamamen sessiz yapılır</div>
-          </div>
+          <span style="font-size: 13px; font-weight: 600;">Oyun içi / profil geçiş bildirimleri</span>
           ${renderToggle("chk-osd", Boolean(appCfg.osd_notifications))}
         </div>
       </div>
@@ -2584,12 +2566,17 @@ async function openSettingsView() {
             ${renderToggle("chk-hotkeys", appCfg.hotkeys_enabled !== false)}
           </div>
         </div>
-        <div class="muted" style="font-size: 11.5px;">Her kısayola tıklayıp istediğin tuş kombinasyonunu atayabilirsin (ESC ile iptal):</div>
         <div style="display: flex; flex-direction: column; gap: 6px;">
           ${(hotkeysInfo || []).map((hk) => `
-            <div class="rgb-row" style="padding: 6px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);">
+            <div class="rgb-row" style="padding: 6px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); opacity: ${hk.enabled === false ? "0.55" : "1"};">
               <span style="font-size: 12px; font-weight: 600;">${hk.label}</span>
-              <button class="pill hk-bind-btn" data-action="${hk.action}" style="font-family: var(--font-mono); font-size: 11px;">${hk.combo}</button>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <button class="pill hk-bind-btn" data-action="${hk.action}" style="font-family: var(--font-mono); font-size: 11px;">${hk.combo}</button>
+                <label class="toggle">
+                  <input class="hk-item-toggle" data-action="${hk.action}" type="checkbox" ${hk.enabled !== false ? "checked" : ""} />
+                  <span class="toggle-track"></span>
+                </label>
+              </div>
             </div>
           `).join("")}
         </div>
@@ -2685,6 +2672,16 @@ async function openSettingsView() {
     await window.pywebview.api.set_app_setting("hotkeys_enabled", e.target.checked);
     showToast(e.target.checked ? "Global kısayollar açıldı" : "Global kısayollar kapatıldı");
   };
+
+  panel.querySelectorAll(".hk-item-toggle").forEach((chk) => {
+    chk.onchange = async (e) => {
+      const action = chk.dataset.action;
+      await window.pywebview.api.set_hotkey_enabled(action, e.target.checked);
+      const row = chk.closest(".rgb-row");
+      if (row) row.style.opacity = e.target.checked ? "1" : "0.55";
+      showToast(e.target.checked ? "Kısayol aktif" : "Kısayol kapatıldı");
+    };
+  });
 
   document.getElementById("btn-reset-hotkeys").onclick = async () => {
     await window.pywebview.api.reset_hotkey_bindings();

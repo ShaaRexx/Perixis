@@ -641,6 +641,12 @@ class GearHubAPI:
             self.hotkeys.reload()
         return {"ok": True, "hotkeys": updated}
 
+    def set_hotkey_enabled(self, action: str, enabled: bool) -> dict[str, Any]:
+        updated = self.config.set_hotkey_enabled(action, bool(enabled))
+        if self.hotkeys is not None:
+            self.hotkeys.reload()
+        return {"ok": True, "hotkeys": updated}
+
     def reset_hotkey_bindings(self) -> dict[str, Any]:
         updated = self.config.reset_hotkeys()
         if self.hotkeys is not None:

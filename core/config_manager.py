@@ -104,10 +104,10 @@ DEFAULT_PROFILES: list[dict[str, Any]] = [
 ]
 
 DEFAULT_HOTKEYS: list[dict[str, Any]] = [
-    {"action": "profile:default", "label": "Varsayılan Profil", "combo": "Ctrl+Alt+Shift+F9"},
-    {"action": "profile:fps", "label": "FPS Modu", "combo": "Ctrl+Alt+Shift+F10"},
-    {"action": "profile:night", "label": "Gece Modu (Işıkları Kapat)", "combo": "Ctrl+Alt+Shift+F11"},
-    {"action": "mic_toggle", "label": "Mikrofon Sustur / Aç", "combo": "Ctrl+Alt+Shift+F12"},
+    {"action": "profile:default", "label": "Varsayılan Profil", "combo": "Ctrl+Alt+Shift+F9", "enabled": True},
+    {"action": "profile:fps", "label": "FPS Modu", "combo": "Ctrl+Alt+Shift+F10", "enabled": True},
+    {"action": "profile:night", "label": "Gece Modu (Işıkları Kapat)", "combo": "Ctrl+Alt+Shift+F11", "enabled": True},
+    {"action": "mic_toggle", "label": "Mikrofon Sustur / Aç", "combo": "Ctrl+Alt+Shift+F12", "enabled": True},
 ]
 
 DEFAULT_MACROS: list[dict[str, Any]] = [
@@ -369,6 +369,16 @@ class ConfigManager:
             for item in hks:
                 if item.get("action") == action:
                     item["combo"] = combo
+                    break
+        self.save()
+        return self.get_hotkeys()
+
+    def set_hotkey_enabled(self, action: str, enabled: bool) -> list[dict[str, Any]]:
+        with self._lock:
+            hks = self.data["app"].setdefault("hotkeys", copy.deepcopy(DEFAULT_HOTKEYS))
+            for item in hks:
+                if item.get("action") == action:
+                    item["enabled"] = bool(enabled)
                     break
         self.save()
         return self.get_hotkeys()
