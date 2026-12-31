@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import queue
+from concurrent.futures import Future
 import threading
 import time
 import winreg
@@ -52,54 +53,59 @@ class _AudioSTAActor:
     """Single dedicated COM STA thread executing all CoreAudio calls sequentially."""
 
     def __init__(self) -> None:
-        self._q: queue.Queue[tuple[Callable[[], Any], threading.Event, list[Any]]] = queue.Queue()
-        self._started = False
+        self._q = queue.Queue()
         self._lock = threading.Lock()
-        self._thread_id: int = 0
+        self._thread = None
+        self._closed = False
+        self._current = None
 
-    def _ensure_started(self) -> None:
-        if self._started:
-            return
-        with self._lock:
-            if self._started:
-                return
-            t = threading.Thread(target=self._loop, daemon=True, name="PerixisAudioSTA")
-            t.start()
-            self._started = True
-
-    def _loop(self) -> None:
-        self._thread_id = threading.get_ident()
+    def _loop(self):
         comtypes.CoInitialize()
         try:
-            while True:
-                fn, done, box = self._q.get()
+            while (item := self._q.get()) is not None:
+                fn, future, expired = item
+                if not future.set_running_or_notify_cancel():
+                    continue
+                self._current = expired
                 try:
-                    box.append((True, fn()))
+                    self.check_active()
+                    future.set_result(fn())
                 except Exception as exc:
-                    box.append((False, exc))
+                    future.set_exception(exc)
                 finally:
-                    done.set()
+                    self._current = None
         finally:
-            try:
-                comtypes.CoUninitialize()
-            except Exception:
-                pass
+            comtypes.CoUninitialize()
 
-    def call(self, fn: Callable[[], T]) -> T:
-        self._ensure_started()
-        # Re-entrant call already on the STA thread
-        if threading.get_ident() == self._thread_id:
-            return fn()
-        done = threading.Event()
-        box: list[Any] = []
-        self._q.put((fn, done, box))
-        done.wait(timeout=8.0)
-        if not box:
+    def check_active(self):
+        if self._closed or (self._current and self._current.is_set()):
             raise TimeoutError("CoreAudio STA timeout")
-        ok, val = box[0]
-        if not ok:
-            raise val
-        return val
+
+    def call(self, fn: Callable[[], T], timeout=8.0) -> T:
+        if threading.current_thread() is self._thread:
+            self.check_active()
+            return fn()
+        future, expired = Future(), threading.Event()
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("CoreAudio stopped")
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._loop, daemon=True, name="PerixisAudioSTA")
+                self._thread.start()
+            self._q.put((fn, future, expired))
+        try:
+            return future.result(timeout=timeout)
+        except TimeoutError:
+            expired.set()
+            future.cancel()
+            raise TimeoutError("CoreAudio STA timeout") from None
+
+    def stop(self):
+        with self._lock:
+            self._closed = True
+            self._q.put(None)
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=1.0)
 
 
 _AUDIO_STA = _AudioSTAActor()
@@ -112,26 +118,22 @@ def _get_default_endpoint_volume_sta(data_flow: int):
     return interface.QueryInterface(IAudioEndpointVolume)
 
 
-def _find_endpoint_volume_sta(name_substring: str, data_flow: int):
+def _find_endpoint_volume_sta(name_substring: str, data_flow: int, endpoint_id=None):
     enumerator = AudioUtilities.GetDeviceEnumerator()
-    collection = enumerator.EnumAudioEndpoints(data_flow, 1)  # DEVICE_STATE_ACTIVE = 1
-    count = collection.GetCount()
-
-    target_device = None
-    if name_substring:
-        for i in range(count):
-            dev = collection.Item(i)
-            wrapped = AudioUtilities.CreateDevice(dev)
-            friendly = (wrapped.FriendlyName or "").lower()
-            if name_substring.lower() in friendly:
-                target_device = dev
-                break
-
-    if target_device is None:
-        target_device = enumerator.GetDefaultAudioEndpoint(data_flow, ERole.eMultimedia.value)
-
-    interface = target_device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-    return interface.QueryInterface(IAudioEndpointVolume)
+    collection = enumerator.EnumAudioEndpoints(data_flow, 1)
+    matches = []
+    hint = name_substring.strip().casefold()
+    for i in range(collection.GetCount()):
+        dev = collection.Item(i)
+        wrapped = AudioUtilities.CreateDevice(dev)
+        name = wrapped.FriendlyName or ""
+        if (wrapped.id == endpoint_id if endpoint_id else hint and hint in name.casefold()):
+            matches.append((dev, wrapped.id, name))
+    if len(matches) != 1:
+        raise LookupError("ENDPOINT_NOT_MATCHED")
+    target, identity, name = matches[0]
+    interface = target.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    return interface.QueryInterface(IAudioEndpointVolume), identity, name
 
 
 def _list_audio_endpoints_sta() -> dict[str, Any]:
@@ -199,6 +201,7 @@ def set_default_audio_endpoint(device_id: str) -> dict[str, Any]:
             CLSID_PolicyConfigClient, interface=IPolicyConfig, clsctx=CLSCTX_ALL
         )
         for role in (0, 1, 2):
+            _AUDIO_STA.check_active()
             policy.SetDefaultEndpoint(device_id, role)
         return {"ok": True, "device_id": device_id}
 
@@ -242,6 +245,7 @@ def set_default_output_volume(percent: int) -> dict[str, Any]:
 
     def _do():
         vol = _get_default_endpoint_volume_sta(EDataFlow.eRender.value)
+        _AUDIO_STA.check_active()
         vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
         return {"output_volume": clamped}
 
@@ -251,6 +255,7 @@ def set_default_output_volume(percent: int) -> dict[str, Any]:
 def set_default_output_mute(muted: bool) -> dict[str, Any]:
     def _do():
         vol = _get_default_endpoint_volume_sta(EDataFlow.eRender.value)
+        _AUDIO_STA.check_active()
         vol.SetMute(1 if muted else 0, None)
         return {"output_muted": bool(muted)}
 
@@ -262,6 +267,7 @@ def set_default_mic_volume(percent: int) -> dict[str, Any]:
 
     def _do():
         vol = _get_default_endpoint_volume_sta(EDataFlow.eCapture.value)
+        _AUDIO_STA.check_active()
         vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
         return {"mic_volume": clamped}
 
@@ -271,6 +277,7 @@ def set_default_mic_volume(percent: int) -> dict[str, Any]:
 def set_default_mic_mute(muted: bool) -> dict[str, Any]:
     def _do():
         vol = _get_default_endpoint_volume_sta(EDataFlow.eCapture.value)
+        _AUDIO_STA.check_active()
         vol.SetMute(1 if muted else 0, None)
         return {"mic_muted": bool(muted)}
 
@@ -309,13 +316,17 @@ class AudioEndpointWatcher:
         self._stop.set()
         if self._stop_event_handle:
             try:
-                ctypes.windll.kernel32.SetEvent(self._stop_event_handle)
+                ctypes.windll.kernel32.SetEvent(c_void_p(self._stop_event_handle))
             except Exception:
                 pass
+
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=1.0)
 
     def _run(self) -> None:
         advapi32 = ctypes.windll.advapi32
         kernel32 = ctypes.windll.kernel32
+        kernel32.CreateEventW.restype = c_void_p
         hkey = None
         h_change = 0
         h_stop = 0
@@ -365,12 +376,12 @@ class AudioEndpointWatcher:
                     pass
             if h_change:
                 try:
-                    kernel32.CloseHandle(h_change)
+                    kernel32.CloseHandle(c_void_p(h_change))
                 except Exception:
                     pass
             if h_stop:
                 try:
-                    kernel32.CloseHandle(h_stop)
+                    kernel32.CloseHandle(c_void_p(h_stop))
                 except Exception:
                     pass
 
@@ -378,69 +389,62 @@ class AudioEndpointWatcher:
 class AudioManager:
     """Controls Windows volume & mute for a specific headset's speaker and mic."""
 
-    def __init__(self, device_name_hint: str = "G733"):
+    def __init__(self, device_name_hint: str = "G733", endpoint_id=None, mic_endpoint_id=None):
         self.device_name_hint = device_name_hint
+        self._ids = {"output": endpoint_id, "mic": mic_endpoint_id}
+
+    def _resolve(self, channel):
+        flow = EDataFlow.eRender if channel == "output" else EDataFlow.eCapture
+        volume, identity, name = _find_endpoint_volume_sta(self.device_name_hint, flow.value, self._ids[channel])
+        _AUDIO_STA.check_active()
+        self._ids[channel] = identity
+        return volume, identity, name
 
     def get_audio_state(self) -> dict[str, Any]:
         def _do():
-            result: dict[str, Any] = {
-                "output_volume": None,
-                "output_muted": False,
-                "mic_volume": None,
-                "mic_muted": False,
-            }
-            try:
-                out_vol = _find_endpoint_volume_sta(self.device_name_hint, EDataFlow.eRender.value)
-                result["output_volume"] = round(out_vol.GetMasterVolumeLevelScalar() * 100)
-                result["output_muted"] = bool(out_vol.GetMute())
-            except Exception as exc:
-                result["output_error"] = str(exc)
-
-            try:
-                mic_vol = _find_endpoint_volume_sta(self.device_name_hint, EDataFlow.eCapture.value)
-                result["mic_volume"] = round(mic_vol.GetMasterVolumeLevelScalar() * 100)
-                result["mic_muted"] = bool(mic_vol.GetMute())
-            except Exception as exc:
-                result["mic_error"] = str(exc)
+            result = {}
+            for channel in ("output", "mic"):
+                prefix = "" if channel == "output" else "mic_"
+                result.update({prefix + "matched_endpoint": False, prefix + "endpoint_id": None,
+                               prefix + "endpoint_name": None, channel + "_volume": None, channel + "_muted": False})
+                try:
+                    volume, identity, name = self._resolve(channel)
+                    result[channel + "_volume"] = round(volume.GetMasterVolumeLevelScalar() * 100)
+                    result[channel + "_muted"] = bool(volume.GetMute())
+                    result.update({prefix + "matched_endpoint": True, prefix + "endpoint_id": identity,
+                                   prefix + "endpoint_name": name})
+                except Exception as exc:
+                    result[channel + "_error"] = str(exc)
             return result
-
         return _AUDIO_STA.call(_do)
 
-    def set_output_volume(self, percent: int) -> dict[str, Any]:
-        clamped = max(0, min(100, int(percent)))
-
+    def _write(self, channel, field, value):
         def _do():
-            vol = _find_endpoint_volume_sta(self.device_name_hint, EDataFlow.eRender.value)
-            vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
-            return {"output_volume": clamped}
+            volume, identity, name = self._resolve(channel)
+            _AUDIO_STA.check_active()
+            if field == "volume":
+                volume.SetMasterVolumeLevelScalar(value / 100.0, None)
+            else:
+                volume.SetMute(int(value), None)
+            return {"ok": True, "matched_endpoint": True, "endpoint_id": identity,
+                    "endpoint_name": name, f"{channel}_{field}": value}
+        try:
+            return _AUDIO_STA.call(_do)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "matched_endpoint": False}
 
-        return _AUDIO_STA.call(_do)
+    def set_output_volume(self, percent: int):
+        return self._write("output", "volume", max(0, min(100, int(percent))))
 
-    def set_output_mute(self, muted: bool) -> dict[str, Any]:
-        def _do():
-            vol = _find_endpoint_volume_sta(self.device_name_hint, EDataFlow.eRender.value)
-            vol.SetMute(1 if muted else 0, None)
-            return {"output_muted": bool(muted)}
+    def set_output_mute(self, muted: bool):
+        return self._write("output", "muted", bool(muted))
 
-        return _AUDIO_STA.call(_do)
+    def set_mic_volume(self, percent: int):
+        return self._write("mic", "volume", max(0, min(100, int(percent))))
 
-    def set_mic_volume(self, percent: int) -> dict[str, Any]:
-        clamped = max(0, min(100, int(percent)))
+    def set_mic_mute(self, muted: bool):
+        return self._write("mic", "muted", bool(muted))
 
-        def _do():
-            vol = _find_endpoint_volume_sta(self.device_name_hint, EDataFlow.eCapture.value)
-            vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
-            return {"mic_volume": clamped}
-
-        return _AUDIO_STA.call(_do)
-
-    def set_mic_mute(self, muted: bool) -> dict[str, Any]:
-        def _do():
-            vol = _find_endpoint_volume_sta(self.device_name_hint, EDataFlow.eCapture.value)
-            vol.SetMute(1 if muted else 0, None)
-            return {"mic_muted": bool(muted)}
-
-        return _AUDIO_STA.call(_do)
 
 
 NOISY_AUDIO_PROCESSES = {
@@ -514,6 +518,7 @@ def set_app_audio_volume(process_name: str, percent: int) -> dict[str, Any]:
         for s in AudioUtilities.GetAllSessions():
             if s.Process and s.Process.name().lower() == target:
                 try:
+                    _AUDIO_STA.check_active()
                     s.SimpleAudioVolume.SetMasterVolume(clamped / 100.0, None)
                     updated += 1
                 except Exception:
@@ -532,6 +537,7 @@ def set_app_audio_mute(process_name: str, muted: bool) -> dict[str, Any]:
         for s in AudioUtilities.GetAllSessions():
             if s.Process and s.Process.name().lower() == target:
                 try:
+                    _AUDIO_STA.check_active()
                     s.SimpleAudioVolume.SetMute(1 if muted else 0, None)
                     updated += 1
                 except Exception:

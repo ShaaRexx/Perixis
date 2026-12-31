@@ -13,8 +13,8 @@ from typing import Any
 import hid
 
 from core.audio_manager import AudioManager
-from core.device_base import BaseDevice, DeviceInfo
-from devices.generic_keyboard import WinKeyBlocker, send_media_key
+from core.device_base import BaseDevice, DeviceInfo, device_operation
+from devices.generic_keyboard import GLOBAL_WIN_BLOCKER, send_media_key
 from devices.wraith_w1 import (
     _get_windows_mouse_settings,
     _set_windows_enhance_precision,
@@ -127,8 +127,8 @@ class GenericUSBDevice(BaseDevice):
         self.vendor_id = vendor_id
         self.product_id = product_id
         self.protocol = protocol
-        self.audio = AudioManager(name) if category == "headset" else None
-        self.win_blocker = WinKeyBlocker() if category == "keyboard" else None
+        self.audio = AudioManager(name.removeprefix("Logitech ").removesuffix(" Wireless")) if category == "headset" else None
+        self.win_blocker = GLOBAL_WIN_BLOCKER if category == "keyboard" else None
 
     def get_info(self) -> DeviceInfo:
         caps = ["generic"]
@@ -150,8 +150,10 @@ class GenericUSBDevice(BaseDevice):
             extra={"protocol": self.protocol, "manual": True},
         )
 
+    @device_operation
     def get_state(self) -> dict[str, Any]:
         base: dict[str, Any] = {
+            "capabilities": self.get_info().capabilities,
             "id": self.device_id,
             "name": self.name,
             "brand": self.brand,
@@ -169,20 +171,27 @@ class GenericUSBDevice(BaseDevice):
             base["win_key_lock"] = self.win_blocker.enabled
         return base
 
+    @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
+        if not self.supports("pointer_speed"):
+            return {"ok": False, "error": "UNSUPPORTED"}
         return {"ok": True, "pointer_speed": _set_windows_pointer_speed(speed)}
 
+    @device_operation
     def set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
+        if not self.supports("enhance_precision"):
+            return {"ok": False, "error": "UNSUPPORTED"}
         return {"ok": True, "enhance_precision": _set_windows_enhance_precision(enabled)}
 
+    @device_operation
     def set_win_key_lock(self, enabled: bool) -> dict[str, Any]:
         if not self.win_blocker:
             return {"ok": False}
-        return {"ok": True, "win_key_lock": self.win_blocker.set_enabled(enabled)}
+        actual = self.win_blocker.set_enabled(enabled)
+        return {"ok": actual == bool(enabled), "win_key_lock": actual}
 
+    @device_operation
     def trigger_media(self, action: str) -> dict[str, Any]:
+        if not self.supports("media_keys"):
+            return {"ok": False, "error": "UNSUPPORTED"}
         return {"ok": send_media_key(action), "action": action}
-
-    def close(self) -> None:
-        if self.win_blocker:
-            self.win_blocker.close()

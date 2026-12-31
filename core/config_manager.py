@@ -5,6 +5,9 @@ import copy
 import ctypes
 import json
 import os
+import re
+import tempfile
+import uuid
 import sys
 import threading
 import winreg
@@ -248,10 +251,18 @@ class ConfigManager:
 
     def save(self) -> None:
         with self._lock:
-            self.path.write_text(
-                json.dumps(self.data, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            tmp = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=self.path.parent, mode="w", encoding="utf-8",
+                                                 prefix=self.path.name + ".", delete=False) as stream:
+                    tmp = Path(stream.name)
+                    json.dump(self.data, stream, indent=2, ensure_ascii=False)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(tmp, self.path)
+            finally:
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
 
     def get_all(self) -> dict[str, Any]:
         with self._lock:
@@ -315,6 +326,49 @@ class ConfigManager:
             if p.get("id") == profile_id:
                 return p
         return None
+
+    def import_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Validate a profile export before assigning a new identity or saving."""
+        def require(valid):
+            if not valid:
+                raise ValueError("Geçersiz profil JSON formatı")
+
+        def text(value, limit):
+            return isinstance(value, str) and len(value) <= limit and value.isprintable()
+
+        def bounded(value, lo, hi):
+            return type(value) is int and lo <= value <= hi
+
+        template = DEFAULT_PROFILES[0]
+        require(isinstance(data, dict) and data.keys() <= template.keys())
+        require(text(data.get("name"), 100) and data["name"].strip())
+        require(text(data.get("icon", ""), 32) and text(data.get("id", ""), 128))
+        require(type(data.get("builtin", False)) is bool)
+        triggers = data.get("exe_triggers", [])
+        require(isinstance(triggers, list) and len(triggers) <= 64)
+        for exe in triggers:
+            require(text(exe, 255) and re.fullmatch(r'(?i)[^\\/:*?"<>|]+\.exe', exe))
+        for key in ("g733", "w1", "keyboard"):
+            group = data.get(key, {})
+            require(isinstance(group, dict) and group.keys() <= template[key].keys())
+        g = data.get("g733", {})
+        require(g.get("rgb_mode", "fixed") in ("fixed", "cycle", "off", "breathing"))
+        for key in ("color_top", "color_bottom"):
+            value = g.get(key, "#000000")
+            require(isinstance(value, str) and re.fullmatch("#[0-9a-fA-F]{6}", value))
+        require(bounded(g.get("brightness", 100), 0, 100))
+        require(bounded(g.get("sidetone", 0), 0, 100))
+        require(bounded(g.get("speed", 2000), 500, 10000))
+        eq = g.get("eq", [0] * 10)
+        require(isinstance(eq, list) and len(eq) == 10 and all(bounded(v, -12, 12) for v in eq))
+        w = data.get("w1", {})
+        hz = w.get("polling_hz")
+        require(hz is None or (type(hz) is int and hz in (125, 250, 500, 1000, 2000, 4000, 8000)))
+        require(w.get("dpi_slot") is None or bounded(w["dpi_slot"], 0, 3))
+        require(type(data.get("keyboard", {}).get("win_key_lock", False)) is bool)
+        profile = copy.deepcopy(data)
+        profile.update(id=f"imported-{uuid.uuid4().hex}", builtin=False, name=data["name"].strip())
+        return self.upsert_profile(profile)
 
     def upsert_profile(self, profile: dict[str, Any]) -> dict[str, Any]:
         with self._lock:

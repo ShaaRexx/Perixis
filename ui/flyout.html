@@ -132,6 +132,15 @@
   </div>
 
   <script>
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     let micMuted = false;
     let winLocked = false;
     let lang = "tr";
@@ -165,8 +174,8 @@
               : (d.stats && d.stats[0] ? d.stats[0].value : (isEn ? "Connected" : "Bağlı"));
             return `
               <div class="fly-bat-card">
-                <span class="fly-bat-name">${d.name}</span>
-                <span class="fly-bat-val">${val}</span>
+                <span class="fly-bat-name">${escapeHtml(d.name)}</span>
+                <span class="fly-bat-val">${escapeHtml(val)}</span>
               </div>
             `;
           }).join("");
@@ -198,7 +207,7 @@
         const profEl = document.getElementById("fly-profiles");
         const activeId = ov.active_profile_id || "default";
         profEl.innerHTML = (ov.profiles || []).slice(0, 4).map((p) => `
-          <button class="pill fly-p-btn ${p.id === activeId ? "active" : ""}" data-id="${p.id}">${profName(p)}</button>
+          <button class="pill fly-p-btn ${p.id === activeId ? "active" : ""}" data-id="${escapeHtml(p.id)}">${escapeHtml(profName(p))}</button>
         `).join("");
 
         profEl.querySelectorAll(".fly-p-btn").forEach((b) => {

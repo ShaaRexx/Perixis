@@ -15,7 +15,7 @@ from typing import Any
 import hid
 
 from core.audio_manager import AudioManager
-from core.device_base import BaseDevice, DeviceInfo
+from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, drain_reports, require_write
 
 LOGITECH_VID = 0x046D
 G733_PIDS = (0x0AB5, 0x0AFE, 0x0B1F)
@@ -66,6 +66,8 @@ class LogitechG733(BaseDevice):
     """HID++ 2.0 controller for Logitech G733 LIGHTSPEED Wireless Headset."""
 
     def __init__(self, hid_path: bytes, product_id: int = 0x0AB5):
+        if product_id not in G733_PIDS:
+            raise ValueError("G733_PID")
         self.hid_path = hid_path
         self.product_id = product_id
         self._lock = threading.Lock()
@@ -90,12 +92,7 @@ class LogitechG733(BaseDevice):
 
     def close(self) -> None:
         with self._lock:
-            if self._dev is not None:
-                try:
-                    self._dev.close()
-                except Exception:
-                    pass
-                self._dev = None
+            self._close_hid_locked()
 
     def _hidpp_request(
         self,
@@ -110,15 +107,19 @@ class LogitechG733(BaseDevice):
         packet = [0x11, 0xFF, feature_idx & 0xFF, func_sw] + list(params)
         packet = (packet + [0x00] * 20)[:20]
 
+        try:
+            return self._exchange(packet, timeout_ms)
+        except (OSError, ValueError):
+            self.close()
+            return None
+
+    def _exchange(self, packet, timeout_ms):
         with self._lock:
             dev = self._ensure_open()
             # Drain any stale input reports
-            dev.set_nonblocking(True)
-            while dev.read(64):
-                pass
-            dev.set_nonblocking(False)
+            drain_reports(dev, 64)
 
-            dev.write(packet)
+            require_write(dev.write(packet), len(packet))
 
             # Wait for matching response (up to 6 reads in case of unrelated notifications)
             for _ in range(6):
@@ -128,7 +129,7 @@ class LogitechG733(BaseDevice):
                 # HID++ error frame: [0x11, 0xFF, 0xFF, feature_idx, func_sw, error_code, ...]
                 if len(resp) >= 6 and resp[0] == 0x11 and resp[2] == 0xFF:
                     return None
-                if len(resp) >= 4 and resp[0] == 0x11 and resp[2] == (feature_idx & 0xFF):
+                if len(resp) >= 4 and resp[0] == 0x11 and resp[1:4] == packet[1:4]:
                     return list(resp)
             return None
 
@@ -143,6 +144,7 @@ class LogitechG733(BaseDevice):
             return resp[4]
         return None
 
+    @device_read
     def discover_features(self) -> list[dict[str, Any]]:
         """Enumerate all HID++ 2.0 features advertised by the headset."""
         fset_idx = self.get_feature_index(FEAT_FEATURE_SET)
@@ -161,6 +163,7 @@ class LogitechG733(BaseDevice):
                 features.append({"index": idx, "feature_id": f"0x{fid:04X}", "type": ftype})
         return features
 
+    @device_operation
     def get_battery(self) -> dict[str, Any]:
         """Read battery percentage, millivolts, and charging state."""
         # Try ADC Measurement (0x1F20) — standard on G733
@@ -196,6 +199,7 @@ class LogitechG733(BaseDevice):
 
         return {"available": False, "percent": None, "charging": False}
 
+    @device_read
     def get_sidetone(self) -> int | None:
         st_idx = self.get_feature_index(FEAT_SIDETONE)
         if st_idx is None:
@@ -206,6 +210,7 @@ class LogitechG733(BaseDevice):
             return resp[4]
         return None
 
+    @device_operation
     def set_sidetone(self, level: int) -> dict[str, Any]:
         """Set sidetone level from 0 to 100."""
         clamped = max(0, min(100, int(level)))
@@ -213,9 +218,12 @@ class LogitechG733(BaseDevice):
         if st_idx is None:
             return {"ok": False, "error": "Sidetone feature not found (is headset powered on?)"}
         resp = self._hidpp_request(st_idx, 0x01, [clamped])
+        if not resp:
+            return {"ok": False, "error": "HID_WRITE_FAILED"}
         self._last_sidetone = clamped
-        return {"ok": resp is not None, "sidetone": clamped}
+        return {"ok": bool(resp), "sidetone": clamped}
 
+    @device_operation
     def set_rgb_zone(
         self,
         zone: int,
@@ -261,22 +269,25 @@ class LogitechG733(BaseDevice):
 
         # Some G733 firmwares use func 0x03 (setZoneEffect) on 0x8070
         resp = self._hidpp_request(led_idx, 0x03, params)
+        if not resp:
+            return {"ok": False, "error": "HID_WRITE_FAILED"}
         self._last_rgb[zone] = {
             "mode": mode,
             "color": f"#{hex_clean}",
             "brightness": bright,
             "speed": speed,
         }
-        return {"ok": resp is not None, "zone": zone, **self._last_rgb[zone]}
+        return {"ok": bool(resp), "zone": zone, **self._last_rgb[zone]}
 
+    @device_operation
     def get_eq_info(self) -> dict[str, Any]:
         """Query hardware equalizer capabilities & current band gains (feature 0x8310)."""
         eq_idx = self.get_feature_index(FEAT_EQUALIZER)
         if eq_idx is None:
-            return {"available": False, "bands": []}
+            return {"available": False, "bands": [], "ok": False, "error": "HID_READ_FAILED"}
         info = self._hidpp_request(eq_idx, 0x00)
         if not info or len(info) < 6:
-            return {"available": False, "bands": []}
+            return {"available": False, "bands": [], "ok": False, "error": "HID_READ_FAILED"}
         num_bands = info[4]
         gain_range = info[5]  # typically 12 (+/-12 dB)
         # Read current band values (func 0x02: getEqParams)
@@ -287,7 +298,7 @@ class LogitechG733(BaseDevice):
                 # Signed 8-bit integer
                 gains.append(b - 256 if b > 127 else b)
         else:
-            gains = [0] * num_bands
+            return {"available": False, "bands": [], "ok": False, "error": "HID_READ_FAILED"}
         return {
             "available": True,
             "num_bands": num_bands,
@@ -295,37 +306,41 @@ class LogitechG733(BaseDevice):
             "gains": gains,
         }
 
+    @device_operation
     def set_eq_bands(self, gains: list[int], save_to_ram: bool = True) -> dict[str, Any]:
         """Write hardware equalizer band gains (feature 0x8310, func 0x03)."""
         eq_idx = self.get_feature_index(FEAT_EQUALIZER)
         if eq_idx is None:
             return {"ok": False, "error": "Equalizer feature (0x8310) not found"}
+        if len(gains) != 10:
+            return {"ok": False, "error": "INVALID_EQ"}
         clamped = [max(-12, min(12, int(g))) for g in gains[:10]]
         encoded = [g & 0xFF for g in clamped]
         # func 0x03: [flags (0x01=RAM, 0x03=RAM+EEPROM), band0, band1, ...]
         flags = 0x01 if save_to_ram else 0x03
         resp = self._hidpp_request(eq_idx, 0x03, [flags] + encoded)
-        return {"ok": resp is not None, "gains": clamped}
+        return {"ok": bool(resp), "gains": clamped}
 
+    @device_operation
     def apply_saved_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
         """Re-apply saved RGB (both zones), sidetone, and 10-band EQ to the headset."""
-        results: dict[str, Any] = {"ok": True}
+        results = []
         rgb_cfg = cfg.get("rgb", {})
         for zone in (1, 0):
             z = rgb_cfg.get(str(zone)) or rgb_cfg.get(zone)
             if isinstance(z, dict):
-                self.set_rgb_zone(
+                results.append(self.set_rgb_zone(
                     zone=zone,
                     mode=z.get("mode", "fixed"),
                     color_hex=z.get("color", "#00e5ff"),
                     brightness=int(z.get("brightness", 100)),
                     speed_ms=int(z.get("speed", 2000)),
-                )
+                ))
         if "sidetone" in cfg:
-            self.set_sidetone(int(cfg["sidetone"]))
+            results.append(self.set_sidetone(int(cfg["sidetone"])))
         if isinstance(cfg.get("eq"), list) and len(cfg["eq"]) == 10:
-            self.set_eq_bands(cfg["eq"])
-        return results
+            results.append(self.set_eq_bands(cfg["eq"]))
+        return next((r for r in results if not r["ok"]), {"ok": True})
 
     def get_info(self) -> DeviceInfo:
         return DeviceInfo(
@@ -339,24 +354,36 @@ class LogitechG733(BaseDevice):
             capabilities=["battery", "rgb", "sidetone", "audio", "eq"],
         )
 
+    @device_operation
     def get_state(self) -> dict[str, Any]:
         battery = self.get_battery()
         sidetone = self.get_sidetone()
         audio = self.audio.get_audio_state()
         eq = self.get_eq_info()
+        caps = self.get_info().capabilities
+        if isinstance(sidetone, dict):
+            caps.remove("sidetone")
+        if not eq.get("available") or len(eq.get("gains", [])) != 10:
+            caps.remove("eq")
+        if self.get_feature_index(FEAT_COLOR_LED_EFFECTS) is None:
+            caps.remove("rgb")
         return {
+            **({"ok": False, "error": "HID_READ_FAILED"} if len(caps) < 5 else {}),
+            "capabilities": caps,
             "id": "logitech-g733",
             "power_on": bool(battery.get("available")),
             "battery": battery,
-            "sidetone": sidetone if sidetone is not None else self._last_sidetone,
-            "rgb": self._last_rgb,
+            "sidetone": sidetone if isinstance(sidetone, int) else self._last_sidetone,
+            "rgb": {zone: dict(value) for zone, value in self._last_rgb.items()},
             "audio": audio,
             "eq": eq,
         }
 
     @classmethod
-    def detect(cls) -> LogitechG733 | None:
-        for d in hid.enumerate(LOGITECH_VID):
+    def detect(cls, interfaces=None) -> LogitechG733 | None:
+        for d in (hid.enumerate(LOGITECH_VID) if interfaces is None else interfaces):
+            if d["vendor_id"] != LOGITECH_VID:
+                continue
             if (
                 d["product_id"] in G733_PIDS
                 and d["usage_page"] == HIDPP_USAGE_PAGE

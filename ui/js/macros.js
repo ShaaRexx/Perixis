@@ -61,20 +61,27 @@ function _eventToKeyCombo(ev) {
 
 let _activeMacroRecorderCleanup = null;
 
+function stopMacroRecording() {
+  _activeMacroRecorderCleanup?.();
+  _activeMacroRecorderCleanup = null;
+}
+
+window.addEventListener("pagehide", stopMacroRecording);
+window.addEventListener("blur", stopMacroRecording);
+window.addEventListener("close", stopMacroRecording, true);
+
 async function mountMouseMacroStudio(containerId) {
   const root = document.getElementById(containerId);
   if (!root) return;
 
-  if (_activeMacroRecorderCleanup) {
-    _activeMacroRecorderCleanup();
-    _activeMacroRecorderCleanup = null;
-  }
+  stopMacroRecording();
 
   let macros = [];
   try {
     macros = await window.pywebview.api.get_macros();
   } catch (_) {}
 
+  if (root.isConnected === false) return;
   let draftSteps = [
     { type: "click", value: "left" },
     { type: "delay", value: 45 },
@@ -83,16 +90,12 @@ async function mountMouseMacroStudio(containerId) {
   let isRecording = false;
   let lastRecordTs = 0;
 
-  function stopRecording() {
-    if (_activeMacroRecorderCleanup) {
-      _activeMacroRecorderCleanup();
-      _activeMacroRecorderCleanup = null;
-    }
-    isRecording = false;
-  }
+  const stopRecording = stopMacroRecording;
 
   function render() {
     const isEn = window.currentLang === "en";
+    const fields = ["name", "trigger", "repeat", "key-inp", "block"];
+    const draft = fields.map(key => root.querySelector(`#${containerId}-${key}`));
     root.innerHTML = `
       <div class="card">
         <div class="card-header">
@@ -110,8 +113,8 @@ async function mountMouseMacroStudio(containerId) {
                 <div style="min-width: 0; flex: 1;">
                   <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                     <strong style="font-size: 13px;">${escapeHtml(m.name)}</strong>
-                    <span class="badge">${MACRO_TRIGGER_LABELS[m.trigger] || m.trigger}</span>
-                    ${m.repeat > 1 ? `<span class="badge">${m.repeat}x</span>` : ""}
+                    <span class="badge">${escapeHtml(MACRO_TRIGGER_LABELS[m.trigger] || m.trigger)}</span>
+                    ${m.repeat > 1 ? `<span class="badge">${escapeHtml(m.repeat)}x</span>` : ""}
                   </div>
                   <div class="muted" style="font-size: 11.5px; margin-top: 3px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                     ${escapeHtml(formatMacroSteps(m.steps))}
@@ -120,7 +123,7 @@ async function mountMouseMacroStudio(containerId) {
                 <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
                   <button class="btn-ghost mc-test-btn" data-id="${escapeHtml(m.id)}" style="padding: 4px 9px;">Test</button>
                   <button class="btn-ghost mc-del-btn" data-id="${escapeHtml(m.id)}" style="padding: 4px 9px;">${isEn ? "Delete" : "Sil"}</button>
-                  ${renderToggle(`mc-tog-${escapeHtml(m.id)}`, Boolean(m.enabled))}
+                  ${renderToggle(`mc-tog-${m.id}`, Boolean(m.enabled))}
                 </div>
               </div>
             `).join("")}
@@ -157,6 +160,10 @@ async function mountMouseMacroStudio(containerId) {
             </div>
           </div>
 
+          <label class="control-label">
+            <span>${t("macro_block_original")}</span>
+            <input type="checkbox" id="${containerId}-block" checked />
+          </label>
           <div class="sub-box" style="gap: 8px; border-color: ${isRecording ? "var(--danger)" : "var(--border)"};">
             <div class="control-label">
               <span>${isEn ? "Steps" : "Adımlar"} ${isRecording ? `<strong style="color: var(--danger);">● ${isEn ? "Recording... (ESC to stop)" : "Kaydediliyor... (Durdurmak için ESC)"}</strong>` : ""}</span>
@@ -183,6 +190,13 @@ async function mountMouseMacroStudio(containerId) {
         </div>
       </div>
     `;
+
+    fields.forEach((key, i) => {
+      if (!draft[i]) return;
+      const input = document.getElementById(`${containerId}-${key}`);
+      if (key === "block") input.checked = draft[i].checked;
+      else input.value = draft[i].value;
+    });
 
     const updateStepsLabel = () => {
       const el = document.getElementById(`${containerId}-steps-view`);
@@ -239,7 +253,6 @@ async function mountMouseMacroStudio(containerId) {
     document.getElementById(`${containerId}-record`).onclick = () => {
       if (isRecording) {
         stopRecording();
-        render();
         showToast(isEn ? "Recording stopped" : "Kayıt durduruldu");
         return;
       }
@@ -252,7 +265,6 @@ async function mountMouseMacroStudio(containerId) {
         ev.stopPropagation();
         if (ev.key === "Escape") {
           stopRecording();
-          render();
           showToast(isEn ? "Recording stopped" : "Kayıt durduruldu");
           return;
         }
@@ -269,7 +281,16 @@ async function mountMouseMacroStudio(containerId) {
       };
 
       window.addEventListener("keydown", onKeyDown, true);
-      _activeMacroRecorderCleanup = () => window.removeEventListener("keydown", onKeyDown, true);
+      const observer = typeof MutationObserver === "function" ? new MutationObserver(() => {
+        if (!root.isConnected || !document.getElementById(`${containerId}-record`)) stopRecording();
+      }) : null;
+      observer?.observe(document.body, { childList: true, subtree: true });
+      _activeMacroRecorderCleanup = () => {
+        window.removeEventListener("keydown", onKeyDown, true);
+        observer?.disconnect();
+        isRecording = false;
+        if (root.isConnected) render();
+      };
       render();
       showToast(isEn ? "Press keys to record (ESC to stop)" : "Tuşlara bas — durdurmak için ESC");
     };
@@ -300,16 +321,16 @@ async function mountMouseMacroStudio(containerId) {
     };
 
     document.getElementById(`${containerId}-save`).onclick = async () => {
-      stopRecording();
       const name = document.getElementById(`${containerId}-name`).value.trim();
       const trigger = document.getElementById(`${containerId}-trigger`).value;
       const repeat = Number(document.getElementById(`${containerId}-repeat`).value);
+      stopRecording();
       const res = await window.pywebview.api.save_macro({
         name,
         trigger,
         repeat,
         enabled: true,
-        block_original: true,
+        block_original: document.getElementById(`${containerId}-block`).checked,
         steps: draftSteps,
       });
       if (res.ok) {

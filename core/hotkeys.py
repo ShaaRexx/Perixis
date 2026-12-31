@@ -85,35 +85,57 @@ class GlobalHotkeyManager:
         self.get_bindings = get_bindings
         self._thread: threading.Thread | None = None
         self._thread_id: int | None = None
+        self.errors = {}
+        self._ready = threading.Event()
+        self._reload_lock = threading.Lock()
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        self._ready.clear()
         self._thread = threading.Thread(target=self._loop, name="PerixisHotkeys", daemon=True)
         self._thread.start()
 
-    def reload(self) -> None:
-        """Ask the hotkey message-loop thread to unregister old bindings and apply new ones."""
-        if self._thread_id:
-            user32.PostThreadMessageW(self._thread_id, WM_RELOAD_HOTKEYS, 0, 0)
+        self._ready.wait(timeout=1.0)
+
+    def reload(self) -> dict:
+        # RegisterHotKey and UnregisterHotKey must run on the same message thread.
+        with self._reload_lock:
+            if not self._thread_id:
+                return {"system": "HOTKEY_THREAD_STOPPED"}
+            self._ready.clear()
+            if not user32.PostThreadMessageW(self._thread_id, WM_RELOAD_HOTKEYS, 0, 0):
+                return {"system": "HOTKEY_POST_FAILED"}
+            if not self._ready.wait(timeout=1.0):
+                return {"system": "HOTKEY_TIMEOUT"}
+            return dict(self.errors)
 
     def stop(self) -> None:
         if self._thread_id:
             user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=1.0)
 
     def _register_all(self) -> tuple[list[int], dict[int, str]]:
         registered: list[int] = []
         action_by_id: dict[int, str] = {}
+        self.errors = {}
+        if not self.is_enabled():
+            return registered, action_by_id
         for idx, item in enumerate(self.get_bindings(), start=1):
             if item.get("enabled") is False:
                 continue
             parsed = parse_combo(str(item.get("combo", "")))
             if not parsed:
+                self.errors[item["action"]] = "INVALID_COMBO"
                 continue
             mods, vk = parsed
             if user32.RegisterHotKey(None, idx, mods, vk):
                 registered.append(idx)
                 action_by_id[idx] = str(item.get("action", ""))
+            else:
+                code = kernel32.GetLastError()
+                self.errors[item["action"]] = f"{item['combo']} (Win32 {code})"
         return registered, action_by_id
 
     def _unregister_all(self, registered: list[int]) -> None:
@@ -121,8 +143,10 @@ class GlobalHotkeyManager:
             user32.UnregisterHotKey(None, hk_id)
 
     def _loop(self) -> None:
+        user32.PeekMessageW(ctypes.byref(wintypes.MSG()), None, 0, 0, 0)
         self._thread_id = kernel32.GetCurrentThreadId()
         registered, action_by_id = self._register_all()
+        self._ready.set()
 
         msg = wintypes.MSG()
         try:
@@ -130,6 +154,7 @@ class GlobalHotkeyManager:
                 if msg.message == WM_RELOAD_HOTKEYS:
                     self._unregister_all(registered)
                     registered, action_by_id = self._register_all()
+                    self._ready.set()
                 elif msg.message == WM_HOTKEY and self.is_enabled():
                     action = action_by_id.get(int(msg.wParam))
                     if action:
@@ -139,3 +164,4 @@ class GlobalHotkeyManager:
                             print(f"[Hotkeys] Action '{action}' error: {exc}")
         finally:
             self._unregister_all(registered)
+            self._thread_id = None

@@ -136,9 +136,9 @@ async function openMixerView(silent = false) {
             <div class="mixer-ch-name" title="${escapeHtml(endpoints.default_output_name || t("mixer_master"))}">${t("mixer_master")}</div>
             <div class="mixer-ch-tag" title="${escapeHtml(endpoints.default_output_name || "")}">${escapeHtml(_shortAudioLabel(endpoints.default_output_name, t("mixer_speaker")))}</div>
           </div>
-          <div id="mx-master-out-val" class="mixer-ch-val">${outVol}%</div>
+          <div id="mx-master-out-val" class="mixer-ch-val">${escapeHtml(outVol)}%</div>
           <div class="mixer-fader-wrap">
-            <input id="mx-master-out" class="mixer-fader" type="range" min="0" max="100" value="${outVol}" />
+            <input id="mx-master-out" class="mixer-fader" type="range" min="0" max="100" value="${escapeHtml(outVol)}" />
           </div>
           <button id="mx-master-out-mute" class="mute-btn mixer-ch-mute ${outMuted ? "muted" : ""}">
             ${outMuted ? t("mixer_muted") : t("mixer_open")}
@@ -150,9 +150,9 @@ async function openMixerView(silent = false) {
             <div class="mixer-ch-name" title="${escapeHtml(endpoints.default_input_name || t("mixer_mic"))}">${t("mixer_mic")}</div>
             <div class="mixer-ch-tag" title="${escapeHtml(endpoints.default_input_name || "")}">${escapeHtml(_shortAudioLabel(endpoints.default_input_name, t("mixer_input")))}</div>
           </div>
-          <div id="mx-master-mic-val" class="mixer-ch-val">${micVol}%</div>
+          <div id="mx-master-mic-val" class="mixer-ch-val">${escapeHtml(micVol)}%</div>
           <div class="mixer-fader-wrap">
-            <input id="mx-master-mic" class="mixer-fader" type="range" min="0" max="100" value="${micVol}" />
+            <input id="mx-master-mic" class="mixer-fader" type="range" min="0" max="100" value="${escapeHtml(micVol)}" />
           </div>
           <button id="mx-master-mic-mute" class="mute-btn mixer-ch-mute ${micMuted ? "muted" : ""}">
             ${micMuted ? t("mixer_muted") : t("mixer_open")}
@@ -165,9 +165,9 @@ async function openMixerView(silent = false) {
               <div class="mixer-ch-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</div>
               <div class="mixer-ch-tag">${t("mixer_app")}</div>
             </div>
-            <div id="mx-app-val-${idx}" class="mixer-ch-val">${s.volume}%</div>
+            <div id="mx-app-val-${idx}" class="mixer-ch-val">${escapeHtml(s.volume)}%</div>
             <div class="mixer-fader-wrap">
-              <input class="mixer-fader mx-app-fader" data-proc="${escapeHtml(s.process)}" data-idx="${idx}" type="range" min="0" max="100" value="${s.volume}" />
+              <input class="mixer-fader mx-app-fader" data-proc="${escapeHtml(s.process)}" data-idx="${idx}" type="range" min="0" max="100" value="${escapeHtml(s.volume)}" />
             </div>
             <button class="mute-btn mixer-ch-mute mx-app-mute ${s.muted ? "muted" : ""}" data-proc="${escapeHtml(s.process)}" data-muted="${s.muted ? "1" : "0"}">
               ${s.muted ? t("mixer_muted") : t("mixer_open")}

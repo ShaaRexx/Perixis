@@ -6,18 +6,19 @@ Supports popular ASUS ROG & TUF mice via open-source ASUS HID protocol (libratba
   ROG Strix Impact II / III Wireless, ROG Omni Receiver (0x1ACE),
   ASUS TUF Gaming M3 / M3 Gen II / M4 Air / M4 Wireless
 - Live Battery % & Charging (cmd 0x12 0x07 on vendor page 0xFF01)
-- 4-Stage DPI Control + Polling Rate (125–8000 Hz) + Debounce + Angle Snapping + Sleep
+- Hardware writes disabled until per-model commands and acknowledgments are verified
 - Windows Pointer Speed & Enhance Pointer Precision
 - Strictly excludes internal ASUS laptop HIDI2C / N-Key / Aura controllers
 """
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo
+from core.device_base import BaseDevice, DeviceInfo, device_operation, drain_reports, require_write
 from devices.wraith_w1 import (
     _get_windows_mouse_settings,
     _set_windows_enhance_precision,
@@ -68,8 +69,6 @@ ASUS_MICE: dict[tuple[int, int], dict[str, str]] = {
     (ASUS_VID, 0x1910): {"id": "asus-tuf-m3", "name": "ASUS TUF Gaming M3", "brand": "ASUS TUF"},
 }
 
-ASUS_POLL_INDEX = {125: 0, 250: 1, 500: 2, 1000: 3, 2000: 4, 4000: 5, 8000: 6}
-
 
 class AsusRogMouse(BaseDevice):
     """Hardware HID controller for ASUS ROG & ASUS TUF gaming mice."""
@@ -79,17 +78,12 @@ class AsusRogMouse(BaseDevice):
         self.vendor_id = vendor_id
         self.product_id = product_id
         self.meta = meta
+        self._known = (vendor_id, product_id) in ASUS_MICE
         self._lock = threading.Lock()
         self._dev: hid.device | None = None
+        self._battery_ts = float("-inf")
+        self._dpi_ts = float("-inf")
         self._dpi_slots = [400, 800, 1600, 3200]
-        self._active_stage = 1
-        self._last_polling = 1000
-        self._lod_mm = 1
-        self._debounce_ms = 2
-        self._motion_sync = True
-        self._ripple = False
-        self._angle_snap = False
-        self._sleep_sec = 300
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -101,30 +95,34 @@ class AsusRogMouse(BaseDevice):
 
     def close(self) -> None:
         with self._lock:
-            if self._dev is not None:
-                try:
-                    self._dev.close()
-                except Exception:
-                    pass
-                self._dev = None
+            self._close_hid_locked()
 
     def _rog_xfer(self, payload: list[int], timeout_ms: int = 260) -> list[int] | None:
+        if not self._known or payload != [0x12, 0x07]:
+            return None
         pkt = ([0x00] + list(payload) + [0] * 64)[:65]
         with self._lock:
             try:
                 dev = self._ensure_open()
-                dev.set_nonblocking(True)
-                while dev.read(65):
-                    pass
-                dev.set_nonblocking(False)
-                dev.write(pkt)
+                drain_reports(dev, 65)
+                require_write(dev.write(pkt), len(pkt))
                 resp = dev.read(65, timeout_ms=timeout_ms)
                 return list(resp) if resp else None
             except Exception:
-                self._dev = None
+                self._close_hid_locked()
                 return None
 
+    @device_operation
     def get_battery(self) -> dict[str, Any]:
+        if time.monotonic() - self._battery_ts < 10:
+            return dict(self._last_battery)
+        battery = self._read_battery()
+        if battery["available"]:
+            self._last_battery = battery
+            self._battery_ts = time.monotonic()
+        return dict(battery)
+
+    def _read_battery(self) -> dict[str, Any]:
         """Query ASUS ROG wireless mouse battery (cmd 0x12 0x07)."""
         resp = self._rog_xfer([0x12, 0x07])
         if resp and len(resp) >= 5 and resp[0] == 0x12 and resp[1] == 0x07:
@@ -134,68 +132,62 @@ class AsusRogMouse(BaseDevice):
                 return {"available": True, "percent": pct, "charging": charging}
         return {"available": False, "percent": None, "charging": False}
 
+    # Neither the polling/slot selector nor flash acknowledgments are verified.
+    hw_write_verified = False
+
+    def read_dpi_slots(self) -> list[dict[str, int]]:
+        # Compatibility layout only. No verified DPI read exists for this adapter.
+        if time.monotonic() - self._dpi_ts >= 12:
+            self._dpi_slots = [400, 800, 1600, 3200]
+            self._dpi_ts = time.monotonic()
+        return [{"slot": i, "dpi": value} for i, value in enumerate(self._dpi_slots)]
+
+    @device_operation
     def set_dpi_slot(self, stage: int, dpi: int) -> dict[str, Any]:
-        s = max(0, min(3, int(stage)))
-        val = max(100, min(36000, int(dpi)))
-        val = round(val / 50) * 50
-        self._dpi_slots[s] = val
-        # ASUS ROG DPI write: 0x51 0x31 <slot> 0x00 <dpi_lo> <dpi_hi>
-        raw = max(1, (val - 50) // 50)
-        self._rog_xfer([0x51, 0x31, s, 0x00, raw & 0xFF, (raw >> 8) & 0xFF])
-        self._rog_xfer([0x50, 0x03])  # save to onboard flash
-        return {"ok": True, "stage": s, "dpi": val, "dpi_slots": list(self._dpi_slots)}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def switch_dpi_slot(self, stage: int) -> dict[str, Any]:
-        s = max(0, min(3, int(stage)))
-        self._active_stage = s
-        self._rog_xfer([0x51, 0x31, 0x04, 0x00, s])
-        return {"ok": True, "active_dpi_slot": s, "dpi": self._dpi_slots[s]}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_dpi(self, dpi: int) -> dict[str, Any]:
-        return self.set_dpi_slot(self._active_stage, dpi)
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_polling_rate(self, hz: int) -> dict[str, Any]:
-        idx = ASUS_POLL_INDEX.get(int(hz))
-        if idx is None:
-            return {"ok": False, "error": f"Desteklenmeyen polling rate: {hz}"}
-        self._last_polling = int(hz)
-        self._rog_xfer([0x51, 0x31, 0x04, 0x00, idx])
-        self._rog_xfer([0x50, 0x03])
-        return {"ok": True, "polling_hz": self._last_polling}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_lod(self, lod_mm: float) -> dict[str, Any]:
-        self._lod_mm = 2 if float(lod_mm) >= 2 else 1
-        self._rog_xfer([0x51, 0x35, 0x00, 0x00, self._lod_mm])
-        return {"ok": True, "lod_mm": self._lod_mm}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_debounce(self, ms: int) -> dict[str, Any]:
-        self._debounce_ms = max(0, min(20, int(ms)))
-        self._rog_xfer([0x51, 0x31, 0x05, 0x00, self._debounce_ms])
-        return {"ok": True, "debounce_ms": self._debounce_ms}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_motion_sync(self, enabled: bool) -> dict[str, Any]:
-        self._motion_sync = bool(enabled)
-        return {"ok": True, "motion_sync": self._motion_sync}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_ripple(self, enabled: bool) -> dict[str, Any]:
-        self._ripple = bool(enabled)
-        return {"ok": True, "ripple": self._ripple}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_angle_snap(self, enabled: bool) -> dict[str, Any]:
-        self._angle_snap = bool(enabled)
-        self._rog_xfer([0x51, 0x31, 0x06, 0x00, 1 if self._angle_snap else 0])
-        return {"ok": True, "angle_snap": self._angle_snap}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_sleep_timer(self, seconds: int) -> dict[str, Any]:
-        self._sleep_sec = max(30, min(900, int(seconds)))
-        mins = max(1, min(15, round(self._sleep_sec / 60)))
-        self._rog_xfer([0x51, 0x37, 0x00, 0x00, mins])
-        return {"ok": True, "sleep_timer_s": self._sleep_sec}
+        return {"ok": False, "error": "HID_UNVERIFIED"}
 
+    @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
         _set_windows_pointer_speed(speed)
         return {"ok": True, **_get_windows_mouse_settings()}
 
+    @device_operation
     def set_enhance_precision(self, enhance: bool) -> dict[str, Any]:
         _set_windows_enhance_precision(enhance)
         return {"ok": True, **_get_windows_mouse_settings()}
@@ -209,38 +201,34 @@ class AsusRogMouse(BaseDevice):
             vendor_id=self.vendor_id,
             product_id=self.product_id,
             connected=True,
-            capabilities=["battery", "dpi", "polling_rate", "lod", "motion_sync", "debounce", "sleep", "pointer_speed"],
-            extra={"family": "compx_mouse"},
+            capabilities=["pointer_speed", "enhance_precision"] + (["battery"] if self._known else []),
+            extra={"hw_write_verified": self.hw_write_verified, "family": "asus_rog_mouse"},
         )
 
+    @device_operation
     def get_state(self) -> dict[str, Any]:
         win_cfg = _get_windows_mouse_settings()
         return {
+            "capabilities": self.get_info().capabilities,
             "id": self.meta["id"],
             "name": self.meta["name"],
             "brand": self.meta["brand"],
-            "family": "compx_mouse",
+            "family": "asus_rog_mouse",
+            "hw_write_verified": self.hw_write_verified,
             "battery": self.get_battery(),
-            "dpi": self._dpi_slots[self._active_stage],
-            "active_dpi_slot": self._active_stage,
-            "dpi_slots": list(self._dpi_slots),
-            "polling_hz": self._last_polling,
-            "lod_mm": self._lod_mm,
-            "debounce_ms": self._debounce_ms,
-            "motion_sync": self._motion_sync,
-            "ripple": self._ripple,
-            "angle_snap": self._angle_snap,
-            "sleep_timer_s": self._sleep_sec,
+            "dpi": None,
+            "dpi_verified": False,
+            "dpi_slots": self.read_dpi_slots(),
             "pointer_speed": win_cfg["pointer_speed"],
             "enhance_precision": win_cfg["enhance_precision"],
         }
 
     @classmethod
-    def detect_all(cls) -> list[AsusRogMouse]:
+    def detect_all(cls, interfaces=None) -> list[AsusRogMouse]:
         found: list[AsusRogMouse] = []
         seen: set[tuple[int, int]] = set()
         by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
-        for d in hid.enumerate():
+        for d in (hid.enumerate() if interfaces is None else interfaces):
             if d["vendor_id"] == ASUS_VID:
                 by_pair.setdefault((d["vendor_id"], d["product_id"]), []).append(d)
 

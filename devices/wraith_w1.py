@@ -21,7 +21,7 @@ from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo
+from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, require_write
 
 PIXART_VID = 0x093A
 WRAITH_W1_PIDS = (0x522C, 0x622C)  # Wireless 8K dongle, Wired
@@ -45,9 +45,11 @@ SPIF_SENDCHANGE = 0x02
 def _get_windows_mouse_settings() -> dict[str, Any]:
     user32 = ctypes.windll.user32
     speed = ctypes.c_int(10)
-    user32.SystemParametersInfoW(SPI_GETMOUSESPEED, 0, ctypes.byref(speed), 0)
+    if not user32.SystemParametersInfoW(SPI_GETMOUSESPEED, 0, ctypes.byref(speed), 0):
+        raise OSError("SPI_FAILED")
     params = (ctypes.c_int * 3)()
-    user32.SystemParametersInfoW(SPI_GETMOUSE, 0, ctypes.byref(params), 0)
+    if not user32.SystemParametersInfoW(SPI_GETMOUSE, 0, ctypes.byref(params), 0):
+        raise OSError("SPI_FAILED")
     return {
         "pointer_speed": speed.value,
         "enhance_precision": bool(params[2]),
@@ -56,20 +58,23 @@ def _get_windows_mouse_settings() -> dict[str, Any]:
 
 def _set_windows_pointer_speed(speed: int) -> int:
     clamped = max(1, min(20, int(speed)))
-    ctypes.windll.user32.SystemParametersInfoW(
+    if not ctypes.windll.user32.SystemParametersInfoW(
         SPI_SETMOUSESPEED, 0, clamped, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
-    )
+    ):
+        raise OSError("SPI_FAILED")
     return clamped
 
 
 def _set_windows_enhance_precision(enabled: bool) -> bool:
     user32 = ctypes.windll.user32
     params = (ctypes.c_int * 3)()
-    user32.SystemParametersInfoW(SPI_GETMOUSE, 0, ctypes.byref(params), 0)
+    if not user32.SystemParametersInfoW(SPI_GETMOUSE, 0, ctypes.byref(params), 0):
+        raise OSError("SPI_FAILED")
     params[2] = 1 if enabled else 0
-    user32.SystemParametersInfoW(
+    if not user32.SystemParametersInfoW(
         SPI_SETMOUSE, 0, ctypes.byref(params), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
-    )
+    ):
+        raise OSError("SPI_FAILED")
     return bool(enabled)
 
 
@@ -98,7 +103,9 @@ class WraithW1(BaseDevice):
             "connection_mode": "8k" if product_id == 0x522C else "wired",
             "sensor": "PAW3950 30K",
         }
-        self._cached_state: dict[str, Any] | None = None
+        self._status_ts = float("-inf")
+        self._dpi_ts = float("-inf")
+        self._dpi_cache = []
         self._start_input_listener()
 
     def _start_input_listener(self) -> None:
@@ -156,6 +163,7 @@ class WraithW1(BaseDevice):
             "motion_sync": bool(data[6] & 1),
         }
         self._last_status = parsed
+        self._status_ts = time.monotonic()
         return parsed
 
     def _ensure_open(self) -> hid.device:
@@ -168,19 +176,22 @@ class WraithW1(BaseDevice):
 
     def close(self) -> None:
         self._stop_reader.set()
+        if self._reader_thread and self._reader_thread is not threading.current_thread():
+            self._reader_thread.join(timeout=0.6)
         with self._lock:
-            if self._dev is not None:
-                try:
-                    self._dev.close()
-                except Exception:
-                    pass
-                self._dev = None
-                self._initialized = False
+            self._close_hid_locked()
+            self._initialized = False
 
     def _send_cmd(self, payload8: list[int]) -> None:
         with self._lock:
             dev = self._ensure_open()
-            dev.send_feature_report([REPORT_ID] + payload8[:8])
+            packet = [REPORT_ID] + payload8[:8]
+            try:
+                require_write(dev.send_feature_report(packet), len(packet))
+            except Exception:
+                self._close_hid_locked()
+                self._initialized = False
+                raise
 
     def _query_cmd(self, payload8: list[int], retries: int = 2) -> list[int] | None:
         """Send an 8-byte feature report command and read back matching feature report."""
@@ -191,7 +202,8 @@ class WraithW1(BaseDevice):
                 for attempt in range(retries):
                     if attempt > 0:
                         time.sleep(0.02)
-                    dev.send_feature_report([REPORT_ID] + payload8[:8])
+                    packet = [REPORT_ID] + payload8[:8]
+                    require_write(dev.send_feature_report(packet), len(packet))
                     time.sleep(0.015)
                     resp = dev.get_feature_report(REPORT_ID, 9)
                     if resp and len(resp) >= 4:
@@ -199,7 +211,7 @@ class WraithW1(BaseDevice):
                             return list(resp)
             except Exception as exc:
                 print(f"[WraithW1] _query_cmd({cmd}) error: {exc}")
-                self._dev = None
+                self._close_hid_locked()
             return None
 
     def init_device(self) -> bool:
@@ -209,7 +221,8 @@ class WraithW1(BaseDevice):
         with self._lock:
             try:
                 dev = self._ensure_open()
-                dev.send_feature_report([REPORT_ID] + _pad8(143))
+                packet = [REPORT_ID] + _pad8(143)
+                require_write(dev.send_feature_report(packet), len(packet))
                 for _ in range(5):
                     time.sleep(0.03)
                     resp = dev.get_feature_report(REPORT_ID, 9)
@@ -235,8 +248,7 @@ class WraithW1(BaseDevice):
                         return True
             except Exception as exc:
                 print(f"[WraithW1] init_device error: {exc}")
-                self._dev = None
-        self._initialized = True
+                self._close_hid_locked()
         return False
 
     def prime_status(self) -> None:
@@ -248,11 +260,22 @@ class WraithW1(BaseDevice):
 
     def read_status_report(self) -> dict[str, Any]:
         """Return latest live status captured by the background input listener."""
-        if not self._last_status.get("battery_available"):
+        if time.monotonic() - self._status_ts >= 10 or not self._last_status.get("battery_available"):
             self.prime_status()
+        if time.monotonic() - self._status_ts >= 10:
+            return {"ok": False, "error": "HID_READ_FAILED"}
         return dict(self._last_status)
 
+    @device_operation
+    def get_battery(self):
+        status = self.read_status_report()
+        return {"available": bool(status.get("battery_available")), "percent": status.get("battery_percent"),
+                "charging": bool(status.get("charging"))}
+
+    @device_read
     def read_all_dpi(self) -> list[dict[str, Any]]:
+        if time.monotonic() - self._dpi_ts < 12:
+            return [dict(slot) for slot in self._dpi_cache]
         slots = []
         for slot in range(4):
             resp = self._query_cmd(_pad8(140, slot))
@@ -260,22 +283,27 @@ class WraithW1(BaseDevice):
                 step = resp[3] | (resp[4] << 8)
                 dpi = (step + 1) * 50
             else:
-                dpi = [400, 800, 1600, 3200][slot]
+                return []
             slots.append({"slot": slot, "dpi": dpi})
-        return slots
+        self._dpi_cache = slots
+        self._dpi_ts = time.monotonic()
+        return [dict(slot) for slot in slots]
 
+    @device_read
     def read_polling_rate(self) -> int | None:
         resp = self._query_cmd(_pad8(141, 0))
         if resp and len(resp) >= 3:
             return CODE_TO_POLLING.get(resp[2])
         return None
 
+    @device_read
     def read_sensor_setting(self, sub: int) -> int | None:
         resp = self._query_cmd(_pad8(138, sub))
         if resp and len(resp) >= 4:
             return resp[3]
         return None
 
+    @device_read
     def read_profile_setting(self, sub: int) -> int | None:
         resp = self._query_cmd(_pad8(137, sub))
         if resp and len(resp) >= 5:
@@ -285,6 +313,7 @@ class WraithW1(BaseDevice):
         return None
 
     # --- Hardware Write Commands ---
+    @device_operation
     def set_dpi(self, slot: int, dpi: int) -> dict[str, Any]:
         slot = max(0, min(3, int(slot)))
         max_dpi = int(self._device_hw.get("max_dpi", 30000))
@@ -292,20 +321,24 @@ class WraithW1(BaseDevice):
         step = (clamped // 50) - 1
         payload = [12, slot, step & 0xFF, (step >> 8) & 0xFF, 0, 0, 0, 0]
         self._send_cmd(payload)
+        self._dpi_ts = float("-inf")
         return {"ok": True, "slot": slot, "dpi": clamped}
 
+    @device_operation
     def switch_dpi_slot(self, slot: int) -> dict[str, Any]:
         slot = max(0, min(3, int(slot)))
         self._send_cmd(_pad8(11, 4, slot))
         return {"ok": True, "active_dpi_slot": slot}
 
+    @device_operation
     def set_polling_rate(self, hz: int) -> dict[str, Any]:
         hz = int(hz)
-        if hz not in POLLING_TO_CODE:
+        if hz not in self.polling_rates:
             return {"ok": False, "error": f"Geçersiz polling rate: {hz}"}
         self._send_cmd(_pad8(13, POLLING_TO_CODE[hz]))
         return {"ok": True, "polling_hz": hz}
 
+    @device_operation
     def set_lod(self, lod_mm: float) -> dict[str, Any]:
         lod_val = float(lod_mm)
         if lod_val not in LOD_TO_CODE:
@@ -313,35 +346,46 @@ class WraithW1(BaseDevice):
         self._send_cmd(_pad8(10, 1, LOD_TO_CODE[lod_val]))
         return {"ok": True, "lod_mm": lod_val}
 
+    @device_operation
     def set_ripple(self, enabled: bool) -> dict[str, Any]:
         self._send_cmd(_pad8(10, 2, 1 if enabled else 0))
         return {"ok": True, "ripple": bool(enabled)}
 
+    @device_operation
     def set_angle_snap(self, enabled: bool) -> dict[str, Any]:
         self._send_cmd(_pad8(10, 3, 1 if enabled else 0))
         return {"ok": True, "angle_snap": bool(enabled)}
 
+    @device_operation
     def set_motion_sync(self, enabled: bool) -> dict[str, Any]:
         self._send_cmd(_pad8(10, 4, 1 if enabled else 0))
         return {"ok": True, "motion_sync": bool(enabled)}
 
+    @device_operation
     def set_debounce(self, ms: int) -> dict[str, Any]:
         clamped = max(0, min(30, int(ms)))
         self._send_cmd(_pad8(9, 1, clamped))
         return {"ok": True, "debounce": clamped}
 
+    @device_operation
     def set_sleep_timer(self, seconds: int) -> dict[str, Any]:
         clamped = max(10, min(900, int(seconds)))
         self._send_cmd(_pad8(9, 3, clamped & 0xFF, (clamped >> 8) & 0xFF))
         return {"ok": True, "sleep_timer": clamped}
 
+    @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
         val = _set_windows_pointer_speed(speed)
         return {"ok": True, "pointer_speed": val}
 
+    @device_operation
     def set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
         val = _set_windows_enhance_precision(enabled)
         return {"ok": True, "enhance_precision": val}
+
+    @property
+    def polling_rates(self):
+        return sorted(hz for hz in POLLING_TO_CODE if hz <= 1000 or self._device_hw["is_8k"])
 
     def get_info(self) -> DeviceInfo:
         return DeviceInfo(
@@ -352,33 +396,31 @@ class WraithW1(BaseDevice):
             vendor_id=PIXART_VID,
             product_id=self.product_id,
             connected=True,
-            capabilities=["battery", "dpi", "polling_rate", "lod", "sensor", "debounce", "pointer_speed"],
+            capabilities=["battery", "dpi", "polling_rate", "lod", "dpi_slot", "debounce", "pointer_speed",
+                          "enhance_precision", "sleep", "motion_sync", "ripple", "angle_snap"],
             extra={"dongle": "PixArt 8K Wireless", "web_driver": "https://www.w1.software/"},
         )
 
+    @device_operation
     def get_state(self) -> dict[str, Any]:
-        try:
-            self.init_device()
-            dpi_slots = self.read_all_dpi()
-            polling_hz = self.read_polling_rate()
-            lod_code = self.read_sensor_setting(1)
-            ripple = self.read_sensor_setting(2)
-            angle_snap = self.read_sensor_setting(3)
-            motion_sync = self.read_sensor_setting(4)
-            debounce = self.read_profile_setting(1)
-            sleep_timer = self.read_profile_setting(3)
-            status = self.read_status_report()
-        except Exception as exc:
-            print(f"[WraithW1] get_state fallback: {exc}")
-            if self._cached_state is not None:
-                return self._cached_state
-            dpi_slots = [{"slot": i, "dpi": v} for i, v in enumerate([400, 800, 1600, 3200])]
-            polling_hz, lod_code, ripple, angle_snap, motion_sync, debounce, sleep_timer, status = (
-                1000, 0, 0, 0, 1, 2, 300, {}
-            )
+        if not self.init_device():
+            return {"ok": False, "error": "HID_READ_FAILED"}
+        dpi_slots = self.read_all_dpi()
+        polling_hz = self.read_polling_rate()
+        lod_code = self.read_sensor_setting(1)
+        ripple = self.read_sensor_setting(2)
+        angle_snap = self.read_sensor_setting(3)
+        motion_sync = self.read_sensor_setting(4)
+        debounce = self.read_profile_setting(1)
+        sleep_timer = self.read_profile_setting(3)
+        status = self.read_status_report()
+        for reading in (dpi_slots, polling_hz, lod_code, ripple, angle_snap, motion_sync, debounce, sleep_timer):
+            if isinstance(reading, dict):
+                return reading
 
         win_cfg = _get_windows_mouse_settings()
         result = {
+            "capabilities": self.get_info().capabilities,
             "id": "wraith-w1",
             "connected": True,
             "hw": self._device_hw,
@@ -399,12 +441,14 @@ class WraithW1(BaseDevice):
             "pointer_speed": win_cfg["pointer_speed"],
             "enhance_precision": win_cfg["enhance_precision"],
         }
-        self._cached_state = result
+        result["polling_rates"] = self.polling_rates
         return result
 
     @classmethod
-    def detect(cls) -> WraithW1 | None:
-        for d in hid.enumerate(PIXART_VID):
+    def detect(cls, interfaces=None) -> WraithW1 | None:
+        for d in (hid.enumerate(PIXART_VID) if interfaces is None else interfaces):
+            if d["vendor_id"] != PIXART_VID:
+                continue
             if d["product_id"] in WRAITH_W1_PIDS and d["usage_page"] == W1_USAGE_PAGE:
                 return cls(
                     hid_path=d["path"],

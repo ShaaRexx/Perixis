@@ -9,13 +9,13 @@ Supports:
 from __future__ import annotations
 
 import ctypes
-import threading
+import hashlib
 import time
 from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo
+from core.device_base import BaseDevice, DeviceInfo, device_operation, require_write
 
 GAMEPAD_MODELS: dict[tuple[int, int], dict[str, str]] = {
     (0x054C, 0x0CE6): {"id": "sony-dualsense", "name": "Sony DualSense (PS5)", "brand": "Sony", "kind": "dualsense"},
@@ -66,7 +66,14 @@ def _load_xinput():
     return None
 
 
-def _xinput_get_battery(slot: int = 0) -> dict[str, Any]:
+def _connected_slots():
+    xi = _load_xinput()
+    if not xi or not hasattr(xi, "XInputGetState"):
+        return []
+    return [slot for slot in range(4) if xi.XInputGetState(slot, ctypes.create_string_buffer(16)) == 0]
+
+
+def _xinput_get_battery(slot: int) -> dict[str, Any]:
     xi = _load_xinput()
     if xi is None or not hasattr(xi, "XInputGetBatteryInformation"):
         return {"available": False, "percent": None, "charging": False}
@@ -81,20 +88,21 @@ def _xinput_get_battery(slot: int = 0) -> dict[str, Any]:
     return {"available": False, "percent": None, "charging": info.BatteryType == 1}
 
 
-def _xinput_rumble_pulse(slot: int = 0, left: int = 38000, right: int = 38000, duration_s: float = 0.45) -> bool:
+def _xinput_rumble_pulse(slot: int, left: int = 38000, right: int = 38000, duration_s: float = 0.45) -> bool:
     xi = _load_xinput()
     if xi is None or not hasattr(xi, "XInputSetState"):
         return False
 
-    def _run():
-        vib = XINPUT_VIBRATION(left, right)
-        xi.XInputSetState(slot, ctypes.byref(vib))
+    if slot not in _connected_slots():
+        return False
+    vib = XINPUT_VIBRATION(left, right)
+    if xi.XInputSetState(slot, ctypes.byref(vib)) != 0:
+        return False
+    try:
         time.sleep(duration_s)
-        zero = XINPUT_VIBRATION(0, 0)
-        xi.XInputSetState(slot, ctypes.byref(zero))
-
-    threading.Thread(target=_run, daemon=True).start()
-    return True
+    finally:
+        stopped = xi.XInputSetState(slot, ctypes.byref(XINPUT_VIBRATION()))
+    return stopped == 0
 
 
 class UniversalGamepad(BaseDevice):
@@ -109,7 +117,7 @@ class UniversalGamepad(BaseDevice):
         vendor_id: int,
         product_id: int,
         hid_path: bytes | None = None,
-        xinput_slot: int = 0,
+        xinput_slot: int | None = None,
     ):
         self.device_id = device_id
         self.name = name
@@ -118,24 +126,25 @@ class UniversalGamepad(BaseDevice):
         self.vendor_id = vendor_id
         self.product_id = product_id
         self.hid_path = hid_path
-        self.xinput_slot = xinput_slot
+        self.xinput_slot = xinput_slot if xinput_slot in range(4) else None
+        self.usb_output = bool(hid_path) and kind in ("dualsense", "ds4")
         self._last_lightbar = "#38bdf8"
         self._trigger_mode = "off"
         self._player_leds = 1
 
+    @device_operation
     def set_lightbar(self, color_hex: str) -> dict[str, Any]:
         """Set RGB Lightbar color on Sony DualSense / DualShock 4 over USB HID."""
         hex_clean = (color_hex or "#38bdf8").lstrip("#")
         if len(hex_clean) != 6:
             hex_clean = "38bdf8"
         r, g, b = int(hex_clean[0:2], 16), int(hex_clean[2:4], 16), int(hex_clean[4:6], 16)
-        self._last_lightbar = f"#{hex_clean}"
 
-        if not self.hid_path or self.kind not in ("dualsense", "ds4"):
+        if not self.supports("lightbar"):
             return {"ok": False, "error": "Lightbar sadece DualSense / DualShock 4 destekler"}
 
+        dev = hid.device()
         try:
-            dev = hid.device()
             dev.open_path(self.hid_path)
             if self.kind == "dualsense":
                 # DualSense USB Output Report 0x02 (48 bytes): valid_flag1 bit 2 = lightbar
@@ -145,7 +154,7 @@ class UniversalGamepad(BaseDevice):
                 pkt[45] = r
                 pkt[46] = g
                 pkt[47] = b
-                dev.write(pkt)
+                require_write(dev.write(pkt), len(pkt))
             else:
                 # DualShock 4 USB Output Report 0x05 (32 bytes)
                 pkt = [0] * 32
@@ -154,28 +163,29 @@ class UniversalGamepad(BaseDevice):
                 pkt[6] = r
                 pkt[7] = g
                 pkt[8] = b
-                dev.write(pkt)
-            dev.close()
+                require_write(dev.write(pkt), len(pkt))
+            self._last_lightbar = f"#{hex_clean}"
             return {"ok": True, "color": self._last_lightbar}
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+        finally:
+            dev.close()
 
+    @device_operation
     def test_vibration(self, left_pct: int = 60, right_pct: int = 60) -> dict[str, Any]:
         """Pulse vibration motors at chosen left/right intensity (0–100%)."""
         l_val = max(0, min(65535, int((max(0, min(100, int(left_pct))) / 100.0) * 65535)))
         r_val = max(0, min(65535, int((max(0, min(100, int(right_pct))) / 100.0) * 65535)))
-        if _xinput_rumble_pulse(self.xinput_slot, left=l_val, right=r_val):
+        if self.xinput_slot is not None and _xinput_rumble_pulse(self.xinput_slot, left=l_val, right=r_val):
             return {"ok": True}
         return {"ok": False, "error": "Titreşim motoru tetiklenemedi"}
 
+    @device_operation
     def set_adaptive_triggers(self, mode: str) -> dict[str, Any]:
         """Set Sony DualSense adaptive trigger effect ('off' | 'resistance' | 'weapon')."""
         m = (mode or "off").lower()
-        self._trigger_mode = m
-        if not self.hid_path or self.kind != "dualsense":
+        if not self.supports("triggers"):
             return {"ok": False, "error": "Adaptive Trigger yalnızca Sony DualSense destekler"}
+        dev = hid.device()
         try:
-            dev = hid.device()
             dev.open_path(self.hid_path)
             pkt = [0] * 48
             pkt[0] = 0x02
@@ -191,36 +201,38 @@ class UniversalGamepad(BaseDevice):
             else:
                 pkt[11] = 0x05  # Off
                 pkt[22] = 0x05
-            dev.write(pkt)
-            dev.close()
+            require_write(dev.write(pkt), len(pkt))
+            self._trigger_mode = m
             return {"ok": True, "trigger_mode": m}
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+        finally:
+            dev.close()
 
+    @device_operation
     def set_player_leds(self, count: int) -> dict[str, Any]:
         """Set DualSense player indicator LEDs (0..4)."""
         cnt = max(0, min(4, int(count)))
-        self._player_leds = cnt
-        if not self.hid_path or self.kind != "dualsense":
+        if not self.supports("player_leds"):
             return {"ok": False, "error": "Player LED yalnızca Sony DualSense destekler"}
         bit_map = {0: 0x00, 1: 0x04, 2: 0x0A, 3: 0x15, 4: 0x1B}
+        dev = hid.device()
         try:
-            dev = hid.device()
             dev.open_path(self.hid_path)
             pkt = [0] * 48
             pkt[0] = 0x02
             pkt[2] = 0x10  # valid_flag1: player LEDs
             pkt[44] = bit_map.get(cnt, 0x04)
-            dev.write(pkt)
-            dev.close()
+            require_write(dev.write(pkt), len(pkt))
+            self._player_leds = cnt
             return {"ok": True, "player_leds": cnt}
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+        finally:
+            dev.close()
 
     def get_info(self) -> DeviceInfo:
-        caps = ["vibration"]
-        if self.kind in ("dualsense", "ds4"):
+        caps = ["battery", "vibration"] if self.xinput_slot is not None else []
+        if self.usb_output:
             caps.append("lightbar")
+            if self.kind == "dualsense":
+                caps.extend(["triggers", "player_leds"])
         return DeviceInfo(
             id=self.device_id,
             name=self.name,
@@ -233,46 +245,58 @@ class UniversalGamepad(BaseDevice):
             extra={"family": "gamepad", "kind": self.kind},
         )
 
+    @device_operation
+    def get_battery(self):
+        if self.xinput_slot is None:
+            return {"ok": False, "error": "UNSUPPORTED"}
+        return _xinput_get_battery(self.xinput_slot)
+
+    @device_operation
     def get_state(self) -> dict[str, Any]:
         return {
+            "capabilities": self.get_info().capabilities,
             "id": self.device_id,
             "name": self.name,
             "brand": self.brand,
             "family": "gamepad",
             "kind": self.kind,
-            "battery": _xinput_get_battery(self.xinput_slot),
+            "battery": self.get_battery(),
+            "xinput_slot": self.xinput_slot,
             "lightbar": self._last_lightbar,
             "trigger_mode": self._trigger_mode,
             "player_leds": self._player_leds,
         }
 
     @classmethod
-    def detect_all(cls) -> list[UniversalGamepad]:
+    def detect_all(cls, interfaces=None) -> list[UniversalGamepad]:
         found: list[UniversalGamepad] = []
-        seen: set[tuple[int, int]] = set()
-        slot_idx = 0
-
-        for d in hid.enumerate():
+        seen = set()
+        for d in (hid.enumerate() if interfaces is None else interfaces):
             vid, pid = d["vendor_id"], d["product_id"]
-            key = (vid, pid)
-            if key in seen:
+            path = d.get("path")
+            if not path or path in seen or d.get("usage_page", 1) != 1 or d.get("usage", 5) not in (4, 5):
                 continue
-            # Match known gamepad models
-            if key in GAMEPAD_MODELS:
-                meta = GAMEPAD_MODELS[key]
-                seen.add(key)
-                found.append(
-                    cls(meta["id"], meta["name"], meta["brand"], meta["kind"], vid, pid, d["path"], slot_idx)
-                )
-                slot_idx += 1
-            # Match known gamepad brand VIDs (Flydigi, 8BitDo, GameSir) on Gamepad usage (0x0001:0x0005)
-            elif vid in GAMEPAD_BRAND_VIDS and (d["usage_page"] == 0x0001 and d["usage"] in (0x0004, 0x0005)):
+            meta = GAMEPAD_MODELS.get((vid, pid))
+            if not meta:
+                if vid not in GAMEPAD_BRAND_VIDS:
+                    continue
                 brand, kind = GAMEPAD_BRAND_VIDS[vid]
-                pname = (d.get("product_string") or f"{brand} Gamepad").strip()
-                seen.add(key)
-                found.append(
-                    cls(f"{kind}-{pid:04x}", pname, brand, kind, vid, pid, d["path"], slot_idx)
-                )
-                slot_idx += 1
+                meta = {"id": f"{kind}-{pid:04x}", "name": d.get("product_string") or f"{brand} Gamepad",
+                        "brand": brand, "kind": kind}
+            seen.add(path)
+            suffix = hashlib.sha256(path).hexdigest()[:12]
+            pad = cls(f"{meta['id']}-{suffix}", meta["name"], meta["brand"], meta["kind"], vid, pid, path)
+            if d.get("bus_type") == 2 or b"bth" in path.lower():
+                pad.usb_output = False  # Sony Bluetooth needs a different report format.
+            found.append(pad)
 
+        # XInput exposes slots, not HID paths. Never infer a permutation for multiple pads.
+        slots = _connected_slots()
+        candidates = [pad for pad in found if pad.kind not in ("ds4", "dualsense")]
+        if len(slots) == len(candidates) == 1:
+            candidates[0].xinput_slot = slots[0]
+        else:
+            for slot in slots:
+                found.append(cls(f"xinput-slot-{slot}", f"XInput #{slot + 1}", "XInput", "xinput", 0, slot,
+                                 xinput_slot=slot))
         return found

@@ -41,7 +41,8 @@ function getDeviceAsset(deviceId, category) {
   const nameLow = String(devObj.name || "").toLowerCase();
 
   if (id === "logitech-g733") {
-    return `assets/g733-${currentG733Colorway}-${t}.jpg`;
+    const color = G733_COLORWAYS.find(c => c.id === currentG733Colorway)?.id || "white";
+    return `assets/g733-${color}-${t}.jpg`;
   }
   if (id === "wraith-w1" || id.startsWith("wraith-w1-")) {
     return `assets/wraith-w1-${t}.jpg`;
@@ -109,7 +110,7 @@ function applyThemeToDom(theme, accent) {
 function renderToggle(id, checked) {
   return `
     <label class="toggle">
-      <input id="${id}" type="checkbox" ${checked ? "checked" : ""} />
+      <input id="${escapeHtml(id)}" type="checkbox" ${checked ? "checked" : ""} />
       <span class="toggle-track"></span>
     </label>
   `;
@@ -165,11 +166,12 @@ async function initThemeFromConfig() {
   }
 }
 
-async function loadDevices() {
+async function loadDevices(rescan = false) {
+  stopRecorders();
   const listEl = document.getElementById("device-list");
   listEl.innerHTML = `<div class="loading-hint">Taranıyor...</div>`;
   try {
-    devices = await window.pywebview.api.scan_devices();
+    devices = rescan ? await window.pywebview.api.scan_devices() : await window.pywebview.api.current_devices();
   } catch (err) {
     listEl.innerHTML = `<div class="loading-hint">Tarama hatası.</div>`;
     return;
@@ -218,6 +220,8 @@ async function loadDevices() {
 }
 
 function renderSidebar() {
+  if (activeView !== recorderView) stopRecorders();
+  recorderView = activeView;
   const listEl = document.getElementById("device-list");
   listEl.innerHTML = "";
   for (const dev of devices) {
@@ -225,12 +229,12 @@ function renderSidebar() {
     const btn = document.createElement("button");
     btn.className = `device-item ${isActive ? "active" : ""}`;
 
-    let statusSub = categoryLabel(dev.category);
+    let statusSub = escapeHtml(categoryLabel(dev.category));
     const bat = cachedBatteries[dev.id] ||
       (dev.id === "logitech-g733" ? cachedG733Battery : null) ||
       (dev.id === "wraith-w1" ? cachedW1Battery : null);
     if (bat && bat.available && bat.percent != null) {
-      statusSub = `<span style="color: var(--success); font-weight: 600;">%${bat.percent}${bat.charging ? " ⚡" : ""}</span>`;
+      statusSub = `<span style="color: var(--success); font-weight: 600;">%${escapeHtml(bat.percent)}${bat.charging ? " ⚡" : ""}</span>`;
     } else if (dev.id === "wraith-w1") {
       statusSub = "8K Wireless";
     }
@@ -238,11 +242,11 @@ function renderSidebar() {
     const assetSrc = getDeviceAsset(dev.id, dev.category);
     btn.innerHTML = `
       <div class="device-thumb-wrap">
-        <img class="device-thumb" src="${assetSrc}" alt="${dev.name}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" />
+        <img class="device-thumb" src="${escapeHtml(assetSrc)}" alt="${escapeHtml(dev.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" />
         <span style="display: none; place-items: center; color: var(--muted);">${categorySvg(dev.category)}</span>
       </div>
       <div class="device-info-col">
-        <div class="device-name">${dev.name}</div>
+        <div class="device-name">${escapeHtml(dev.name)}</div>
         <div class="device-sub-row">
           <span>${statusSub}</span>
           ${isActive ? `<span class="active-pill">AKTİF</span>` : ""}
@@ -270,11 +274,12 @@ async function refreshAllBatteries() {
           updateG733BatteryDom(cachedG733Battery);
         }
       }
-      if (cachedBatteries["wraith-w1"] && cachedBatteries["wraith-w1"].available && cachedBatteries["wraith-w1"].percent != null) {
+      if (cachedBatteries["wraith-w1"]) {
         cachedW1Battery = cachedBatteries["wraith-w1"];
         const w1Badge = document.getElementById("w1-bat-badge");
         if (w1Badge) {
-          w1Badge.textContent = `%${cachedW1Battery.percent}${cachedW1Battery.charging ? " ⚡" : ""}`;
+          w1Badge.textContent = cachedW1Battery.available && cachedW1Battery.percent != null
+            ? `%${cachedW1Battery.percent}${cachedW1Battery.charging ? " ⚡" : ""}` : "—";
         }
       }
     }
@@ -297,11 +302,73 @@ function updateG733BatteryDom(bat) {
 
   const pct = bat && bat.available && bat.percent != null ? bat.percent : null;
   badgeEl.textContent = pct != null ? `%${pct}${bat.charging ? " · Şarj" : ""}` : "Kapalı";
-  fillEl.style.width = `${pct ?? 0}%`;
+  fillEl.style.width = `${Number(pct ?? 0)}%`;
   voltEl.textContent = bat && bat.voltage_mv ? `${bat.voltage_mv} mV` : "Beklemede";
 }
 
+let recorderView = null;
+let activeRecorderCleanup = null;
+function stopRecorders() {
+  if (typeof stopMacroRecording === "function") stopMacroRecording();
+  activeRecorderCleanup?.();
+}
+
+function supports(state, capability) {
+  return state.capabilities?.includes(capability) === true;
+}
+
+// Keep a confirmed snapshot for rollback even if the device disconnects during a write.
+function deviceWriter(panel, state, redraw) {
+  return async (request) => {
+    const owner = panel.firstElementChild;
+    let res;
+    try {
+      res = await request;
+    } catch (error) {
+      res = { ok: false, error: String(error) };
+    }
+    if (panel.firstElementChild !== owner) return null;
+    if (!res || res.ok === false) {
+      showToast([t("device_failed"), res?.error].filter(Boolean).join(" · "));
+      redraw();
+      return null;
+    }
+    const { ok, zone, slot, gains, color, ...values } = res;
+    if (zone != null) {
+      state.rgb[zone] = { ...values, color };
+    } else if (gains) {
+      state.eq = { ...state.eq, gains };
+    } else if (color) {
+      state.lightbar = color;
+    } else if (Object.keys(values).some(k => /^(output|mic)_(volume|muted)$/.test(k))) {
+      for (const key of ["output_volume", "output_muted", "mic_volume", "mic_muted"]) {
+        if (key in values) state.audio[key] = values[key];
+      }
+    } else if (slot != null && state.dpi_slots) {
+      const row = state.dpi_slots.find(s => s.slot === slot);
+      if (row) row.dpi = values.dpi;
+      if (state.active_dpi_slot === slot) state.dpi = values.dpi;
+    } else {
+      Object.assign(state, values);
+      if (values.active_dpi_slot != null && state.dpi_slots) {
+        state.dpi = state.dpi_slots.find(s => s.slot === values.active_dpi_slot)?.dpi;
+      }
+    }
+    return res;
+  };
+}
+
+function filterAudioControls(panel, state, outputId, micId) {
+  for (const [id, field] of [[outputId, "matched_endpoint"], [micId, "mic_matched_endpoint"]]) {
+    if (!supports(state, "audio") || !state.audio?.[field]) {
+      const row = panel.querySelector("#" + id)?.closest?.(".control-row");
+      if (row) row.textContent = t("endpoint_missing");
+    }
+  }
+}
+
 async function selectDevice(deviceId) {
+  stopRecorders();
   activeView = deviceId;
   renderSidebar();
 
@@ -318,19 +385,20 @@ async function selectDevice(deviceId) {
   try {
     state = await window.pywebview.api.get_device_state(deviceId);
   } catch (err) {
-    panel.innerHTML = `<div class="card"><div class="card-title">Bağlantı Hatası</div><p class="muted">${String(err)}</p></div>`;
+    panel.innerHTML = `<div class="card"><div class="card-title">Bağlantı Hatası</div><p class="muted">${escapeHtml(String(err))}</p></div>`;
     return;
   }
 
   // Guard against user clicking another tab while awaiting
   if (activeView !== deviceId) return;
 
-  if (!state || state.error) {
-    panel.innerHTML = `<div class="card"><div class="card-title">Cihaz Okunamadı</div><p class="muted">${(state && state.error) || "Bilinmeyen hata"}</p></div>`;
+  if (!state || (state.error && !(state.id && state.capabilities))) {
+    panel.innerHTML = `<div class="card"><div class="card-title">Cihaz Okunamadı</div><p class="muted">${escapeHtml((state && state.error) || "Bilinmeyen hata")}</p></div>`;
     return;
   }
 
-  if (deviceId === "logitech-g733") {
+  if (state.ok === false) showToast(t("device_failed"));
+  if (deviceId === "logitech-g733" && !supports(state, "generic")) {
     cachedG733Battery = state.battery || null;
     renderSidebar();
     renderG733Panel(panel, state);
@@ -342,9 +410,9 @@ async function selectDevice(deviceId) {
     renderWraithW1Panel(panel, dev, state);
   } else if (deviceId === "gamepower-kb") {
     renderKeyboardPanel(panel, dev, state);
-  } else if (state.family && ["steelseries_arctis", "steelseries_nova", "hyperx_flight", "hyperx_alpha", "corsair_void", "razer_headset", "blk_5565", "asus_headset", "asus_fusion_300"].includes(state.family)) {
+  } else if (state.family && dev.category === "headset") {
     renderFamilyHeadsetPanel(panel, dev, state);
-  } else if (state.family === "logitech_hidpp_mouse" || state.family === "compx_mouse" || state.family === "asus_rog_mouse") {
+  } else if (state.family && dev.category === "mouse") {
     renderFamilyMousePanel(panel, dev, state);
   } else if (state.family === "gamepad") {
     renderGamepadPanel(panel, dev, state);
@@ -356,11 +424,15 @@ async function selectDevice(deviceId) {
 /* ============================================================
    Live Hardware SVG Stages & Smooth SVG EQ Curve
    ============================================================ */
+function safeRgb(value, fallback) {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+}
+
 function buildG733StageSvg(topCfg, botCfg) {
   const topMode = topCfg.mode || "fixed";
   const botMode = botCfg.mode || "fixed";
-  const topColor = topMode === "off" ? "transparent" : (topMode === "cycle" ? "#38bdf8" : (topCfg.color || "#00e5ff"));
-  const botColor = botMode === "off" ? "transparent" : (botMode === "cycle" ? "#a855f7" : (botCfg.color || "#7c3aed"));
+  const topColor = topMode === "off" ? "transparent" : (topMode === "cycle" ? "#38bdf8" : (safeRgb(topCfg.color, "#00e5ff")));
+  const botColor = botMode === "off" ? "transparent" : (botMode === "cycle" ? "#a855f7" : (safeRgb(botCfg.color, "#7c3aed")));
   const topOp = topMode === "off" ? 0 : Math.max(0.2, (topCfg.brightness ?? 100) / 100);
   const botOp = botMode === "off" ? 0 : Math.max(0.2, (botCfg.brightness ?? 100) / 100);
   const topCls = topMode === "breathing" ? "led-breathing" : (topMode === "cycle" ? "led-cycle" : "");
@@ -375,11 +447,11 @@ function buildG733StageSvg(topCfg, botCfg) {
       <rect x="14" y="46" width="18" height="36" rx="8" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-opacity="0.32" stroke-width="1.5"/>
       <rect x="88" y="46" width="18" height="36" rx="8" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-opacity="0.32" stroke-width="1.5"/>
       <!-- Live Top LED Zone (Zone 1) -->
-      <rect id="svg-g733-top-l" class="${topCls}" x="19" y="51" width="4" height="12" rx="2" fill="${topColor}" fill-opacity="${topOp}" style="filter: drop-shadow(0 0 6px ${topColor});"/>
-      <rect id="svg-g733-top-r" class="${topCls}" x="97" y="51" width="4" height="12" rx="2" fill="${topColor}" fill-opacity="${topOp}" style="filter: drop-shadow(0 0 6px ${topColor});"/>
+      <rect id="svg-g733-top-l" class="${topCls}" x="19" y="51" width="4" height="12" rx="2" fill="${escapeHtml(topColor)}" fill-opacity="${topOp}" style="filter: drop-shadow(0 0 6px ${escapeHtml(topColor)});"/>
+      <rect id="svg-g733-top-r" class="${topCls}" x="97" y="51" width="4" height="12" rx="2" fill="${escapeHtml(topColor)}" fill-opacity="${topOp}" style="filter: drop-shadow(0 0 6px ${escapeHtml(topColor)});"/>
       <!-- Live Bottom LED Zone (Zone 0) -->
-      <rect id="svg-g733-bot-l" class="${botCls}" x="19" y="65" width="4" height="12" rx="2" fill="${botColor}" fill-opacity="${botOp}" style="filter: drop-shadow(0 0 6px ${botColor});"/>
-      <rect id="svg-g733-bot-r" class="${botCls}" x="97" y="65" width="4" height="12" rx="2" fill="${botColor}" fill-opacity="${botOp}" style="filter: drop-shadow(0 0 6px ${botColor});"/>
+      <rect id="svg-g733-bot-l" class="${botCls}" x="19" y="65" width="4" height="12" rx="2" fill="${escapeHtml(botColor)}" fill-opacity="${botOp}" style="filter: drop-shadow(0 0 6px ${escapeHtml(botColor)});"/>
+      <rect id="svg-g733-bot-r" class="${botCls}" x="97" y="65" width="4" height="12" rx="2" fill="${escapeHtml(botColor)}" fill-opacity="${botOp}" style="filter: drop-shadow(0 0 6px ${escapeHtml(botColor)});"/>
       <!-- Mic boom -->
       <path d="M22 80 C24 89, 38 91, 48 89" stroke="currentColor" stroke-opacity="0.35" stroke-width="2.2" stroke-linecap="round"/>
       <circle cx="50" cy="89" r="2.6" fill="currentColor" fill-opacity="0.45"/>
@@ -554,12 +626,12 @@ async function openOverviewView() {
             <div class="overview-card ov-dyn-card" data-dev-id="${escapeHtml(d.id)}">
               <button type="button" class="ov-remove-btn" data-dev-id="${escapeHtml(d.id)}" title="${t("ov_remove_device")}" aria-label="${t("ov_remove_device")}">×</button>
               <div class="overview-thumb">
-                <img data-device-img="${escapeHtml(d.id)}" data-device-cat="${escapeHtml(d.category || "")}" src="${getDeviceAsset(d.id, d.category)}" alt="${escapeHtml(d.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" />
+                <img data-device-img="${escapeHtml(d.id)}" data-device-cat="${escapeHtml(d.category || "")}" src="${escapeHtml(getDeviceAsset(d.id, d.category))}" alt="${escapeHtml(d.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" />
                 <span style="display: none; place-items: center; color: var(--muted); transform: scale(1.8);">${categorySvg(d.category)}</span>
               </div>
               <div class="card-header">
                 <div class="card-title">${escapeHtml(d.name)}</div>
-                <span class="badge ${badgeCls}">${badgeText}</span>
+                <span class="badge ${badgeCls}">${escapeHtml(badgeText)}</span>
               </div>
               <div class="hero-stats">
                 ${(d.stats || []).map((st) => {
@@ -629,6 +701,8 @@ async function openOverviewView() {
       if (res.ok) {
         showToast(`${localizeProfileName(res.profile)} ✓`);
         await openOverviewView();
+      } else {
+        showToast(res.error || t("device_failed"));
       }
     };
   });
@@ -642,7 +716,8 @@ async function openOverviewView() {
 
   document.getElementById("qa-winlock").onclick = async () => {
     const next = !winLocked;
-    await window.pywebview.api.set_any_win_key_lock(next);
+    const result = await window.pywebview.api.set_any_win_key_lock(next);
+    if (!result.ok) return showToast(t("device_failed"));
     showToast(next ? t("qa_winlock_on") : t("qa_winlock_off"));
     await openOverviewView();
   };
@@ -652,6 +727,7 @@ async function openOverviewView() {
    Logitech G733 Panel
    ============================================================ */
 function renderG733Panel(panel, state) {
+  const write = deviceWriter(panel, state, () => renderG733Panel(panel, state));
   const bat = state.battery || {};
   const audio = state.audio || {};
   const eq = state.eq || {};
@@ -667,19 +743,19 @@ function renderG733Panel(panel, state) {
   const batBadge = batPct != null ? `%${batPct}${bat.charging ? " · Şarj Oluyor" : ""}` : "Kapalı / Beklemede";
   const topCfg = rgb[1] || rgb["1"] || { mode: "fixed", color: "#00e5ff", brightness: 100, speed: 2000 };
   const botCfg = rgb[0] || rgb["0"] || { mode: "fixed", color: "#7c3aed", brightness: 100, speed: 2000 };
-  const topGlow = topCfg.mode === "off" ? "transparent" : `${topCfg.color || "#00e5ff"}44`;
-  const botGlow = botCfg.mode === "off" ? "transparent" : `${botCfg.color || "#7c3aed"}44`;
+  const topGlow = topCfg.mode === "off" ? "transparent" : `${safeRgb(topCfg.color, "#00e5ff")}44`;
+  const botGlow = botCfg.mode === "off" ? "transparent" : `${safeRgb(botCfg.color, "#7c3aed")}44`;
 
   if (state.colorway) currentG733Colorway = state.colorway;
   panel.innerHTML = `
     <!-- OLED Hero Product Showcase -->
-    <div id="g733-oled-hero" class="oled-hero" style="--glow-top: ${topGlow}; --glow-bot: ${botGlow};">
+    <div id="g733-oled-hero" class="oled-hero" style="--glow-top: ${escapeHtml(topGlow)}; --glow-bot: ${escapeHtml(botGlow)};">
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">LOGITECH G733 LIGHTSPEED</div>
       </div>
       <div class="oled-hero-media">
-        <img id="g733-hero-img" data-device-img="logitech-g733" class="oled-hero-img" src="${getDeviceAsset("logitech-g733")}" alt="Logitech G733" onerror="this.style.display='none';" />
+        <img id="g733-hero-img" data-device-img="logitech-g733" class="oled-hero-img" src="${escapeHtml(getDeviceAsset("logitech-g733"))}" alt="Logitech G733" onerror="this.style.display='none';" />
       </div>
       <div class="colorway-bar" title="Kulaklık Gövde Rengi">
         <span class="colorway-label">Gövde Rengi</span>
@@ -689,11 +765,11 @@ function renderG733Panel(panel, state) {
       </div>
       <div class="oled-callouts">
         <div class="callout-pill">
-          <span id="callout-dot-1" class="callout-dot" style="background: ${topCfg.mode === "off" ? "#52525b" : (topCfg.color || "#00e5ff")}; color: ${topCfg.color || "#00e5ff"};"></span>
+          <span id="callout-dot-1" class="callout-dot" style="background: ${escapeHtml(topCfg.mode === "off" ? "#52525b" : (safeRgb(topCfg.color, "#00e5ff")))}; color: ${escapeHtml(safeRgb(topCfg.color, "#00e5ff"))};"></span>
           <span>Üst</span>
         </div>
         <div class="callout-pill">
-          <span id="callout-dot-0" class="callout-dot" style="background: ${botCfg.mode === "off" ? "#52525b" : (botCfg.color || "#7c3aed")}; color: ${botCfg.color || "#7c3aed"};"></span>
+          <span id="callout-dot-0" class="callout-dot" style="background: ${escapeHtml(botCfg.mode === "off" ? "#52525b" : (safeRgb(botCfg.color, "#7c3aed")))}; color: ${escapeHtml(safeRgb(botCfg.color, "#7c3aed"))};"></span>
           <span>Alt</span>
         </div>
       </div>
@@ -701,15 +777,16 @@ function renderG733Panel(panel, state) {
 
     <!-- Telemetry Strip -->
     <div class="telemetry-strip">
-      <div class="telemetry-pill">🔋 <strong id="g733-bat-badge">${batBadge}</strong></div>
-      <div class="telemetry-pill">⚡ <strong id="g733-bat-volt">${bat.voltage_mv ? `${bat.voltage_mv} mV` : "Beklemede"}</strong></div>
-      <div class="telemetry-pill">🔊 Ses: <strong id="g733-hero-vol">${audio.output_volume ?? 0}%</strong></div>
-      <div class="telemetry-pill">🎙️ Mikrofon: <strong>${audio.mic_muted ? "Sessizde" : `%${audio.mic_volume ?? 0}`}</strong></div>
-      <div class="telemetry-pill">🎧 Sidetone: <strong id="g733-hero-side">${state.sidetone ?? 0}%</strong></div>
+      <div class="telemetry-pill">🔋 <strong id="g733-bat-badge">${escapeHtml(batBadge)}</strong></div>
+      <div class="telemetry-pill">⚡ <strong id="g733-bat-volt">${bat.voltage_mv ? `${escapeHtml(bat.voltage_mv)} mV` : "Beklemede"}</strong></div>
+      ${audio.matched_endpoint ? `<div class="telemetry-pill">🔊 Ses: <strong id="g733-hero-vol">${escapeHtml(audio.output_volume ?? 0)}%</strong></div>` : ""}
+      ${audio.mic_matched_endpoint ? `<div class="telemetry-pill">🎙️ Mikrofon: <strong>${audio.mic_muted ? "Sessizde" : `%${escapeHtml(audio.mic_volume ?? 0)}`}</strong></div>` : ""}
+      ${supports(state, "sidetone") ? `<div class="telemetry-pill">🎧 Sidetone: <strong id="g733-hero-side">${escapeHtml(state.sidetone ?? 0)}%</strong></div>` : ""}
     </div>
 
     <!-- Bento Control Deck (Matching OLED Carbon Screenshot) -->
     <div class="bento-3">
+      ${supports(state, "eq") ? `
       <!-- Left: 10-Band Glowing Pro EQ -->
       <div class="card">
         <div class="card-header">
@@ -727,16 +804,18 @@ function renderG733Panel(panel, state) {
         <div class="eq-grid">
           ${EQ_FREQS.map((freq, idx) => `
             <div class="eq-band">
-              <span class="eq-val" id="eq-val-${idx}">${gains[idx] > 0 ? "+" : ""}${gains[idx]}</span>
+              <span class="eq-val" id="eq-val-${idx}">${gains[idx] > 0 ? "+" : ""}${escapeHtml(gains[idx])}</span>
               <div class="eq-slider-wrap">
-                <input class="eq-slider" id="eq-band-${idx}" type="range" min="-12" max="12" step="1" value="${gains[idx]}" data-idx="${idx}" />
+                <input class="eq-slider" id="eq-band-${idx}" type="range" min="-12" max="12" step="1" value="${escapeHtml(gains[idx])}" data-idx="${idx}" />
               </div>
               <span class="eq-freq">${freq.replace("Hz", "")}</span>
             </div>
           `).join("")}
         </div>
       </div>
+      ` : ""}
 
+      ${supports(state, "rgb") ? `
       <!-- Center: LIGHTSYNC RGB -->
       <div class="card">
         <div class="card-header">
@@ -748,14 +827,14 @@ function renderG733Panel(panel, state) {
 
         ${[1, 0].map((z) => {
           const zCfg = rgb[z] || rgb[String(z)] || { mode: "fixed", color: "#00e5ff", brightness: 100, speed: 2000 };
-          const hexUpper = (zCfg.color || "#00e5ff").toUpperCase();
+          const hexUpper = (safeRgb(zCfg.color, "#00e5ff")).toUpperCase();
           return `
           <div id="rgb-zone-box-${z}" class="sub-box" style="${z === 0 && syncZones ? "opacity: 0.4; pointer-events: none;" : ""}">
             <div class="rgb-row">
               <strong style="font-size: 12.5px;">${z === 1 ? "Üst" : "Alt"}</strong>
               <div style="display: flex; align-items: center; gap: 6px;">
-                <span id="hex-pill-${z}" class="hex-pill" style="background: ${hexUpper};">${hexUpper}</span>
-                <input id="rgb-color-${z}" type="color" value="${zCfg.color || "#00e5ff"}" />
+                <span id="hex-pill-${z}" class="hex-pill" style="background: ${escapeHtml(hexUpper)};">${escapeHtml(hexUpper)}</span>
+                <input id="rgb-color-${z}" type="color" value="${escapeHtml(safeRgb(zCfg.color, "#00e5ff"))}" />
               </div>
             </div>
             <div class="pill-group" data-zone="${z}">
@@ -769,17 +848,18 @@ function renderG733Panel(panel, state) {
               `).join("")}
             </div>
             <div class="control-row">
-              <div class="control-label"><span>Parlaklık</span><strong id="lbl-bright-${z}" class="tabular">${zCfg.brightness ?? 100}%</strong></div>
-              <input id="rgb-bright-${z}" type="range" min="5" max="100" value="${zCfg.brightness ?? 100}" />
+              <div class="control-label"><span>Parlaklık</span><strong id="lbl-bright-${z}" class="tabular">${escapeHtml(zCfg.brightness ?? 100)}%</strong></div>
+              <input id="rgb-bright-${z}" type="range" min="5" max="100" value="${escapeHtml(zCfg.brightness ?? 100)}" />
             </div>
             <div class="control-row">
-              <div class="control-label"><span>Efekt Hızı</span><strong id="lbl-speed-${z}" class="tabular">${((zCfg.speed ?? 2000) / 1000).toFixed(1)}s</strong></div>
-              <input id="rgb-speed-${z}" type="range" min="1000" max="10000" step="500" value="${zCfg.speed ?? 2000}" />
+              <div class="control-label"><span>Efekt Hızı</span><strong id="lbl-speed-${z}" class="tabular">${escapeHtml(((zCfg.speed ?? 2000) / 1000).toFixed(1))}s</strong></div>
+              <input id="rgb-speed-${z}" type="range" min="1000" max="10000" step="500" value="${escapeHtml(zCfg.speed ?? 2000)}" />
             </div>
           </div>
           `;
         }).join("")}
       </div>
+      ` : ""}
 
       <!-- Right Stack: Audio/Mic + Battery -->
       <div style="display: flex; flex-direction: column; gap: 14px;">
@@ -790,39 +870,39 @@ function renderG733Panel(panel, state) {
 
           <div class="control-row">
             <div class="control-label">
-              <span>Hoparlör · <strong id="lbl-out-vol" class="tabular">${audio.output_volume ?? 0}%</strong></span>
+              <span>Hoparlör · <strong id="lbl-out-vol" class="tabular">${escapeHtml(audio.output_volume ?? 0)}%</strong></span>
               <button id="btn-out-mute" class="mute-btn ${audio.output_muted ? "muted" : ""}">
                 ${audio.output_muted ? "Sessiz" : "Açık"}
               </button>
             </div>
-            <input id="rng-out-vol" type="range" min="0" max="100" value="${audio.output_volume ?? 50}" />
+            <input id="rng-out-vol" type="range" min="0" max="100" value="${escapeHtml(audio.output_volume ?? 50)}" />
           </div>
 
           <div class="control-row">
             <div class="control-label">
-              <span>Mikrofon · <strong id="lbl-mic-vol" class="tabular">${audio.mic_volume ?? 0}%</strong></span>
+              <span>Mikrofon · <strong id="lbl-mic-vol" class="tabular">${escapeHtml(audio.mic_volume ?? 0)}%</strong></span>
               <button id="btn-mic-mute" class="mute-btn ${audio.mic_muted ? "muted" : ""}">
                 ${audio.mic_muted ? "Sessiz" : "Açık"}
               </button>
             </div>
-            <input id="rng-mic-vol" type="range" min="0" max="100" value="${audio.mic_volume ?? 80}" />
+            <input id="rng-mic-vol" type="range" min="0" max="100" value="${escapeHtml(audio.mic_volume ?? 80)}" />
           </div>
 
-          <div class="control-row">
+          ${supports(state, "sidetone") ? `<div class="control-row">
             <div class="control-label">
-              <span>Sidetone · <strong id="lbl-sidetone" class="tabular">${state.sidetone ?? 0}%</strong></span>
+              <span>Sidetone · <strong id="lbl-sidetone" class="tabular">${escapeHtml(state.sidetone ?? 0)}%</strong></span>
             </div>
-            <input id="rng-sidetone" type="range" min="0" max="100" value="${state.sidetone ?? 0}" />
-          </div>
+            <input id="rng-sidetone" type="range" min="0" max="100" value="${escapeHtml(state.sidetone ?? 0)}" />
+          </div>` : ""}
         </div>
 
         <div class="card">
           <div class="card-header">
             <div class="card-title">PİL DURUMU</div>
-            <span class="badge green">${batPct != null ? `%${batPct}` : "—"}</span>
+            <span class="badge green">${batPct != null ? `%${escapeHtml(batPct)}` : "—"}</span>
           </div>
           <div class="battery-bar-wrap">
-            <div id="g733-bat-fill" class="battery-bar-fill" style="width: ${batPct ?? 0}%"></div>
+            <div id="g733-bat-fill" class="battery-bar-fill" style="width: ${Number(batPct ?? 0)}%"></div>
           </div>
           <div class="muted">${estHours != null ? `Tahmini ~${estHours} saat kullanım süresi` : "Kulaklık beklemede"}</div>
         </div>
@@ -837,7 +917,7 @@ function renderG733Panel(panel, state) {
       currentG733Colorway = cw;
       panel.querySelectorAll(".colorway-dot").forEach((d) => d.classList.toggle("active", d.dataset.cw === cw));
       refreshVisibleProductImages();
-      await window.pywebview.api.g733_set_colorway(cw);
+      if (!await write(window.pywebview.api.g733_set_colorway(cw))) return;
       const cwObj = G733_COLORWAYS.find((x) => x.id === cw);
       showToast(`G733 rengi: ${cwObj ? cwObj.label : cw}`);
     };
@@ -854,14 +934,14 @@ function renderG733Panel(panel, state) {
     if (hv) hv.textContent = `${e.target.value}%`;
   };
   rngOut.onchange = async (e) => {
-    await window.pywebview.api.g733_set_volume(Number(e.target.value));
+    if (!await write(window.pywebview.api.g733_set_volume(Number(e.target.value)))) return;
     showToast(`Ses: %${e.target.value}`);
   };
 
   const btnOutMute = document.getElementById("btn-out-mute");
   btnOutMute.onclick = async () => {
     outMuted = !outMuted;
-    await window.pywebview.api.g733_set_mute(outMuted);
+    if (!await write(window.pywebview.api.g733_set_mute(outMuted))) return;
     btnOutMute.classList.toggle("muted", outMuted);
     btnOutMute.textContent = outMuted ? "Sessizde" : "Açık";
     showToast(outMuted ? "Hoparlör sessize alındı" : "Hoparlör açıldı");
@@ -870,27 +950,28 @@ function renderG733Panel(panel, state) {
   const rngMic = document.getElementById("rng-mic-vol");
   rngMic.oninput = (e) => (document.getElementById("lbl-mic-vol").textContent = `${e.target.value}%`);
   rngMic.onchange = async (e) => {
-    await window.pywebview.api.g733_set_mic_volume(Number(e.target.value));
+    if (!await write(window.pywebview.api.g733_set_mic_volume(Number(e.target.value)))) return;
     showToast(`Mikrofon: %${e.target.value}`);
   };
 
   const btnMicMute = document.getElementById("btn-mic-mute");
   btnMicMute.onclick = async () => {
     micMuted = !micMuted;
-    await window.pywebview.api.g733_set_mic_mute(micMuted);
+    if (!await write(window.pywebview.api.g733_set_mic_mute(micMuted))) return;
     btnMicMute.classList.toggle("muted", micMuted);
     btnMicMute.textContent = micMuted ? "Sessizde" : "Açık";
     showToast(micMuted ? "Mikrofon sessize alındı" : "Mikrofon açıldı");
   };
 
   const rngSidetone = document.getElementById("rng-sidetone");
-  rngSidetone.oninput = (e) => {
+  if (rngSidetone) rngSidetone.oninput = (e) => {
     document.getElementById("lbl-sidetone").textContent = `${e.target.value}%`;
     const hs = document.getElementById("g733-hero-side");
     if (hs) hs.textContent = `${e.target.value}%`;
   };
-  rngSidetone.onchange = async (e) => {
-    const res = await window.pywebview.api.g733_set_sidetone(Number(e.target.value));
+  if (rngSidetone) rngSidetone.onchange = async (e) => {
+    const res = await write(window.pywebview.api.g733_set_sidetone(Number(e.target.value)));
+    if (!res) return;
     showToast(res.ok ? `Sidetone: %${e.target.value}` : (res.error || "Sidetone hatası"));
   };
 
@@ -944,33 +1025,34 @@ function renderG733Panel(panel, state) {
     const bright = Number(document.getElementById(`rgb-bright-${zone}`).value);
     const speed = Number(document.getElementById(`rgb-speed-${zone}`).value);
     const mode = zoneModes[zone];
-    const res = await window.pywebview.api.g733_set_rgb(zone, mode, color, bright, speed);
+    const res = await write(window.pywebview.api.g733_set_rgb(zone, mode, color, bright, speed));
+    if (!res) return;
 
     if (isSynced && zone === 1) {
       mirrorTopToBottomUi(color, bright, speed, mode);
       refreshG733StagePreview();
-      await window.pywebview.api.g733_set_rgb(0, mode, color, bright, speed);
-      showToast(res.ok ? "Her iki bölge eşitlendi" : (res.error || "RGB hatası"));
-      return;
+      if (!await write(window.pywebview.api.g733_set_rgb(0, mode, color, bright, speed))) return;
+      showToast("Her iki bölge eşitlendi");
+      return true;
     }
     refreshG733StagePreview();
     showToast(res.ok ? `${zone === 1 ? "Üst" : "Alt"} bölge güncellendi` : (res.error || "RGB hatası"));
   }
 
   const btnSync = document.getElementById("btn-sync-zones");
-  btnSync.onclick = async () => {
+  if (btnSync) btnSync.onclick = async () => {
     isSynced = !isSynced;
-    await window.pywebview.api.g733_set_sync_zones(isSynced);
+    if (isSynced && !await applyRgb(1)) return;
+    if (!await write(window.pywebview.api.g733_set_sync_zones(isSynced))) return;
     btnSync.classList.toggle("active", isSynced);
     btnSync.textContent = isSynced ? "Bölgeler Eşitli" : "İki Bölgeyi Eşitle";
     const bottomBox = document.getElementById("rgb-zone-box-0");
     bottomBox.style.opacity = isSynced ? "0.4" : "1";
     bottomBox.style.pointerEvents = isSynced ? "none" : "auto";
-    if (isSynced) await applyRgb(1);
-    else showToast("Bölgeler bağımsız");
+    if (!isSynced) showToast("Bölgeler bağımsız");
   };
 
-  for (const z of [1, 0]) {
+  for (const z of supports(state, "rgb") ? [1, 0] : []) {
     document.getElementById(`rgb-color-${z}`).onchange = () => applyRgb(z);
     const bSlider = document.getElementById(`rgb-bright-${z}`);
     bSlider.oninput = (e) => (document.getElementById(`lbl-bright-${z}`).textContent = `${e.target.value}%`);
@@ -992,7 +1074,8 @@ function renderG733Panel(panel, state) {
 
   // Wire EQ
   async function pushEq() {
-    const res = await window.pywebview.api.g733_set_eq(gains);
+    const res = await write(window.pywebview.api.g733_set_eq(gains));
+    if (!res) return;
     showToast(res.ok ? "Ekolayzır uygulandı" : (res.error || "EQ hatası"));
   }
 
@@ -1021,12 +1104,14 @@ function renderG733Panel(panel, state) {
       await pushEq();
     };
   });
+  filterAudioControls(panel, state, "rng-out-vol", "rng-mic-vol");
 }
 
 /* ============================================================
    Wraith W1 Freestyle Panel
    ============================================================ */
 function renderWraithW1Panel(panel, dev, state) {
+  const write = deviceWriter(panel, state, () => renderWraithW1Panel(panel, dev, state));
   const hw = state.hw || {};
   const bat = state.battery || {};
   const dpiSlots = state.dpi_slots || [
@@ -1042,7 +1127,7 @@ function renderWraithW1Panel(panel, dev, state) {
   const debounce = Number(state.debounce ?? 2);
   const sleepTimer = Number(state.sleep_timer ?? 300);
 
-  const pollingRates = hw.is_8k ? [125, 250, 500, 1000, 2000, 4000, 8000] : [125, 250, 500, 1000];
+  const pollingRates = state.polling_rates || [];
   const sleepOptions = [
     [30, "30 sn"],
     [60, "1 dk"],
@@ -1066,16 +1151,16 @@ function renderWraithW1Panel(panel, dev, state) {
         <div class="oled-hero-title">WRAITH W1 FREESTYLE</div>
       </div>
       <div class="oled-hero-media">
-        <img id="w1-hero-img" data-device-img="wraith-w1" class="oled-hero-img" src="${getDeviceAsset("wraith-w1")}" alt="Wraith W1 Freestyle" style="filter: ${w1Cw.filter || "none"};" onerror="this.style.display='none';" />
+        <img id="w1-hero-img" data-device-img="wraith-w1" class="oled-hero-img" src="${escapeHtml(getDeviceAsset("wraith-w1"))}" alt="Wraith W1 Freestyle" style="filter: ${w1Cw.filter || "none"};" onerror="this.style.display='none';" />
       </div>
       <div class="oled-callouts">
         <div class="callout-pill">
           <span class="callout-dot" style="background: #38bdf8; color: #38bdf8;"></span>
-          <span>Sensör: ${hw.sensor || "PAW3950 30K"}</span>
+          <span>Sensör: ${escapeHtml(hw.sensor || "PAW3950 30K")}</span>
         </div>
         <div class="callout-pill">
           <span class="callout-dot" style="background: #22c55e; color: #22c55e;"></span>
-          <span id="w1-bat-badge">${batBadge}</span>
+          <span id="w1-bat-badge">${escapeHtml(batBadge)}</span>
         </div>
       </div>
       ${renderColorwayPickerHtml(dev, "w1")}
@@ -1083,11 +1168,11 @@ function renderWraithW1Panel(panel, dev, state) {
 
     <!-- Telemetry Strip -->
     <div class="telemetry-strip">
-      <div class="telemetry-pill">⚡ Polling: <strong id="w1-hero-poll">${pollingHz >= 1000 ? `${pollingHz / 1000}K Hz` : `${pollingHz} Hz`}</strong></div>
-      <div class="telemetry-pill">🎯 Aktif DPI: <strong id="w1-hero-dpi">${activeDpiObj ? activeDpiObj.dpi : 1600}</strong></div>
-      <div class="telemetry-pill">📏 LOD: <strong id="w1-hero-lod">${lodMm} mm</strong></div>
-      <div class="telemetry-pill">⏱️ Debounce: <strong>${debounce} ms</strong></div>
-      <div class="telemetry-pill">💤 Uyku: <strong>${sleepTimer} sn</strong></div>
+      <div class="telemetry-pill">⚡ Polling: <strong id="w1-hero-poll">${pollingHz >= 1000 ? `${pollingHz / 1000}K Hz` : `${escapeHtml(pollingHz)} Hz`}</strong></div>
+      <div class="telemetry-pill">🎯 Aktif DPI: <strong id="w1-hero-dpi">${escapeHtml(activeDpiObj ? activeDpiObj.dpi : 1600)}</strong></div>
+      <div class="telemetry-pill">📏 LOD: <strong id="w1-hero-lod">${escapeHtml(lodMm)} mm</strong></div>
+      <div class="telemetry-pill">⏱️ Debounce: <strong>${escapeHtml(debounce)} ms</strong></div>
+      <div class="telemetry-pill">💤 Uyku: <strong>${escapeHtml(sleepTimer)} sn</strong></div>
     </div>
 
     <div class="grid-2">
@@ -1096,21 +1181,21 @@ function renderWraithW1Panel(panel, dev, state) {
         <div class="card-header">
           <div>
             <div class="card-title">4 Kademeli DPI Kontrolü</div>
-            <div class="muted">${hw.sensor || "PAW3950"} · 50 – ${maxDpi.toLocaleString("tr-TR")} DPI</div>
+            <div class="muted">${escapeHtml(hw.sensor || "PAW3950")} · 50 – ${escapeHtml(maxDpi.toLocaleString("tr-TR"))} DPI</div>
           </div>
-          <span class="badge">Kademe ${activeSlot + 1}</span>
+          <span class="badge">Kademe ${escapeHtml(activeSlot + 1)}</span>
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 10px;">
           ${dpiSlots.map((s) => `
-            <div class="sub-box" id="w1-slot-box-${s.slot}" style="border-color: ${s.slot === activeSlot ? "var(--accent)" : "var(--border)"};">
+            <div class="sub-box" id="w1-slot-box-${escapeHtml(s.slot)}" style="border-color: ${s.slot === activeSlot ? "var(--accent)" : "var(--border)"};">
               <div class="control-label">
-                <span><strong>Kademe ${s.slot + 1}</strong> · <strong id="lbl-w1-dpi-${s.slot}">${s.dpi} DPI</strong></span>
-                <button class="pill w1-slot-activate ${s.slot === activeSlot ? "active" : ""}" data-slot="${s.slot}">
+                <span><strong>Kademe ${escapeHtml(s.slot + 1)}</strong> · <strong id="lbl-w1-dpi-${escapeHtml(s.slot)}">${escapeHtml(s.dpi)} DPI</strong></span>
+                <button class="pill w1-slot-activate ${s.slot === activeSlot ? "active" : ""}" data-slot="${escapeHtml(s.slot)}">
                   ${s.slot === activeSlot ? "Aktif" : "Aktif Yap"}
                 </button>
               </div>
-              <input class="w1-dpi-slider" id="rng-w1-dpi-${s.slot}" data-slot="${s.slot}" type="range" min="100" max="12800" step="50" value="${Math.min(12800, s.dpi)}" />
+              <input class="w1-dpi-slider" id="rng-w1-dpi-${escapeHtml(s.slot)}" data-slot="${escapeHtml(s.slot)}" type="range" min="100" max="12800" step="50" value="${Math.min(12800, s.dpi)}" />
             </div>
           `).join("")}
         </div>
@@ -1120,15 +1205,15 @@ function renderWraithW1Panel(panel, dev, state) {
       <div class="card">
         <div class="card-header">
           <div class="card-title">Polling Rate & Sensör</div>
-          <span id="w1-poll-badge" class="badge accent">${pollingHz} Hz</span>
+          <span id="w1-poll-badge" class="badge accent">${escapeHtml(pollingHz)} Hz</span>
         </div>
 
         <div class="control-row">
           <div class="control-label"><span>Polling Rate (Bildirim Hızı)</span></div>
           <div class="pill-group">
             ${pollingRates.map((hz) => `
-              <button class="pill w1-poll-btn ${hz === pollingHz ? "active" : ""}" data-hz="${hz}">
-                ${hz >= 1000 ? `${hz / 1000}K Hz` : `${hz} Hz`}
+              <button class="pill w1-poll-btn ${hz === pollingHz ? "active" : ""}" data-hz="${escapeHtml(hz)}">
+                ${hz >= 1000 ? `${hz / 1000}K Hz` : `${escapeHtml(hz)} Hz`}
               </button>
             `).join("")}
           </div>
@@ -1145,35 +1230,35 @@ function renderWraithW1Panel(panel, dev, state) {
 
         <hr class="divider" />
 
-        <div class="switch-row">
+        ${supports(state, "motion_sync") ? `<div class="switch-row">
           <div>
             <div style="font-size: 13px; font-weight: 600;">Motion Sync</div>
             <div class="muted" style="font-size: 11.5px;">Sensör verisini USB polling ile senkronize eder</div>
           </div>
           ${renderToggle("chk-w1-motion", state.motion_sync)}
-        </div>
+        </div>` : ""}
 
-        <div class="switch-row">
+        ${supports(state, "ripple") ? `<div class="switch-row">
           <div>
             <div style="font-size: 13px; font-weight: 600;">Ripple Control</div>
             <div class="muted" style="font-size: 11.5px;">Yüksek DPI'da titremeyi yumuşatır</div>
           </div>
           ${renderToggle("chk-w1-ripple", state.ripple)}
-        </div>
+        </div>` : ""}
 
-        <div class="switch-row">
+        ${supports(state, "angle_snap") ? `<div class="switch-row">
           <div>
             <div style="font-size: 13px; font-weight: 600;">Angle Snapping</div>
             <div class="muted" style="font-size: 11.5px;">FPS oyunları için kapalı önerilir</div>
           </div>
           ${renderToggle("chk-w1-angle", state.angle_snap)}
-        </div>
+        </div>` : ""}
 
         <div class="control-row" style="margin-top: 2px;">
           <div class="control-label">
-            <span>Debounce Süresi</span><strong id="lbl-w1-debounce">${debounce} ms</strong>
+            <span>Debounce Süresi</span><strong id="lbl-w1-debounce">${escapeHtml(debounce)} ms</strong>
           </div>
-          <input id="rng-w1-debounce" type="range" min="0" max="20" step="1" value="${debounce}" />
+          <input id="rng-w1-debounce" type="range" min="0" max="20" step="1" value="${escapeHtml(debounce)}" />
         </div>
       </div>
     </div>
@@ -1182,7 +1267,7 @@ function renderWraithW1Panel(panel, dev, state) {
       <div class="card">
         <div class="card-header">
           <div class="card-title">Uyku Zamanlayıcısı</div>
-          <span id="w1-sleep-badge" class="badge">${sleepTimer} sn</span>
+          <span id="w1-sleep-badge" class="badge">${escapeHtml(sleepTimer)} sn</span>
         </div>
         <div class="pill-group">
           ${sleepOptions.map(([sec, label]) => `
@@ -1198,9 +1283,9 @@ function renderWraithW1Panel(panel, dev, state) {
         </div>
         <div class="control-row">
           <div class="control-label">
-            <span>İşaretçi Hızı</span><strong id="lbl-w1-speed">${state.pointer_speed ?? 10} / 20</strong>
+            <span>İşaretçi Hızı</span><strong id="lbl-w1-speed">${escapeHtml(state.pointer_speed ?? 10)} / 20</strong>
           </div>
-          <input id="rng-w1-speed" type="range" min="1" max="20" value="${state.pointer_speed ?? 10}" />
+          <input id="rng-w1-speed" type="range" min="1" max="20" value="${escapeHtml(state.pointer_speed ?? 10)}" />
         </div>
         <div class="switch-row">
           <div>
@@ -1233,7 +1318,8 @@ function renderWraithW1Panel(panel, dev, state) {
     slider.onchange = async (e) => {
       const slot = Number(e.target.dataset.slot);
       const dpi = Number(e.target.value);
-      const res = await window.pywebview.api.w1_set_dpi(slot, dpi);
+      const res = await write(window.pywebview.api.w1_set_dpi(slot, dpi));
+      if (!res) return;
       showToast(res.ok ? `Kademe ${slot + 1}: ${dpi} DPI` : (res.error || "DPI hatası"));
     };
   });
@@ -1242,7 +1328,7 @@ function renderWraithW1Panel(panel, dev, state) {
     btn.onclick = async () => {
       const slot = Number(btn.dataset.slot);
       activeSlot = slot;
-      await window.pywebview.api.w1_switch_dpi_slot(slot);
+      if (!await write(window.pywebview.api.w1_switch_dpi_slot(slot))) return;
       panel.querySelectorAll(".w1-slot-activate").forEach((b) => {
         const s = Number(b.dataset.slot);
         b.classList.toggle("active", s === slot);
@@ -1257,7 +1343,8 @@ function renderWraithW1Panel(panel, dev, state) {
   panel.querySelectorAll(".w1-poll-btn").forEach((btn) => {
     btn.onclick = async () => {
       const hz = Number(btn.dataset.hz);
-      const res = await window.pywebview.api.w1_set_polling_rate(hz);
+      const res = await write(window.pywebview.api.w1_set_polling_rate(hz));
+      if (!res) return;
       if (res.ok) {
         panel.querySelectorAll(".w1-poll-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
@@ -1270,7 +1357,8 @@ function renderWraithW1Panel(panel, dev, state) {
   panel.querySelectorAll(".w1-lod-btn").forEach((btn) => {
     btn.onclick = async () => {
       const lod = Number(btn.dataset.lod);
-      const res = await window.pywebview.api.w1_set_lod(lod);
+      const res = await write(window.pywebview.api.w1_set_lod(lod));
+      if (!res) return;
       if (res.ok) {
         panel.querySelectorAll(".w1-lod-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
@@ -1279,30 +1367,31 @@ function renderWraithW1Panel(panel, dev, state) {
     };
   });
 
-  document.getElementById("chk-w1-motion").onchange = async (e) => {
-    await window.pywebview.api.w1_set_motion_sync(e.target.checked);
+  if (supports(state, "motion_sync")) document.getElementById("chk-w1-motion").onchange = async (e) => {
+    if (!await write(window.pywebview.api.w1_set_motion_sync(e.target.checked))) return;
     showToast(e.target.checked ? "Motion Sync açıldı" : "Motion Sync kapatıldı");
   };
-  document.getElementById("chk-w1-ripple").onchange = async (e) => {
-    await window.pywebview.api.w1_set_ripple(e.target.checked);
+  if (supports(state, "ripple")) document.getElementById("chk-w1-ripple").onchange = async (e) => {
+    if (!await write(window.pywebview.api.w1_set_ripple(e.target.checked))) return;
     showToast(e.target.checked ? "Ripple Control açıldı" : "Ripple Control kapatıldı");
   };
-  document.getElementById("chk-w1-angle").onchange = async (e) => {
-    await window.pywebview.api.w1_set_angle_snap(e.target.checked);
+  if (supports(state, "angle_snap")) document.getElementById("chk-w1-angle").onchange = async (e) => {
+    if (!await write(window.pywebview.api.w1_set_angle_snap(e.target.checked))) return;
     showToast(e.target.checked ? "Angle Snapping açıldı" : "Angle Snapping kapatıldı");
   };
 
   const rngDeb = document.getElementById("rng-w1-debounce");
   rngDeb.oninput = (e) => (document.getElementById("lbl-w1-debounce").textContent = `${e.target.value} ms`);
   rngDeb.onchange = async (e) => {
-    await window.pywebview.api.w1_set_debounce(Number(e.target.value));
+    if (!await write(window.pywebview.api.w1_set_debounce(Number(e.target.value)))) return;
     showToast(`Debounce: ${e.target.value} ms`);
   };
 
   panel.querySelectorAll(".w1-sleep-btn").forEach((btn) => {
     btn.onclick = async () => {
       const sec = Number(btn.dataset.sec);
-      const res = await window.pywebview.api.w1_set_sleep_timer(sec);
+      const res = await write(window.pywebview.api.w1_set_sleep_timer(sec));
+      if (!res) return;
       if (res.ok) {
         panel.querySelectorAll(".w1-sleep-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
@@ -1315,12 +1404,12 @@ function renderWraithW1Panel(panel, dev, state) {
   const rngSpeed = document.getElementById("rng-w1-speed");
   rngSpeed.oninput = (e) => (document.getElementById("lbl-w1-speed").textContent = `${e.target.value} / 20`);
   rngSpeed.onchange = async (e) => {
-    await window.pywebview.api.w1_set_pointer_speed(Number(e.target.value));
+    if (!await write(window.pywebview.api.w1_set_pointer_speed(Number(e.target.value)))) return;
     showToast(`İşaretçi hızı: ${e.target.value}/20`);
   };
 
   document.getElementById("chk-w1-epp").onchange = async (e) => {
-    await window.pywebview.api.w1_set_enhance_precision(e.target.checked);
+    if (!await write(window.pywebview.api.w1_set_enhance_precision(e.target.checked))) return;
     showToast(e.target.checked ? "Fare ivmesi açıldı" : "Fare ivmesi kapatıldı");
   };
 
@@ -1342,7 +1431,7 @@ function renderKeyboardPanel(panel, dev, state) {
         <div class="oled-hero-title">GAMEPOWER MEKANİK KLAVYE</div>
       </div>
       <div class="oled-hero-media">
-        <img id="kb-hero-img" data-device-img="gamepower-kb" class="oled-hero-img" src="${getDeviceAsset("gamepower-kb")}" alt="Gamepower Klavye" style="filter: ${kbCw.filter || "none"};" onerror="this.style.display='none';" />
+        <img id="kb-hero-img" data-device-img="gamepower-kb" class="oled-hero-img" src="${escapeHtml(getDeviceAsset("gamepower-kb"))}" alt="Gamepower Klavye" style="filter: ${kbCw.filter || "none"};" onerror="this.style.display='none';" />
       </div>
       <div class="oled-callouts">
         <div class="callout-pill">
@@ -1400,7 +1489,7 @@ function renderKeyboardPanel(panel, dev, state) {
         <span class="badge green">Bağlı</span>
       </div>
       <p class="muted" style="line-height: 1.6;">
-        USB Ürün Adı: <strong>${state.usb_product || "Gaming KB"}</strong> (${dev.vendor_id}:${dev.product_id}) · Sino Wealth kontrolcü.<br/>
+        USB Ürün Adı: <strong>${escapeHtml(state.usb_product || "Gaming KB")}</strong> (${escapeHtml(dev.vendor_id)}:${escapeHtml(dev.product_id)}) · Sino Wealth kontrolcü.<br/>
         Bu model driver'sız olduğu için dahili aydınlatma klavye üzerindeki <code>Fn</code> kombinasyonlarıyla yönetilir.
       </p>
     </div>
@@ -1415,6 +1504,10 @@ function renderKeyboardPanel(panel, dev, state) {
 
   document.getElementById("chk-kb-winlock").onchange = async (e) => {
     const res = await window.pywebview.api.kb_set_win_key_lock(e.target.checked);
+    if (!res.ok) {
+      e.target.checked = !e.target.checked;
+      return showToast(t("device_failed"));
+    }
     const badge = document.getElementById("kb-lock-badge");
     badge.textContent = res.win_key_lock ? "Kilitli" : "Açık";
     badge.className = `badge ${res.win_key_lock ? "green" : ""}`;
@@ -1466,7 +1559,7 @@ async function openInstalledAppPickerModal(initialExes, onConfirm) {
   `;
   document.body.appendChild(backdrop);
 
-  const close = () => backdrop.remove();
+  const close = () => { stopRecorders(); backdrop.remove(); };
   backdrop.addEventListener("click", (ev) => {
     if (ev.target === backdrop) close();
   });
@@ -1504,8 +1597,8 @@ async function openInstalledAppPickerModal(initialExes, onConfirm) {
       const initial = (a.name || a.exe || "?").charAt(0).toUpperCase();
       return `
         <button type="button" class="app-picker-item ${isSel ? "selected" : ""}" data-exe="${escapeHtml(a.exe)}">
-          ${a.icon
-            ? `<img class="app-picker-icon" src="${a.icon}" alt="" />`
+          ${/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(a.icon)
+            ? `<img class="app-picker-icon" src="${escapeHtml(a.icon)}" alt="" />`
             : `<span class="app-picker-icon-fallback">${escapeHtml(initial)}</span>`}
           <div class="app-picker-info">
             <div class="app-picker-name">${escapeHtml(a.name)}</div>
@@ -1593,18 +1686,18 @@ async function openProfilesView() {
             ${isActive ? `<span class="badge accent">${t("badge_active")}</span>` : `<span class="badge">${p.builtin ? t("badge_builtin") : t("badge_custom")}</span>`}
           </div>
           <div class="muted" style="font-size: 12px; line-height: 1.7;">
-            ${t("cat_headset")}: RGB <strong>${g.rgb_mode || "fixed"}</strong> · Sidetone <strong>%${g.sidetone ?? 0}</strong><br/>
-            ${t("cat_mouse")}: <strong>${w.polling_hz ? w.polling_hz + " Hz" : t("prof_keep_current")}</strong>${w.dpi_slot != null ? ` · <strong>${t("prof_stage")} ${w.dpi_slot + 1}</strong>` : ""}<br/>
+            ${t("cat_headset")}: RGB <strong>${escapeHtml(g.rgb_mode || "fixed")}</strong> · Sidetone <strong>%${escapeHtml(g.sidetone ?? 0)}</strong><br/>
+            ${t("cat_mouse")}: <strong>${escapeHtml(w.polling_hz ? w.polling_hz + " Hz" : t("prof_keep_current"))}</strong>${w.dpi_slot != null ? ` · <strong>${t("prof_stage")} ${escapeHtml(w.dpi_slot + 1)}</strong>` : ""}<br/>
             ${t("cat_keyboard")}: ${t("prof_win_lock")} <strong>${kb.win_key_lock ? t("stat_open") : t("stat_closed")}</strong>
             ${triggers ? `<br/>${t("prof_auto_label")}: <code>${escapeHtml(triggers)}</code>` : ""}
           </div>
           <div class="profile-card-actions">
-            <button class="${isActive ? "btn-secondary" : "btn-primary"} profile-apply-btn" data-id="${p.id}" style="flex: 1;">
+            <button class="${isActive ? "btn-secondary" : "btn-primary"} profile-apply-btn" data-id="${escapeHtml(p.id)}" style="flex: 1;">
               ${isActive ? t("prof_reapply") : t("prof_activate")}
             </button>
-            <button class="btn-secondary profile-edit-btn" data-id="${p.id}">${t("prof_edit")}</button>
-            <button class="btn-ghost profile-exp-btn" data-id="${p.id}">${t("prof_share")}</button>
-            ${!p.builtin ? `<button class="btn-ghost profile-del-btn" data-id="${p.id}">${t("prof_delete")}</button>` : ""}
+            <button class="btn-secondary profile-edit-btn" data-id="${escapeHtml(p.id)}">${t("prof_edit")}</button>
+            <button class="btn-ghost profile-exp-btn" data-id="${escapeHtml(p.id)}">${t("prof_share")}</button>
+            ${!p.builtin ? `<button class="btn-ghost profile-del-btn" data-id="${escapeHtml(p.id)}">${t("prof_delete")}</button>` : ""}
           </div>
         </div>
         `;
@@ -1778,7 +1871,7 @@ function openProfileEditor(profile) {
           <select id="ed-w1-poll" class="field-input">
             <option value="none" ${w.polling_hz == null ? "selected" : ""}>${t("prof_keep_current_long")}</option>
             ${[125, 250, 500, 1000, 2000, 4000, 8000].map((hz) => `
-              <option value="${hz}" ${Number(w.polling_hz) === hz ? "selected" : ""}>${hz >= 1000 ? `${hz / 1000}K Hz (${hz})` : `${hz} Hz`}</option>
+              <option value="${escapeHtml(hz)}" ${Number(w.polling_hz) === hz ? "selected" : ""}>${hz >= 1000 ? `${hz / 1000}K Hz (${escapeHtml(hz)})` : `${escapeHtml(hz)} Hz`}</option>
             `).join("")}
           </select>
         </div>
@@ -1814,22 +1907,22 @@ function openProfileEditor(profile) {
         <div class="grid-2" style="gap: 10px;">
           <div class="rgb-row sub-box" style="flex-direction: row;">
             <span style="font-size: 12.5px; font-weight: 600;">${t("prof_top_color")}</span>
-            <input id="ed-c-top" type="color" value="${g.color_top || "#00e5ff"}" />
+            <input id="ed-c-top" type="color" value="${escapeHtml(g.color_top || "#00e5ff")}" />
           </div>
           <div class="rgb-row sub-box" style="flex-direction: row;">
             <span style="font-size: 12.5px; font-weight: 600;">${t("prof_bot_color")}</span>
-            <input id="ed-c-bot" type="color" value="${g.color_bottom || "#7c3aed"}" />
+            <input id="ed-c-bot" type="color" value="${escapeHtml(g.color_bottom || "#7c3aed")}" />
           </div>
         </div>
       </div>
       <div class="grid-2" style="margin-top: 4px;">
         <div class="control-row">
-          <div class="control-label"><span>${t("prof_brightness")}</span><strong id="lbl-ed-bright">${g.brightness ?? 100}%</strong></div>
-          <input id="ed-bright" type="range" min="5" max="100" value="${g.brightness ?? 100}" />
+          <div class="control-label"><span>${t("prof_brightness")}</span><strong id="lbl-ed-bright">${escapeHtml(g.brightness ?? 100)}%</strong></div>
+          <input id="ed-bright" type="range" min="5" max="100" value="${escapeHtml(g.brightness ?? 100)}" />
         </div>
         <div class="control-row">
-          <div class="control-label"><span>${t("prof_sidetone")}</span><strong id="lbl-ed-side">${g.sidetone ?? 0}%</strong></div>
-          <input id="ed-side" type="range" min="0" max="100" value="${g.sidetone ?? 0}" />
+          <div class="control-label"><span>${t("prof_sidetone")}</span><strong id="lbl-ed-side">${escapeHtml(g.sidetone ?? 0)}%</strong></div>
+          <input id="ed-side" type="range" min="0" max="100" value="${escapeHtml(g.sidetone ?? 0)}" />
         </div>
       </div>
     </div>
@@ -1845,9 +1938,9 @@ function openProfileEditor(profile) {
       <div class="eq-grid">
         ${EQ_FREQS.map((freq, idx) => `
           <div class="eq-band">
-            <span class="eq-val" id="ed-eq-val-${idx}">${gains[idx] > 0 ? "+" : ""}${gains[idx]} dB</span>
+            <span class="eq-val" id="ed-eq-val-${idx}">${gains[idx] > 0 ? "+" : ""}${escapeHtml(gains[idx])} dB</span>
             <div class="eq-slider-wrap">
-              <input class="eq-slider ed-eq-slider" id="ed-eq-band-${idx}" type="range" min="-12" max="12" step="1" value="${gains[idx]}" data-idx="${idx}" />
+              <input class="eq-slider ed-eq-slider" id="ed-eq-band-${idx}" type="range" min="-12" max="12" step="1" value="${escapeHtml(gains[idx])}" data-idx="${idx}" />
             </div>
             <span class="eq-freq">${freq}</span>
           </div>
@@ -1945,40 +2038,42 @@ function openProfileEditor(profile) {
    Multi-Brand Family Panels (SteelSeries/HyperX/Corsair/Razer & Logitech/Compx Mice)
    ============================================================ */
 function renderFamilyHeadsetPanel(panel, dev, state) {
+  const write = deviceWriter(panel, state, () => renderFamilyHeadsetPanel(panel, dev, state));
   const bat = state.battery || {};
   const audio = state.audio || {};
   const isWired = Boolean(state.wired || bat.wired);
   const pct = !isWired && bat.available && bat.percent != null ? bat.percent : null;
-  const hasLighting = Boolean(state.has_lighting);
-  const hasHwEq = Boolean(state.has_hw_eq);
-  const hasHw71 = Boolean(state.has_hw_71);
+  const hasLighting = supports(state, "lighting");
+  const hasHwEq = supports(state, "eq");
+  const hasHw71 = supports(state, "surround_71");
   const singleColor = state.single_color_hex || null;
   const light = Object.assign({ mode: "fixed", color: singleColor || "#ef4444", brightness: 100 }, state.lighting || {});
+  light.color = safeRgb(light.color, "#ef4444");
   const gains = Array.isArray(state.eq) && state.eq.length === 10 ? [...state.eq] : new Array(10).fill(0);
   const cw = getActiveColorwayObj(dev);
   const heroGlow = hasLighting
     ? (light.mode === "off" ? "transparent" : `${light.color || "#ef4444"}44`)
     : (dev.id === "asus-fusion-300" ? "rgba(239, 68, 68, 0.24)" : (cw.glow || "rgba(56, 189, 248, 0.24)"));
-  const deckClass = (hasHwEq && hasLighting) ? "bento-3" : ((hasHwEq || hasLighting || !isWired) ? "grid-2" : "grid-2");
+  const deckClass = hasHwEq && hasLighting ? "bento-3" : "grid-2";
 
   panel.innerHTML = `
-    <div id="fh-hero" class="oled-hero" style="--glow-top: ${heroGlow}; --glow-bot: rgba(124, 58, 237, 0.16);">
+    <div id="fh-hero" class="oled-hero" style="--glow-top: ${escapeHtml(heroGlow)}; --glow-bot: rgba(124, 58, 237, 0.16);">
       <div class="oled-hero-glow"></div>
       <div class="oled-hero-header">
         <div class="oled-hero-title">${escapeHtml(dev.name.toUpperCase())}</div>
       </div>
       <div class="oled-hero-media">
-        <img id="fh-hero-img" data-device-img="${escapeHtml(dev.id)}" data-device-cat="headset" class="oled-hero-img" src="${getDeviceAsset(dev.id, "headset")}" alt="${escapeHtml(dev.name)}" style="filter: ${cw.filter || "none"};" onerror="this.style.display='none';" />
+        <img id="fh-hero-img" data-device-img="${escapeHtml(dev.id)}" data-device-cat="headset" class="oled-hero-img" src="${escapeHtml(getDeviceAsset(dev.id, "headset"))}" alt="${escapeHtml(dev.name)}" style="filter: ${cw.filter || "none"};" onerror="this.style.display='none';" />
       </div>
       ${renderColorwayPickerHtml(dev, "fh")}
     </div>
 
     <div class="telemetry-strip">
-      <div class="telemetry-pill">${isWired ? "🔌 <strong>Kablolu USB 7.1</strong>" : `🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong>`}</div>
-      <div class="telemetry-pill">🔊 Ses: <strong id="fh-out-pill">${audio.output_volume ?? 0}%</strong></div>
-      <div class="telemetry-pill">🎙️ Mikrofon: <strong id="fh-mic-pill">${audio.mic_muted ? "Sessiz" : `%${audio.mic_volume ?? 0}`}</strong></div>
+      <div class="telemetry-pill">${isWired ? "🔌 <strong>Kablolu USB 7.1</strong>" : `🔋 <strong>${pct != null ? `%${escapeHtml(pct)}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong>`}</div>
+      ${audio.matched_endpoint ? `<div class="telemetry-pill">🔊 Ses: <strong id="fh-out-pill">${escapeHtml(audio.output_volume ?? 0)}%</strong></div>` : ""}
+      ${audio.mic_matched_endpoint ? `<div class="telemetry-pill">🎙️ Mikrofon: <strong id="fh-mic-pill">${audio.mic_muted ? "Sessiz" : `%${escapeHtml(audio.mic_volume ?? 0)}`}</strong></div>` : ""}
       ${hasHw71 ? `<div class="telemetry-pill">🎧 7.1 Surround: <strong id="fh-71-pill">${state.surround_71 ? "Açık" : "Kapalı"}</strong></div>` : ""}
-      ${!isWired ? `<div class="telemetry-pill">🎛️ Sidetone: <strong id="fh-side-pill">${state.sidetone ?? 0}%</strong></div>` : ""}
+      ${supports(state, "sidetone") ? `<div class="telemetry-pill">🎛️ Sidetone: <strong id="fh-side-pill">${escapeHtml(state.sidetone ?? 0)}%</strong></div>` : ""}
     </div>
 
     <div class="${deckClass}">
@@ -2000,9 +2095,9 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
           <div class="eq-grid">
             ${EQ_FREQS.map((freq, idx) => `
               <div class="eq-band">
-                <span class="eq-val" id="fh-eq-val-${idx}">${gains[idx] > 0 ? "+" : ""}${gains[idx]}</span>
+                <span class="eq-val" id="fh-eq-val-${idx}">${gains[idx] > 0 ? "+" : ""}${escapeHtml(gains[idx])}</span>
                 <div class="eq-slider-wrap">
-                  <input class="eq-slider fh-eq-slider" id="fh-eq-band-${idx}" type="range" min="-12" max="12" step="1" value="${gains[idx]}" data-idx="${idx}" />
+                  <input class="eq-slider fh-eq-slider" id="fh-eq-band-${idx}" type="range" min="-12" max="12" step="1" value="${escapeHtml(gains[idx])}" data-idx="${idx}" />
                 </div>
                 <span class="eq-freq">${freq.replace("Hz", "")}</span>
               </div>
@@ -2016,14 +2111,14 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
         <div class="card">
           <div class="card-header">
             <div class="card-title">AYDINLATMA</div>
-            <span id="fh-rgb-hex" class="hex-pill" style="background: ${light.mode === "off" ? "#3f3f46" : light.color};">${light.mode === "off" ? "KAPALI" : light.color.toUpperCase()}</span>
+            <span id="fh-rgb-hex" class="hex-pill" style="background: ${escapeHtml(light.mode === "off" ? "#3f3f46" : light.color)};">${escapeHtml(light.mode === "off" ? "KAPALI" : light.color.toUpperCase())}</span>
           </div>
           <div class="sub-box">
             <div class="rgb-row">
               <strong style="font-size: 12.5px;">${singleColor ? "Kırmızı ROG LED" : "LED Rengi"}</strong>
               ${singleColor
                 ? `<span class="badge accent">ROG Red</span>`
-                : `<input id="fh-rgb-color" type="color" value="${light.color}" />`}
+                : `<input id="fh-rgb-color" type="color" value="${escapeHtml(light.color)}" />`}
             </div>
             <div class="pill-group">
               ${(singleColor
@@ -2034,8 +2129,8 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
               `).join("")}
             </div>
             <div class="control-row">
-              <div class="control-label"><span>Parlaklık</span><strong id="fh-rgb-bright-lbl" class="tabular">${light.brightness}%</strong></div>
-              <input id="fh-rgb-bright" type="range" min="10" max="100" value="${light.brightness}" />
+              <div class="control-label"><span>Parlaklık</span><strong id="fh-rgb-bright-lbl" class="tabular">${escapeHtml(light.brightness)}%</strong></div>
+              <input id="fh-rgb-bright" type="range" min="10" max="100" value="${escapeHtml(light.brightness)}" />
             </div>
           </div>
         </div>
@@ -2049,22 +2144,22 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
         </div>
         <div class="control-row">
           <div class="control-label">
-            <span>Hoparlör · <strong id="fh-out-lbl">${audio.output_volume ?? 50}%</strong></span>
+            <span>Hoparlör · <strong id="fh-out-lbl">${escapeHtml(audio.output_volume ?? 50)}%</strong></span>
             <button id="fh-out-mute" class="mute-btn ${audio.output_muted ? "muted" : ""}">${audio.output_muted ? "Sessiz" : "Açık"}</button>
           </div>
-          <input id="fh-out-vol" type="range" min="0" max="100" value="${audio.output_volume ?? 50}" />
+          <input id="fh-out-vol" type="range" min="0" max="100" value="${escapeHtml(audio.output_volume ?? 50)}" />
         </div>
         <div class="control-row">
           <div class="control-label">
-            <span>Mikrofon · <strong id="fh-mic-lbl">${audio.mic_volume ?? 80}%</strong></span>
+            <span>Mikrofon · <strong id="fh-mic-lbl">${escapeHtml(audio.mic_volume ?? 80)}%</strong></span>
             <button id="fh-mic-mute" class="mute-btn ${audio.mic_muted ? "muted" : ""}">${audio.mic_muted ? "Sessiz" : "Açık"}</button>
           </div>
-          <input id="fh-mic-vol" type="range" min="0" max="100" value="${audio.mic_volume ?? 80}" />
+          <input id="fh-mic-vol" type="range" min="0" max="100" value="${escapeHtml(audio.mic_volume ?? 80)}" />
         </div>
-        ${!isWired ? `
+        ${supports(state, "sidetone") ? `
           <div class="control-row">
-            <div class="control-label"><span>Sidetone · <strong id="fh-side-lbl">${state.sidetone ?? 0}%</strong></span></div>
-            <input id="fh-side" type="range" min="0" max="100" value="${state.sidetone ?? 0}" />
+            <div class="control-label"><span>Sidetone · <strong id="fh-side-lbl">${escapeHtml(state.sidetone ?? 0)}%</strong></span></div>
+            <input id="fh-side" type="range" min="0" max="100" value="${escapeHtml(state.sidetone ?? 0)}" />
           </div>
         ` : ""}
         ${hasHw71 ? `
@@ -2082,19 +2177,19 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
       ${!isWired ? `
         <div class="card">
           <div class="card-header">
-            <div class="card-title">PİL & UYKU</div>
-            <span class="badge green">${pct != null ? `%${pct}` : t("connected")}</span>
+            <div class="card-title">${supports(state, "inactive_min") ? "PİL & UYKU" : t("connected")}</div>
+            <span class="badge green">${pct != null ? `%${escapeHtml(pct)}` : t("connected")}</span>
           </div>
           <div class="battery-bar-wrap">
-            <div class="battery-bar-fill" style="width: ${pct ?? 0}%"></div>
+            <div class="battery-bar-fill" style="width: ${Number(pct ?? 0)}%"></div>
           </div>
-          <div class="control-row">
-            <div class="control-label"><span>Otomatik Uyku Süresi</span><strong id="fh-sleep-lbl">${state.inactive_min ?? 15} dk</strong></div>
+          ${supports(state, "inactive_min") ? `<div class="control-row">
+            <div class="control-label"><span>Otomatik Uyku Süresi</span><strong id="fh-sleep-lbl">${escapeHtml(state.inactive_min ?? 15)} dk</strong></div>
             <div class="pill-group">
               ${[0, 5, 15, 30, 60].map((m) => `<button class="pill fh-sleep-btn ${Number(state.inactive_min ?? 15) === m ? "active" : ""}" data-min="${m}">${m === 0 ? "Kapalı" : `${m} dk`}</button>`).join("")}
             </div>
-          </div>
-          ${state.family === "steelseries_nova" ? `
+          </div>` : ""}
+          ${supports(state, "mic_led") ? `
             <div class="control-row">
               <div class="control-label"><span>Mikrofon LED Parlaklığı</span></div>
               <div class="pill-group">
@@ -2110,8 +2205,8 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
             <span class="badge green">Kablolu USB 7.1</span>
           </div>
           <p class="muted" style="line-height: 1.6;">
-            <strong>${escapeHtml(dev.name)}</strong> (${dev.vendor_id}:${dev.product_id}) · ${escapeHtml(dev.brand)}.<br/>
-            Ses ve mikrofon kontrolü doğrudan aktif; 7.1 Surround kulaklık üzerindeki donanım tuşundan veya Windows Ses Ayarları'ndan yönetilebilir.
+            <strong>${escapeHtml(dev.name)}</strong> (${escapeHtml(dev.vendor_id)}:${escapeHtml(dev.product_id)}) · ${escapeHtml(dev.brand)}.<br/>
+            ${audio.matched_endpoint ? escapeHtml(audio.endpoint_name) : t("endpoint_missing")}
           </p>
           <button id="fh-open-win-sound" class="btn-secondary" style="align-self: flex-start;">${t("mixer_win_sound")}</button>
         </div>
@@ -2128,7 +2223,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
 
   // Wire 10-band EQ
   async function pushFamilyEq() {
-    await window.pywebview.api.family_headset_set(dev.id, "eq", gains);
+    if (!await write(window.pywebview.api.family_headset_set(dev.id, "eq", gains))) return;
     showToast("Ekolayzır uygulandı");
   }
   panel.querySelectorAll(".fh-eq-slider").forEach((sl) => {
@@ -2168,7 +2263,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
       if (hero) {
         hero.style.setProperty("--glow-top", light.mode === "off" ? "transparent" : `${light.color}44`);
       }
-      await window.pywebview.api.family_headset_set(dev.id, "lighting", light);
+      if (!await write(window.pywebview.api.family_headset_set(dev.id, "lighting", light))) return;
       showToast("Aydınlatma güncellendi");
     };
     panel.querySelectorAll(".fh-rgb-mode").forEach((btn) => {
@@ -2201,17 +2296,17 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
     document.getElementById("fh-out-lbl").textContent = `${e.target.value}%`;
     document.getElementById("fh-out-pill").textContent = `${e.target.value}%`;
   };
-  document.getElementById("fh-out-vol").onchange = (e) => window.pywebview.api.family_headset_set(dev.id, "out_vol", Number(e.target.value));
-  document.getElementById("fh-out-mute").onclick = async (e) => { om = !om; await window.pywebview.api.family_headset_set(dev.id, "out_mute", om); e.target.textContent = om ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", om); };
+  document.getElementById("fh-out-vol").onchange = (e) => write(window.pywebview.api.family_headset_set(dev.id, "out_vol", Number(e.target.value)));
+  document.getElementById("fh-out-mute").onclick = async (e) => { om = !om; if (!await write(window.pywebview.api.family_headset_set(dev.id, "out_mute", om))) return; e.target.textContent = om ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", om); };
   document.getElementById("fh-mic-vol").oninput = (e) => {
     document.getElementById("fh-mic-lbl").textContent = `${e.target.value}%`;
     const mp = document.getElementById("fh-mic-pill");
     if (mp && !mm) mp.textContent = `%${e.target.value}`;
   };
-  document.getElementById("fh-mic-vol").onchange = (e) => window.pywebview.api.family_headset_set(dev.id, "mic_vol", Number(e.target.value));
+  document.getElementById("fh-mic-vol").onchange = (e) => write(window.pywebview.api.family_headset_set(dev.id, "mic_vol", Number(e.target.value)));
   document.getElementById("fh-mic-mute").onclick = async (e) => {
     mm = !mm;
-    await window.pywebview.api.family_headset_set(dev.id, "mic_mute", mm);
+    if (!await write(window.pywebview.api.family_headset_set(dev.id, "mic_mute", mm))) return;
     e.target.textContent = mm ? "Sessiz" : "Açık";
     e.target.classList.toggle("muted", mm);
     const mp = document.getElementById("fh-mic-pill");
@@ -2224,7 +2319,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
       const sp = document.getElementById("fh-side-pill");
       if (sp) sp.textContent = `${e.target.value}%`;
     };
-    sideEl.onchange = (e) => window.pywebview.api.family_headset_set(dev.id, "sidetone", Number(e.target.value));
+    sideEl.onchange = (e) => write(window.pywebview.api.family_headset_set(dev.id, "sidetone", Number(e.target.value)));
   }
   const winSndBtn = document.getElementById("fh-open-win-sound");
   if (winSndBtn) {
@@ -2233,7 +2328,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
   const chk71 = document.getElementById("fh-71");
   if (chk71) {
     chk71.onchange = async (e) => {
-      await window.pywebview.api.family_headset_set(dev.id, "surround_71", e.target.checked);
+      if (!await write(window.pywebview.api.family_headset_set(dev.id, "surround_71", e.target.checked))) return;
       const p71 = document.getElementById("fh-71-pill");
       if (p71) p71.textContent = e.target.checked ? "Açık" : "Kapalı";
       showToast(e.target.checked ? "7.1 Surround açıldı" : "7.1 Surround kapatıldı");
@@ -2242,7 +2337,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
   panel.querySelectorAll(".fh-sleep-btn").forEach((btn) => {
     btn.onclick = async () => {
       const m = Number(btn.dataset.min);
-      await window.pywebview.api.family_headset_set(dev.id, "inactive_min", m);
+      if (!await write(window.pywebview.api.family_headset_set(dev.id, "inactive_min", m))) return;
       panel.querySelectorAll(".fh-sleep-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById("fh-sleep-lbl").textContent = m === 0 ? "Kapalı" : `${m} dk`;
@@ -2252,20 +2347,23 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
   panel.querySelectorAll(".fh-mled-btn").forEach((btn) => {
     btn.onclick = async () => {
       const lvl = Number(btn.dataset.lvl);
-      await window.pywebview.api.family_headset_set(dev.id, "mic_led", lvl);
+      if (!await write(window.pywebview.api.family_headset_set(dev.id, "mic_led", lvl))) return;
       panel.querySelectorAll(".fh-mled-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       showToast("Mikrofon LED güncellendi");
     };
   });
+  filterAudioControls(panel, state, "fh-out-vol", "fh-mic-vol");
 }
 
 function renderFamilyMousePanel(panel, dev, state) {
+  const write = deviceWriter(panel, state, () => renderFamilyMousePanel(panel, dev, state));
   const bat = state.battery || {};
   const pct = bat.available && bat.percent != null ? bat.percent : null;
-  const isLogi = state.family === "logitech_hidpp_mouse";
-  const isCompx = state.family === "compx_mouse" || state.family === "asus_rog_mouse";
-  const pollList = isLogi ? [125, 250, 500, 1000] : [125, 250, 500, 1000, 2000, 4000, 8000];
+  const has = (key) => supports(state, key);
+  const hasSlots = has("dpi_slot");
+  const canWrite = has("dpi") || has("polling_rate");
+  const pollList = has("polling_rate") ? state.polling_rates || [] : [];
   const dpiSlots = state.dpi_slots || [{ slot: 0, dpi: 400 }, { slot: 1, dpi: 800 }, { slot: 2, dpi: 1600 }, { slot: 3, dpi: 3200 }];
   let activeSlot = Number(state.active_dpi_slot ?? 0);
   const cw = getActiveColorwayObj(dev);
@@ -2278,94 +2376,97 @@ function renderFamilyMousePanel(panel, dev, state) {
         <div class="oled-hero-sub">${escapeHtml(dev.brand)}</div>
       </div>
       <div class="oled-hero-media">
-        <img id="fm-hero-img" data-device-img="${escapeHtml(dev.id)}" data-device-cat="mouse" class="oled-hero-img" src="${getDeviceAsset(dev.id, "mouse")}" alt="${escapeHtml(dev.name)}" style="filter: ${cw.filter || "none"};" onerror="this.style.display='none';" />
+        <img id="fm-hero-img" data-device-img="${escapeHtml(dev.id)}" data-device-cat="mouse" class="oled-hero-img" src="${escapeHtml(getDeviceAsset(dev.id, "mouse"))}" alt="${escapeHtml(dev.name)}" style="filter: ${cw.filter || "none"};" onerror="this.style.display='none';" />
       </div>
       ${renderColorwayPickerHtml(dev, "fm")}
     </div>
 
     <div class="telemetry-strip">
-      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong></div>
-      <div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${state.dpi ?? 800}</strong></div>
-      <div class="telemetry-pill">⚡ Polling: <strong id="fm-poll-pill">${state.polling_hz ?? 1000} Hz</strong></div>
-      ${isCompx ? `<div class="telemetry-pill">📏 LOD: <strong id="fm-lod-pill">${state.lod_mm ?? 1} mm</strong></div>` : ""}
-      ${isCompx ? `<div class="telemetry-pill">⏱️ Debounce: <strong id="fm-deb-pill">${state.debounce_ms ?? 2} ms</strong></div>` : ""}
+      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${escapeHtml(pct)}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong></div>
+      ${canWrite ? `
+      ${has("dpi") ? `<div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${escapeHtml(state.dpi ?? 800)}</strong></div>` : ""}
+      ${has("polling_rate") ? `<div class="telemetry-pill">⚡ Polling: <strong id="fm-poll-pill">${escapeHtml(state.polling_hz ?? 1000)} Hz</strong></div>` : ""}
+      ${has("lod") ? `<div class="telemetry-pill">📏 LOD: <strong id="fm-lod-pill">${escapeHtml(state.lod_mm ?? 1)} mm</strong></div>` : ""}
+      ${has("debounce") ? `<div class="telemetry-pill">⏱️ Debounce: <strong id="fm-deb-pill">${escapeHtml(state.debounce_ms ?? 2)} ms</strong></div>` : ""}
+      ` : `<span class="muted">${t("mouse_read_only")}</span>`}
     </div>
 
-    <div class="grid-2">
-      <!-- DPI Card (4-stage for Compx/ATK, single slider for Logitech) -->
+    ${canWrite ? `<div class="grid-2">
+      ${has("dpi") ? `<!-- DPI Card (4-stage for Compx/ATK, single slider for Logitech) -->
       <div class="card">
         <div class="card-header">
-          <div class="card-title">${isCompx ? "4 Kademeli DPI Kontrolü" : "Donanım DPI Kontrolü"}</div>
-          <span class="badge accent">${dev.brand}</span>
+          <div class="card-title">${hasSlots ? "4 Kademeli DPI Kontrolü" : "Donanım DPI Kontrolü"}</div>
+          <span class="badge accent">${escapeHtml(dev.brand)}</span>
         </div>
-        ${isCompx ? `
+        ${hasSlots ? `
           <div style="display: flex; flex-direction: column; gap: 8px;">
             ${dpiSlots.map((s) => `
-              <div class="sub-box" id="fm-slot-box-${s.slot}" style="border-color: ${s.slot === activeSlot ? "var(--accent)" : "var(--border)"};">
+              <div class="sub-box" id="fm-slot-box-${escapeHtml(s.slot)}" style="border-color: ${s.slot === activeSlot ? "var(--accent)" : "var(--border)"};">
                 <div class="control-label">
-                  <span><strong>Kademe ${s.slot + 1}</strong> · <strong id="fm-slot-lbl-${s.slot}">${s.dpi} DPI</strong></span>
-                  <button class="pill fm-slot-act ${s.slot === activeSlot ? "active" : ""}" data-slot="${s.slot}">
+                  <span><strong>Kademe ${escapeHtml(s.slot + 1)}</strong> · <strong id="fm-slot-lbl-${escapeHtml(s.slot)}">${escapeHtml(s.dpi)} DPI</strong></span>
+                  <button class="pill fm-slot-act ${s.slot === activeSlot ? "active" : ""}" data-slot="${escapeHtml(s.slot)}">
                     ${s.slot === activeSlot ? "Aktif" : "Aktif Yap"}
                   </button>
                 </div>
-                <input class="fm-slot-sl" data-slot="${s.slot}" type="range" min="100" max="12800" step="50" value="${Math.min(12800, s.dpi)}" />
+                <input class="fm-slot-sl" data-slot="${escapeHtml(s.slot)}" type="range" min="100" max="12800" step="50" value="${Math.min(12800, s.dpi)}" />
               </div>
             `).join("")}
           </div>
         ` : `
           <div class="control-row">
-            <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${state.dpi ?? 800} DPI</strong></div>
-            <input id="fm-dpi" type="range" min="100" max="12800" step="50" value="${Math.min(12800, state.dpi ?? 800)}" />
+            <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${escapeHtml(state.dpi ?? 800)} DPI</strong></div>
+            <input id="fm-dpi" type="range" min="100" max="12800" step="50" value="${escapeHtml(Math.min(12800, state.dpi ?? 800))}" />
           </div>
         `}
-      </div>
+      </div>` : ""}
 
-      <!-- Polling & Sensor Card -->
+      ${has("polling_rate") || hasSlots ? `<!-- Polling & Sensor Card -->
       <div class="card">
         <div class="card-header">
           <div class="card-title">Polling Rate & Sensör</div>
-          <span id="fm-poll-badge" class="badge accent">${state.polling_hz ?? 1000} Hz</span>
+          <span id="fm-poll-badge" class="badge accent">${escapeHtml(state.polling_hz ?? 1000)} Hz</span>
         </div>
         <div class="control-row">
           <div class="control-label"><span>Polling Rate (Bildirim Hızı)</span></div>
           <div class="pill-group">
-            ${pollList.map((hz) => `<button class="pill fm-poll-btn ${Number(state.polling_hz) === hz ? "active" : ""}" data-hz="${hz}">${hz >= 1000 ? `${hz / 1000}K Hz` : `${hz} Hz`}</button>`).join("")}
+            ${pollList.map((hz) => `<button class="pill fm-poll-btn ${Number(state.polling_hz) === hz ? "active" : ""}" data-hz="${escapeHtml(hz)}">${hz >= 1000 ? `${hz / 1000}K Hz` : `${escapeHtml(hz)} Hz`}</button>`).join("")}
           </div>
         </div>
-        ${isCompx ? `
-          <div class="control-row">
+        ${hasSlots ? `
+          ${has("lod") ? `<div class="control-row">
             <div class="control-label"><span>Lift-Off Distance (LOD)</span></div>
             <div class="pill-group">
               ${[1, 2].map((mm) => `<button class="pill fm-lod-btn ${Number(state.lod_mm ?? 1) === mm ? "active" : ""}" data-lod="${mm}">${mm} mm</button>`).join("")}
             </div>
-          </div>
+          </div>` : ""}
           <hr class="divider" />
-          <div class="switch-row">
+          ${has("motion_sync") ? `<div class="switch-row">
             <span style="font-size: 13px; font-weight: 600;">Motion Sync</span>
             ${renderToggle("fm-motion", Boolean(state.motion_sync))}
-          </div>
-          <div class="switch-row">
+          </div>` : ""}
+          ${has("ripple") ? `<div class="switch-row">
             <span style="font-size: 13px; font-weight: 600;">Ripple Control</span>
             ${renderToggle("fm-ripple", Boolean(state.ripple))}
-          </div>
-          <div class="switch-row">
+          </div>` : ""}
+          ${has("angle_snap") ? `<div class="switch-row">
             <span style="font-size: 13px; font-weight: 600;">Angle Snapping</span>
             ${renderToggle("fm-angle", Boolean(state.angle_snap))}
-          </div>
-          <div class="control-row">
-            <div class="control-label"><span>Debounce Süresi</span><strong id="fm-deb-lbl">${state.debounce_ms ?? 2} ms</strong></div>
-            <input id="fm-deb" type="range" min="0" max="20" step="1" value="${state.debounce_ms ?? 2}" />
-          </div>
+          </div>` : ""}
+          ${has("debounce") ? `<div class="control-row">
+            <div class="control-label"><span>Debounce Süresi</span><strong id="fm-deb-lbl">${escapeHtml(state.debounce_ms ?? 2)} ms</strong></div>
+            <input id="fm-deb" type="range" min="0" max="20" step="1" value="${escapeHtml(state.debounce_ms ?? 2)}" />
+          </div>` : ""}
         ` : ""}
-      </div>
+      </div>` : ""}
     </div>
+    ` : ""}
 
     <div class="grid-2">
-      ${isCompx ? `
+      ${has("sleep") ? `
         <div class="card">
           <div class="card-header">
             <div class="card-title">Uyku Zamanlayıcısı</div>
-            <span id="fm-sleep-badge" class="badge">${state.sleep_timer_s ?? 300} sn</span>
+            <span id="fm-sleep-badge" class="badge">${escapeHtml(state.sleep_timer_s ?? 300)} sn</span>
           </div>
           <div class="pill-group">
             ${[[30, "30 sn"], [60, "1 dk"], [180, "3 dk"], [300, "5 dk"], [600, "10 dk"], [900, "15 dk"]].map(([sec, lbl]) => `
@@ -2378,11 +2479,11 @@ function renderFamilyMousePanel(panel, dev, state) {
       <div class="card">
         <div class="card-header">
           <div class="card-title">Windows Fare Ayarları</div>
-          <span class="badge">${dev.vendor_id}:${dev.product_id}</span>
+          <span class="badge">${escapeHtml(dev.vendor_id)}:${escapeHtml(dev.product_id)}</span>
         </div>
         <div class="control-row">
-          <div class="control-label"><span>İşaretçi Hızı</span><strong id="fm-spd-lbl">${state.pointer_speed ?? 10} / 20</strong></div>
-          <input id="fm-spd" type="range" min="1" max="20" value="${state.pointer_speed ?? 10}" />
+          <div class="control-label"><span>İşaretçi Hızı</span><strong id="fm-spd-lbl">${escapeHtml(state.pointer_speed ?? 10)} / 20</strong></div>
+          <input id="fm-spd" type="range" min="1" max="20" value="${escapeHtml(state.pointer_speed ?? 10)}" />
         </div>
         <div class="switch-row">
           <span style="font-size: 13px; font-weight: 600;">İşaretçi Hassasiyetini Artır (İvme)</span>
@@ -2403,7 +2504,11 @@ function renderFamilyMousePanel(panel, dev, state) {
     if (img) img.style.filter = cwObj.filter || "none";
   });
 
-  if (isCompx) {
+  async function writeMouse(kind, value) {
+    return Boolean(await write(window.pywebview.api.family_mouse_set(dev.id, kind, value)));
+  }
+
+  if (hasSlots) {
     panel.querySelectorAll(".fm-slot-sl").forEach((sl) => {
       sl.oninput = (e) => {
         const s = Number(e.target.dataset.slot);
@@ -2413,15 +2518,15 @@ function renderFamilyMousePanel(panel, dev, state) {
       sl.onchange = async (e) => {
         const s = Number(e.target.dataset.slot);
         const dpi = Number(e.target.value);
-        await window.pywebview.api.family_mouse_set(dev.id, "dpi_slot", { slot: s, dpi });
+        if (!await writeMouse("dpi_slot", { slot: s, dpi })) return;
         showToast(`Kademe ${s + 1}: ${dpi} DPI`);
       };
     });
     panel.querySelectorAll(".fm-slot-act").forEach((btn) => {
       btn.onclick = async () => {
         const s = Number(btn.dataset.slot);
+        if (!await writeMouse("switch_slot", s)) return;
         activeSlot = s;
-        await window.pywebview.api.family_mouse_set(dev.id, "switch_slot", s);
         panel.querySelectorAll(".fm-slot-act").forEach((b) => {
           const bs = Number(b.dataset.slot);
           b.classList.toggle("active", bs === s);
@@ -2435,26 +2540,26 @@ function renderFamilyMousePanel(panel, dev, state) {
     panel.querySelectorAll(".fm-lod-btn").forEach((btn) => {
       btn.onclick = async () => {
         const mm = Number(btn.dataset.lod);
-        await window.pywebview.api.family_mouse_set(dev.id, "lod", mm);
+        if (!await writeMouse("lod", mm)) return;
         panel.querySelectorAll(".fm-lod-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         document.getElementById("fm-lod-pill").textContent = `${mm} mm`;
         showToast(`LOD: ${mm} mm`);
       };
     });
-    document.getElementById("fm-motion").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "motion_sync", e.target.checked);
-    document.getElementById("fm-ripple").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "ripple", e.target.checked);
-    document.getElementById("fm-angle").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "angle_snap", e.target.checked);
+    if (has("motion_sync")) document.getElementById("fm-motion").onchange = (e) => writeMouse("motion_sync", e.target.checked);
+    if (has("ripple")) document.getElementById("fm-ripple").onchange = (e) => writeMouse("ripple", e.target.checked);
+    if (has("angle_snap")) document.getElementById("fm-angle").onchange = (e) => writeMouse("angle_snap", e.target.checked);
     const deb = document.getElementById("fm-deb");
-    deb.oninput = (e) => {
+    if (deb) deb.oninput = (e) => {
       document.getElementById("fm-deb-lbl").textContent = `${e.target.value} ms`;
       document.getElementById("fm-deb-pill").textContent = `${e.target.value} ms`;
     };
-    deb.onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "debounce", Number(e.target.value));
+    if (deb) deb.onchange = (e) => writeMouse("debounce", Number(e.target.value));
     panel.querySelectorAll(".fm-sleep-btn").forEach((btn) => {
       btn.onclick = async () => {
         const sec = Number(btn.dataset.sec);
-        await window.pywebview.api.family_mouse_set(dev.id, "sleep", sec);
+        if (!await writeMouse("sleep", sec)) return;
         panel.querySelectorAll(".fm-sleep-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         document.getElementById("fm-sleep-badge").textContent = `${sec} sn`;
@@ -2469,7 +2574,7 @@ function renderFamilyMousePanel(panel, dev, state) {
         document.getElementById("fm-dpi-pill").textContent = e.target.value;
       };
       dpiSl.onchange = async (e) => {
-        await window.pywebview.api.family_mouse_set(dev.id, "dpi", Number(e.target.value));
+        if (!await writeMouse("dpi", Number(e.target.value))) return;
         showToast(`DPI: ${e.target.value}`);
       };
     }
@@ -2477,7 +2582,7 @@ function renderFamilyMousePanel(panel, dev, state) {
   panel.querySelectorAll(".fm-poll-btn").forEach((btn) => {
     btn.onclick = async () => {
       const hz = Number(btn.dataset.hz);
-      await window.pywebview.api.family_mouse_set(dev.id, "polling", hz);
+      if (!await writeMouse("polling", hz)) return;
       panel.querySelectorAll(".fm-poll-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById("fm-poll-pill").textContent = `${hz} Hz`;
@@ -2486,14 +2591,15 @@ function renderFamilyMousePanel(panel, dev, state) {
     };
   });
   document.getElementById("fm-spd").oninput = (e) => (document.getElementById("fm-spd-lbl").textContent = `${e.target.value} / 20`);
-  document.getElementById("fm-spd").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "speed", Number(e.target.value));
-  document.getElementById("fm-epp").onchange = (e) => window.pywebview.api.family_mouse_set(dev.id, "epp", e.target.checked);
+  document.getElementById("fm-spd").onchange = (e) => write(window.pywebview.api.family_mouse_set(dev.id, "speed", Number(e.target.value)));
+  document.getElementById("fm-epp").onchange = (e) => write(window.pywebview.api.family_mouse_set(dev.id, "epp", e.target.checked));
 }
 
 function renderGamepadPanel(panel, dev, state) {
+  const write = deviceWriter(panel, state, () => renderGamepadPanel(panel, dev, state));
   const bat = state.battery || {};
   const pct = bat.available && bat.percent != null ? bat.percent : null;
-  const hasLightbar = state.kind === "dualsense" || state.kind === "ds4";
+  const hasLightbar = supports(state, "lightbar");
   const cw = getActiveColorwayObj(dev);
 
   panel.innerHTML = `
@@ -2504,19 +2610,19 @@ function renderGamepadPanel(panel, dev, state) {
         <div class="oled-hero-sub">${escapeHtml(dev.brand)}</div>
       </div>
       <div class="oled-hero-media">
-        <img id="gp-hero-img" data-device-img="${escapeHtml(dev.id)}" data-device-cat="gamepad" class="oled-hero-img" src="${getDeviceAsset(dev.id, "gamepad")}" alt="${escapeHtml(dev.name)}" style="filter: ${cw.filter || "none"};" onerror="this.style.display='none';" />
+        <img id="gp-hero-img" data-device-img="${escapeHtml(dev.id)}" data-device-cat="gamepad" class="oled-hero-img" src="${escapeHtml(getDeviceAsset(dev.id, "gamepad"))}" alt="${escapeHtml(dev.name)}" style="filter: ${cw.filter || "none"};" onerror="this.style.display='none';" />
       </div>
       ${renderColorwayPickerHtml(dev, "gp")}
     </div>
 
     <div class="telemetry-strip">
-      <div class="telemetry-pill">🎮 <strong>${dev.name}</strong></div>
-      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${pct}${bat.charging ? " ⚡" : ""}` : (bat.charging ? "Kablolu / Şarj" : "Bağlı")}</strong></div>
-      <div class="telemetry-pill">🏷️ <strong>${dev.brand}</strong></div>
+      <div class="telemetry-pill">🎮 <strong>${escapeHtml(dev.name)}</strong></div>
+      <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${escapeHtml(pct)}${bat.charging ? " ⚡" : ""}` : (bat.charging ? "Kablolu / Şarj" : "Bağlı")}</strong></div>
+      <div class="telemetry-pill">🏷️ <strong>${escapeHtml(dev.brand)}</strong></div>
     </div>
 
     <div class="grid-2">
-      <div class="card">
+      ${supports(state, "vibration") ? `<div class="card">
         <div class="card-header">
           <div class="card-title">TİTREŞİM MOTORLARI & TEST</div>
           <span class="badge accent">XInput / HID</span>
@@ -2530,19 +2636,19 @@ function renderGamepadPanel(panel, dev, state) {
           <input id="gp-vr" type="range" min="0" max="100" value="60" />
         </div>
         <button id="gp-test-vib" class="btn-primary">Seçili Güçte Titreşimi Test Et</button>
-      </div>
+      </div>` : ""}
 
       ${hasLightbar ? `
         <div class="card">
           <div class="card-header">
             <div class="card-title">LIGHTBAR RGB & TETİKLER</div>
-            <span id="gp-hex-pill" class="hex-pill" style="background: ${state.lightbar || "#38bdf8"};">${(state.lightbar || "#38bdf8").toUpperCase()}</span>
+            <span id="gp-hex-pill" class="hex-pill" style="background: ${escapeHtml(state.lightbar || "#38bdf8")};">${escapeHtml((state.lightbar || "#38bdf8").toUpperCase())}</span>
           </div>
           <div class="rgb-row">
             <span style="font-size: 12.5px; font-weight: 600;">Lightbar Rengi</span>
-            <input id="gp-lightbar-color" type="color" value="${state.lightbar || "#38bdf8"}" />
+            <input id="gp-lightbar-color" type="color" value="${escapeHtml(state.lightbar || "#38bdf8")}" />
           </div>
-          ${state.kind === "dualsense" ? `
+          ${supports(state, "triggers") ? `
             <hr class="divider" />
             <div class="control-row">
               <div class="control-label"><span>Adaptive Triggers (L2 / R2)</span></div>
@@ -2552,7 +2658,8 @@ function renderGamepadPanel(panel, dev, state) {
                 `).join("")}
               </div>
             </div>
-            <div class="control-row">
+          ` : ""}
+          ${supports(state, "player_leds") ? `<div class="control-row">
               <div class="control-label"><span>Player LED Göstergesi</span></div>
               <div class="pill-group">
                 ${[0, 1, 2, 3, 4].map((n) => `<button class="pill gp-pled-btn ${Number(state.player_leds ?? 1) === n ? "active" : ""}" data-n="${n}">${n === 0 ? "Kapalı" : `${n} LED`}</button>`).join("")}
@@ -2567,7 +2674,7 @@ function renderGamepadPanel(panel, dev, state) {
             <span class="badge green">Bağlı</span>
           </div>
           <p class="muted" style="line-height: 1.6;">
-            Kimlik: <code>${dev.vendor_id}:${dev.product_id}</code> · Marka: <strong>${dev.brand}</strong><br/>
+            Kimlik: <code>${escapeHtml(dev.vendor_id)}:${escapeHtml(dev.product_id)}</code> · Marka: <strong>${escapeHtml(dev.brand)}</strong><br/>
             Windows XInput / HID oyun kumandası olarak algılandı.
           </p>
         </div>
@@ -2582,20 +2689,24 @@ function renderGamepadPanel(panel, dev, state) {
     if (img) img.style.filter = cwObj.filter || "none";
   });
 
-  document.getElementById("gp-vl").oninput = (e) => (document.getElementById("gp-vl-lbl").textContent = `${e.target.value}%`);
-  document.getElementById("gp-vr").oninput = (e) => (document.getElementById("gp-vr-lbl").textContent = `${e.target.value}%`);
+  if (supports(state, "vibration")) {
+    document.getElementById("gp-vl").oninput = (e) => (document.getElementById("gp-vl-lbl").textContent = `${e.target.value}%`);
+    document.getElementById("gp-vr").oninput = (e) => (document.getElementById("gp-vr-lbl").textContent = `${e.target.value}%`);
 
-  document.getElementById("gp-test-vib").onclick = async () => {
-    const l = Number(document.getElementById("gp-vl").value);
-    const r = Number(document.getElementById("gp-vr").value);
-    const res = await window.pywebview.api.gamepad_test_vibration(dev.id, l, r);
-    showToast(res.ok ? `Titreşim testi (${l}% / ${r}%)` : (res.error || "Test başarısız"));
-  };
+    document.getElementById("gp-test-vib").onclick = async () => {
+      const l = Number(document.getElementById("gp-vl").value);
+      const r = Number(document.getElementById("gp-vr").value);
+      const res = await write(window.pywebview.api.gamepad_test_vibration(dev.id, l, r));
+      if (!res) return;
+      showToast(res.ok ? `Titreşim testi (${l}% / ${r}%)` : (res.error || "Test başarısız"));
+    };
 
+  }
   panel.querySelectorAll(".gp-trig-btn").forEach((btn) => {
     btn.onclick = async () => {
       const m = btn.dataset.mode;
-      const res = await window.pywebview.api.gamepad_set_triggers(dev.id, m);
+      const res = await write(window.pywebview.api.gamepad_set_triggers(dev.id, m));
+      if (!res) return;
       if (res.ok) {
         panel.querySelectorAll(".gp-trig-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
@@ -2607,7 +2718,8 @@ function renderGamepadPanel(panel, dev, state) {
   panel.querySelectorAll(".gp-pled-btn").forEach((btn) => {
     btn.onclick = async () => {
       const n = Number(btn.dataset.n);
-      const res = await window.pywebview.api.gamepad_set_player_leds(dev.id, n);
+      const res = await write(window.pywebview.api.gamepad_set_player_leds(dev.id, n));
+      if (!res) return;
       if (res.ok) {
         panel.querySelectorAll(".gp-pled-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
@@ -2625,7 +2737,8 @@ function renderGamepadPanel(panel, dev, state) {
         pill.style.background = hex;
         pill.textContent = hex.toUpperCase();
       }
-      const res = await window.pywebview.api.gamepad_set_lightbar(dev.id, hex);
+      const res = await write(window.pywebview.api.gamepad_set_lightbar(dev.id, hex));
+      if (!res) return;
       showToast(res.ok ? `Lightbar: ${hex.toUpperCase()}` : (res.error || "Renk değiştirilemedi"));
     };
   }
@@ -2635,40 +2748,41 @@ function renderGamepadPanel(panel, dev, state) {
    Generic / Manually Added Device Panel & USB Discovery View
    ============================================================ */
 function renderGenericDevicePanel(panel, dev, state) {
+  const write = deviceWriter(panel, state, () => renderGenericDevicePanel(panel, dev, state));
   const isManual = Boolean(dev.extra && dev.extra.manual);
   const cat = dev.category || "other";
 
   let controlsHtml = `<div class="muted">Bu USB cihaz genel modda bağlı. Geliştirici raporunu kullanarak tam donanım protokolü eklenebilir.</div>`;
-  if (cat === "headset" && state.audio) {
+  if (cat === "headset" && supports(state, "audio") && state.audio) {
     const a = state.audio;
     controlsHtml = `
       <div class="control-row">
         <div class="control-label">
-          <span>Hoparlör · <strong id="gen-out-lbl">${a.output_volume ?? 50}%</strong></span>
+          <span>Hoparlör · <strong id="gen-out-lbl">${escapeHtml(a.output_volume ?? 50)}%</strong></span>
           <button id="gen-out-mute" class="mute-btn ${a.output_muted ? "muted" : ""}">${a.output_muted ? "Sessiz" : "Açık"}</button>
         </div>
-        <input id="gen-out-vol" type="range" min="0" max="100" value="${a.output_volume ?? 50}" />
+        <input id="gen-out-vol" type="range" min="0" max="100" value="${escapeHtml(a.output_volume ?? 50)}" />
       </div>
       <div class="control-row">
         <div class="control-label">
-          <span>Mikrofon · <strong id="gen-mic-lbl">${a.mic_volume ?? 80}%</strong></span>
+          <span>Mikrofon · <strong id="gen-mic-lbl">${escapeHtml(a.mic_volume ?? 80)}%</strong></span>
           <button id="gen-mic-mute" class="mute-btn ${a.mic_muted ? "muted" : ""}">${a.mic_muted ? "Sessiz" : "Açık"}</button>
         </div>
-        <input id="gen-mic-vol" type="range" min="0" max="100" value="${a.mic_volume ?? 80}" />
+        <input id="gen-mic-vol" type="range" min="0" max="100" value="${escapeHtml(a.mic_volume ?? 80)}" />
       </div>
     `;
-  } else if (cat === "mouse") {
+  } else if (cat === "mouse" && supports(state, "pointer_speed")) {
     controlsHtml = `
       <div class="control-row">
-        <div class="control-label"><span>Windows İşaretçi Hızı</span><strong id="gen-spd-lbl">${state.pointer_speed ?? 10} / 20</strong></div>
-        <input id="gen-spd" type="range" min="1" max="20" value="${state.pointer_speed ?? 10}" />
+        <div class="control-label"><span>Windows İşaretçi Hızı</span><strong id="gen-spd-lbl">${escapeHtml(state.pointer_speed ?? 10)} / 20</strong></div>
+        <input id="gen-spd" type="range" min="1" max="20" value="${escapeHtml(state.pointer_speed ?? 10)}" />
       </div>
       <div class="switch-row">
         <span style="font-size: 13px; font-weight: 600;">İşaretçi Hassasiyetini Artır (İvme)</span>
         ${renderToggle("gen-epp", Boolean(state.enhance_precision))}
       </div>
     `;
-  } else if (cat === "keyboard") {
+  } else if (cat === "keyboard" && supports(state, "game_mode")) {
     controlsHtml = `
       <div class="switch-row">
         <span style="font-size: 13px; font-weight: 600;">Oyun Modu (Windows Tuşu Kilidi)</span>
@@ -2691,7 +2805,7 @@ function renderGenericDevicePanel(panel, dev, state) {
         <div class="oled-hero-sub">${escapeHtml(dev.brand)}</div>
       </div>
       <div class="oled-hero-media">
-        <img id="gen-hero-img" data-device-img="${escapeHtml(dev.id)}" data-device-cat="${escapeHtml(cat)}" class="oled-hero-img" src="${getDeviceAsset(dev.id, cat)}" alt="${escapeHtml(dev.name)}" style="filter: ${cw.filter || "none"};" onerror="this.style.display='none';" />
+        <img id="gen-hero-img" data-device-img="${escapeHtml(dev.id)}" data-device-cat="${escapeHtml(cat)}" class="oled-hero-img" src="${escapeHtml(getDeviceAsset(dev.id, cat))}" alt="${escapeHtml(dev.name)}" style="filter: ${cw.filter || "none"};" onerror="this.style.display='none';" />
       </div>
       ${renderColorwayPickerHtml(dev, "gen")}
     </div>
@@ -2709,7 +2823,7 @@ function renderGenericDevicePanel(panel, dev, state) {
       </div>
       ${controlsHtml}
     </div>
-    ${cat === "mouse" ? `<div id="gen-macro-studio"></div>` : ""}
+    ${cat === "mouse" && supports(state, "pointer_speed") ? `<div id="gen-macro-studio"></div>` : ""}
   `;
 
   wireColorwayPicker(panel, dev, "gen", (cwObj) => {
@@ -2718,7 +2832,7 @@ function renderGenericDevicePanel(panel, dev, state) {
     if (hero) hero.style.setProperty("--glow-top", cwObj.glow || "rgba(56, 189, 248, 0.22)");
     if (img) img.style.filter = cwObj.filter || "none";
   });
-  if (cat === "mouse") {
+  if (cat === "mouse" && supports(state, "pointer_speed")) {
     mountMouseMacroStudio("gen-macro-studio");
   }
 
@@ -2731,23 +2845,24 @@ function renderGenericDevicePanel(panel, dev, state) {
       await loadDevices();
     };
   }
-  if (cat === "headset" && state.audio) {
+  if (cat === "headset" && supports(state, "audio") && state.audio) {
     let om = Boolean(state.audio.output_muted);
     let mm = Boolean(state.audio.mic_muted);
     document.getElementById("gen-out-vol").oninput = (e) => (document.getElementById("gen-out-lbl").textContent = `${e.target.value}%`);
-    document.getElementById("gen-out-vol").onchange = (e) => window.pywebview.api.generic_set_audio(dev.id, "out_vol", Number(e.target.value));
-    document.getElementById("gen-out-mute").onclick = async (e) => { om = !om; await window.pywebview.api.generic_set_audio(dev.id, "out_mute", om); e.target.textContent = om ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", om); };
+    document.getElementById("gen-out-vol").onchange = (e) => write(window.pywebview.api.generic_set_audio(dev.id, "out_vol", Number(e.target.value)));
+    document.getElementById("gen-out-mute").onclick = async (e) => { om = !om; if (!await write(window.pywebview.api.generic_set_audio(dev.id, "out_mute", om))) return; e.target.textContent = om ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", om); };
     document.getElementById("gen-mic-vol").oninput = (e) => (document.getElementById("gen-mic-lbl").textContent = `${e.target.value}%`);
-    document.getElementById("gen-mic-vol").onchange = (e) => window.pywebview.api.generic_set_audio(dev.id, "mic_vol", Number(e.target.value));
-    document.getElementById("gen-mic-mute").onclick = async (e) => { mm = !mm; await window.pywebview.api.generic_set_audio(dev.id, "mic_mute", mm); e.target.textContent = mm ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", mm); };
-  } else if (cat === "mouse") {
+    document.getElementById("gen-mic-vol").onchange = (e) => write(window.pywebview.api.generic_set_audio(dev.id, "mic_vol", Number(e.target.value)));
+    document.getElementById("gen-mic-mute").onclick = async (e) => { mm = !mm; if (!await write(window.pywebview.api.generic_set_audio(dev.id, "mic_mute", mm))) return; e.target.textContent = mm ? "Sessiz" : "Açık"; e.target.classList.toggle("muted", mm); };
+  } else if (cat === "mouse" && supports(state, "pointer_speed")) {
     document.getElementById("gen-spd").oninput = (e) => (document.getElementById("gen-spd-lbl").textContent = `${e.target.value} / 20`);
-    document.getElementById("gen-spd").onchange = (e) => window.pywebview.api.generic_set_mouse(dev.id, "speed", Number(e.target.value));
-    document.getElementById("gen-epp").onchange = (e) => window.pywebview.api.generic_set_mouse(dev.id, "epp", e.target.checked);
-  } else if (cat === "keyboard") {
-    document.getElementById("gen-winlock").onchange = (e) => window.pywebview.api.generic_set_keyboard(dev.id, "win_lock", e.target.checked);
-    panel.querySelectorAll(".gen-media").forEach((b) => (b.onclick = () => window.pywebview.api.generic_set_keyboard(dev.id, "media", b.dataset.act)));
+    document.getElementById("gen-spd").onchange = (e) => write(window.pywebview.api.generic_set_mouse(dev.id, "speed", Number(e.target.value)));
+    document.getElementById("gen-epp").onchange = (e) => write(window.pywebview.api.generic_set_mouse(dev.id, "epp", e.target.checked));
+  } else if (cat === "keyboard" && supports(state, "game_mode")) {
+    document.getElementById("gen-winlock").onchange = (e) => write(window.pywebview.api.generic_set_keyboard(dev.id, "win_lock", e.target.checked));
+    panel.querySelectorAll(".gen-media").forEach((b) => (b.onclick = () => write(window.pywebview.api.generic_set_keyboard(dev.id, "media", b.dataset.act))));
   }
+  filterAudioControls(panel, state, "gen-out-vol", "gen-mic-vol");
 }
 
 async function openDiscoveryView() {
@@ -2764,7 +2879,7 @@ async function openDiscoveryView() {
   try {
     unknown = await window.pywebview.api.discover_unknown_devices();
   } catch (err) {
-    panel.innerHTML = `<div class="card"><div class="card-title">Tarama Hatası</div><p class="muted">${String(err)}</p></div>`;
+    panel.innerHTML = `<div class="card"><div class="card-title">Tarama Hatası</div><p class="muted">${escapeHtml(String(err))}</p></div>`;
     return;
   }
   if (activeView !== "__discovery__") return;
@@ -2795,7 +2910,7 @@ async function openDiscoveryView() {
             <div class="card-header">
               <div>
                 <div class="card-title">${escapeHtml(u.product)}</div>
-                <div class="muted">${escapeHtml(u.manufacturer)} · <code>${u.vid}:${u.pid}</code> · ${u.interface_count} ${t("disc_channels")}</div>
+                <div class="muted">${escapeHtml(u.manufacturer)} · <code>${escapeHtml(u.vid)}:${escapeHtml(u.pid)}</code> · ${escapeHtml(u.interface_count)} ${t("disc_channels")}</div>
               </div>
               <span class="badge">${categoryLabel(u.category_guess)}</span>
             </div>
@@ -2914,14 +3029,14 @@ async function openSettingsView() {
             <div class="card-title">${t("settings_update_title")}</div>
             <div id="lbl-manual-upd-status" class="muted">${
               latestUpdateInfo && latestUpdateInfo.update_available
-                ? `v${catInfo.app_version || "2.1.2"} → v${latestUpdateInfo.latest_version}`
-                : `Perixis v${catInfo.app_version || "2.1.2"}`
+                ? `v${escapeHtml(catInfo.app_version || "2.1.2")} → v${escapeHtml(latestUpdateInfo.latest_version)}`
+                : `Perixis v${escapeHtml(catInfo.app_version || "2.1.2")}`
             }</div>
           </div>
           <div class="upd-actions">
             <button id="btn-install-upd" class="btn-update-green ${latestUpdateInfo && latestUpdateInfo.update_available ? "" : "hidden"}">
               <span class="update-dot" style="background:#fff;box-shadow:none;width:6px;height:6px;"></span>
-              <span id="lbl-install-upd">${t("settings_install_btn")}${latestUpdateInfo && latestUpdateInfo.latest_version ? ` (v${latestUpdateInfo.latest_version})` : ""}</span>
+              <span id="lbl-install-upd">${t("settings_install_btn")}${latestUpdateInfo && latestUpdateInfo.latest_version ? ` (v${escapeHtml(latestUpdateInfo.latest_version)})` : ""}</span>
             </button>
             <button id="btn-manual-check-upd" class="btn-secondary">${t("settings_update_btn")}</button>
           </div>
@@ -3002,9 +3117,10 @@ async function openSettingsView() {
             <div class="rgb-row" style="padding: 6px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); opacity: ${hk.enabled === false ? "0.55" : "1"};">
               <span style="font-size: 12px; font-weight: 600;">${t("hk_" + hk.action) !== "hk_" + hk.action ? t("hk_" + hk.action) : escapeHtml(hk.label)}</span>
               <div style="display: flex; align-items: center; gap: 8px;">
-                <button class="pill hk-bind-btn" data-action="${hk.action}" style="font-family: var(--font-mono); font-size: 11px;">${hk.combo}</button>
+                ${hk.error ? `<span class="muted">${t("hotkey_failed")} · ${escapeHtml(hk.error)}</span>` : ""}
+                <button class="pill hk-bind-btn" data-action="${escapeHtml(hk.action)}" style="font-family: var(--font-mono); font-size: 11px;">${escapeHtml(hk.combo)}</button>
                 <label class="toggle">
-                  <input class="hk-item-toggle" data-action="${hk.action}" type="checkbox" ${hk.enabled !== false ? "checked" : ""} />
+                  <input class="hk-item-toggle" data-action="${escapeHtml(hk.action)}" type="checkbox" ${hk.enabled !== false ? "checked" : ""} />
                   <span class="toggle-track"></span>
                 </label>
               </div>
@@ -3113,15 +3229,27 @@ async function openSettingsView() {
   // If an update download is already in progress, re-attach the live progress bar
   syncUpdateProgressUi();
 
+  function hotkeyFailed(result) {
+    if (result?.ok) return false;
+    showToast([t("hotkey_failed"), result?.error].filter(Boolean).join(" · "));
+    return true;
+  }
   document.getElementById("chk-hotkeys").onchange = async (e) => {
-    await window.pywebview.api.set_app_setting("hotkeys_enabled", e.target.checked);
+    if (hotkeyFailed(await window.pywebview.api.set_app_setting("hotkeys_enabled", e.target.checked))) {
+      await openSettingsView();
+      return;
+    }
     showToast(e.target.checked ? "Global kısayollar açıldı" : "Global kısayollar kapatıldı");
+    await openSettingsView();
   };
 
   panel.querySelectorAll(".hk-item-toggle").forEach((chk) => {
     chk.onchange = async (e) => {
       const action = chk.dataset.action;
-      await window.pywebview.api.set_hotkey_enabled(action, e.target.checked);
+      if (hotkeyFailed(await window.pywebview.api.set_hotkey_enabled(action, e.target.checked))) {
+        e.target.checked = !e.target.checked;
+        return;
+      }
       const row = chk.closest(".rgb-row");
       if (row) row.style.opacity = e.target.checked ? "1" : "0.55";
       showToast(e.target.checked ? "Kısayol aktif" : "Kısayol kapatıldı");
@@ -3129,12 +3257,12 @@ async function openSettingsView() {
   });
 
   document.getElementById("btn-reset-hotkeys").onclick = async () => {
-    await window.pywebview.api.reset_hotkey_bindings();
+    if (hotkeyFailed(await window.pywebview.api.reset_hotkey_bindings())) return;
     showToast("Kısayollar varsayılana sıfırlandı");
     await openSettingsView();
   };
 
-  let activeRecorderCleanup = null;
+  activeRecorderCleanup = null;
   panel.querySelectorAll(".hk-bind-btn").forEach((btn) => {
     btn.onclick = () => {
       if (activeRecorderCleanup) activeRecorderCleanup();
@@ -3173,10 +3301,11 @@ async function openSettingsView() {
         const res = await window.pywebview.api.set_hotkey_binding(action, combo);
         if (res.ok) {
           btn.textContent = combo;
+          btn.closest(".rgb-row")?.querySelector(".muted")?.remove();
           showToast(`Kısayol güncellendi: ${combo}`);
         } else {
           btn.textContent = origText;
-          showToast(res.error || "Geçersiz kombinasyon");
+          hotkeyFailed(res);
         }
       };
 
@@ -3226,7 +3355,7 @@ document.getElementById("btn-profiles").onclick = openProfilesView;
 document.getElementById("btn-discovery").onclick = openDiscoveryView;
 document.getElementById("btn-settings").onclick = openSettingsView;
 const _btnRescanEl = document.getElementById("btn-rescan");
-if (_btnRescanEl) _btnRescanEl.onclick = loadDevices;
+if (_btnRescanEl) _btnRescanEl.onclick = () => loadDevices(true);
 const _btnSpatialEl = document.getElementById("btn-spatial");
 if (_btnSpatialEl) _btnSpatialEl.onclick = () => window.pywebview.api.open_url("ms-settings:sound");
 
@@ -3349,7 +3478,7 @@ async function startHybridUpdateFlow() {
   if (!res || !res.ok) {
     if (btnInstall) btnInstall.disabled = false;
     if (btnCheck) btnCheck.disabled = false;
-    showToast((res && res.error) || "Güncelleme başlatılamadı");
+    showToast(res?.error === "GitHub / SHA-256" ? t("update_unverified") : (res?.error || "Güncelleme başlatılamadı"));
     return;
   }
   startUpdateProgressPolling();

@@ -189,17 +189,22 @@ class BatteryTrayIcon:
             menu = pystray.Menu(
                 pystray.MenuItem("Perixis'i Aç", lambda _i, _m: self.on_click(), default=True),
             )
-            title = self._format_title(percent, charging)
+            initial = self._last_state
+            title = self._format_title(*initial)
             icon = GuidTrayIcon(
                 self.name,
-                render_battery_badge_image(percent, charging, self.category),
+                render_battery_badge_image(*initial, self.category),
                 title,
                 menu,
                 guid_key=self.name,
             )
             self._icon = icon
             try:
-                icon.run()
+                if self._last_state != initial:
+                    icon.icon = render_battery_badge_image(*self._last_state, self.category)
+                    icon.title = self._format_title(*self._last_state)
+                if self._running:
+                    icon.run()
             finally:
                 self._running = False
                 self._icon = None
@@ -214,11 +219,13 @@ class BatteryTrayIcon:
         return f"{self.label_prefix}: %{percent}{suffix}"
 
     def update(self, percent: int | None, charging: bool = False) -> None:
-        if not self._running or self._icon is None:
+        if not self._running:
             return
         if (percent, charging) == self._last_state:
             return
         self._last_state = (percent, charging)
+        if self._icon is None:
+            return
         try:
             self._icon.icon = render_battery_badge_image(percent, charging, self.category)
             self._icon.title = self._format_title(percent, charging)
@@ -233,3 +240,5 @@ class BatteryTrayIcon:
             except Exception:
                 pass
             self._icon = None
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=0.5)

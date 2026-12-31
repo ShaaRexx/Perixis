@@ -14,7 +14,7 @@ from typing import Any
 import hid
 
 from core.audio_manager import AudioManager
-from core.device_base import BaseDevice, DeviceInfo
+from core.device_base import BaseDevice, DeviceInfo, device_operation, drain_reports, require_write
 
 # Catalog of supported wireless headsets by (VID, PID)
 HEADSET_MODELS: dict[tuple[int, int], dict[str, Any]] = {
@@ -59,7 +59,7 @@ HEADSET_MODELS: dict[tuple[int, int], dict[str, Any]] = {
         "name": "ASUS ROG Strix Fusion 300",
         "brand": "ASUS ROG",
         "family": "asus_fusion_300",
-        "audio_hint": "ROG Strix",
+        "audio_hint": "Fusion 300",
         "wired": True,
         "has_lighting": False,
         "has_hw_eq": False,
@@ -148,7 +148,8 @@ class UniversalHeadset(BaseDevice):
             "color": self.single_color_hex or "#ef4444",
             "brightness": 100,
         }
-        self.audio = AudioManager(meta.get("audio_hint") or meta["brand"])
+        self.audio = AudioManager(meta.get("audio_hint") or meta["name"], endpoint_id=meta.get("endpoint_id"),
+                                  mic_endpoint_id=meta.get("mic_endpoint_id"))
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -160,39 +161,32 @@ class UniversalHeadset(BaseDevice):
 
     def close(self) -> None:
         with self._lock:
-            if self._dev is not None:
-                try:
-                    self._dev.close()
-                except Exception:
-                    pass
-                self._dev = None
+            self._close_hid_locked()
 
     def _xfer(self, packet: list[int], read_len: int = 64, timeout_ms: int = 350) -> list[int] | None:
         with self._lock:
             try:
                 dev = self._ensure_open()
-                dev.set_nonblocking(True)
-                while dev.read(64):
-                    pass
-                dev.set_nonblocking(False)
-                dev.write(packet)
+                drain_reports(dev, 64)
+                require_write(dev.write(packet), len(packet))
                 resp = dev.read(read_len, timeout_ms=timeout_ms)
                 return list(resp) if resp else None
             except Exception:
-                self._dev = None
+                self._close_hid_locked()
                 return None
 
     def _feature_xfer(self, packet: list[int], read_len: int = 64) -> list[int] | None:
         with self._lock:
             try:
                 dev = self._ensure_open()
-                dev.send_feature_report(packet)
+                require_write(dev.send_feature_report(packet), len(packet))
                 resp = dev.get_feature_report(packet[0], read_len)
                 return list(resp) if resp else None
             except Exception:
-                self._dev = None
+                self._close_hid_locked()
                 return None
 
+    @device_operation
     def get_battery(self) -> dict[str, Any]:
         """Query headset battery % using family-specific HID report."""
         if self.wired or self.family == "asus_fusion_300":
@@ -261,52 +255,68 @@ class UniversalHeadset(BaseDevice):
 
         return {"available": False, "percent": None, "charging": False}
 
+    @device_operation
     def set_sidetone(self, level: int) -> dict[str, Any]:
         """Set sidetone level (0-100) using family-specific HID packet."""
+        if not self.supports("sidetone"):
+            return {"ok": False, "error": "UNSUPPORTED"}
         clamped = max(0, min(100, int(level)))
-        self._last_sidetone = clamped
 
         if self.family == "steelseries_nova":
             step = round((clamped / 100.0) * 3)
-            self._xfer(([0x00, 0x39, step] + [0] * 62)[:65])
-            return {"ok": True, "sidetone": clamped}
-        if self.family == "steelseries_arctis":
+            if not self._xfer(([0x00, 0x39, step] + [0] * 62)[:65]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+        elif self.family == "steelseries_arctis":
             val = round((clamped / 100.0) * 0x12)
-            self._xfer(([0x06, 0x35, 0x01, 0x00, val] + [0] * 27)[:32])
-            return {"ok": True, "sidetone": clamped}
-        if self.family == "corsair_void":
+            if not self._xfer(([0x06, 0x35, 0x01, 0x00, val] + [0] * 27)[:32]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+        elif self.family == "corsair_void":
             val = round(200 + (clamped / 100.0) * 55) if clamped > 0 else 0
-            self._xfer(([0xFF, 0x0B, 0x00, 0xFF, 0x04, 0x0E, 0xFF, 0x05, 0x01, 0x04, 0x00, val] + [0] * 52)[:64])
-            return {"ok": True, "sidetone": clamped}
-        if self.family == "asus_headset":
+            if not self._xfer(([0xFF, 0x0B, 0x00, 0xFF, 0x04, 0x0E, 0xFF, 0x05, 0x01, 0x04, 0x00, val] + [0] * 52)[:64]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+        elif self.family == "asus_headset":
             val = round((clamped / 100.0) * 100)
-            self._xfer(([0x00, 0x51, 0x36, 0x01 if clamped > 0 else 0x00, val] + [0] * 60)[:65])
-            return {"ok": True, "sidetone": clamped}
+            if not self._xfer(([0x00, 0x51, 0x36, 0x01 if clamped > 0 else 0x00, val] + [0] * 60)[:65]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
 
+        self._last_sidetone = clamped
         return {"ok": True, "sidetone": clamped}
 
+    @device_operation
     def set_inactive_time(self, minutes: int) -> dict[str, Any]:
         """Set auto-sleep timeout in minutes (0 = never, 5, 15, 30, 60)."""
+        if not self.supports("inactive_min"):
+            return {"ok": False, "error": "UNSUPPORTED"}
         mins = max(0, min(90, int(minutes)))
-        self._last_inactive_min = mins
         if self.family == "steelseries_nova":
-            self._xfer(([0x00, 0xA3, mins] + [0] * 62)[:65])
+            if not self._xfer(([0x00, 0xA3, mins] + [0] * 62)[:65]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         elif self.family == "steelseries_arctis":
-            self._xfer(([0x06, 0x51, mins] + [0] * 29)[:32])
+            if not self._xfer(([0x06, 0x51, mins] + [0] * 29)[:32]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         elif self.family == "hyperx_alpha":
-            self._xfer(([0x21, 0xBB, 0x12, mins] + [0] * 60)[:64])
+            if not self._xfer(([0x21, 0xBB, 0x12, mins] + [0] * 60)[:64]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+        self._last_inactive_min = mins
         return {"ok": True, "inactive_min": mins}
 
+    @device_operation
     def set_mic_led_brightness(self, level: int) -> dict[str, Any]:
         """Set microphone mute LED brightness (0=Off, 1=Low, 2=Med, 3=High) on SteelSeries Nova."""
+        if not self.supports("mic_led"):
+            return {"ok": False, "error": "UNSUPPORTED"}
         lvl = max(0, min(3, int(level)))
-        self._last_mic_led = lvl
         if self.family == "steelseries_nova":
-            self._xfer(([0x00, 0xAE, lvl] + [0] * 62)[:65])
+            if not self._xfer(([0x00, 0xAE, lvl] + [0] * 62)[:65]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+        self._last_mic_led = lvl
         return {"ok": True, "mic_led": lvl}
 
+    @device_operation
     def set_lighting(self, mode: str, color_hex: str = "#ef4444", brightness: int = 100) -> dict[str, Any]:
         """Set headset earcup LED / RGB lighting mode, color, and brightness."""
+        if not self.supports("lighting"):
+            return {"ok": False, "error": "UNSUPPORTED"}
         clean_mode = mode if mode in ("fixed", "breathing", "cycle", "off") else "fixed"
         clean_hex = (self.single_color_hex or color_hex or "#ef4444").strip()
         if not clean_hex.startswith("#") or len(clean_hex) != 7:
@@ -315,61 +325,88 @@ class UniversalHeadset(BaseDevice):
         r = int(clean_hex[1:3], 16)
         g = int(clean_hex[3:5], 16)
         b = int(clean_hex[5:7], 16)
-        self._lighting = {"mode": clean_mode, "color": clean_hex, "brightness": bright}
 
         mode_code = {"off": 0x00, "fixed": 0x01, "breathing": 0x02, "cycle": 0x03}[clean_mode]
         br_byte = 0 if clean_mode == "off" else max(1, round((bright / 100.0) * 255))
 
         if self.family == "asus_fusion_300":
             # C-Media CM6533 16-byte HID Output report (ASUS ROG Strix Fusion 300 LED control)
-            self._xfer(([0x00, 0x51, 0x28, 0x00, 0x00, mode_code, br_byte, r, g, b] + [0] * 6)[:16], read_len=16, timeout_ms=120)
-            self._xfer(([0x00, 0x05, 0x01 if clean_mode != "off" else 0x00, mode_code, br_byte] + [0] * 11)[:16], read_len=16, timeout_ms=120)
+            if not self._xfer(([0x00, 0x51, 0x28, 0x00, 0x00, mode_code, br_byte, r, g, b] + [0] * 6)[:16], read_len=16, timeout_ms=120):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+            if not self._xfer(([0x00, 0x05, 0x01 if clean_mode != "off" else 0x00, mode_code, br_byte] + [0] * 11)[:16], read_len=16, timeout_ms=120):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         elif self.family == "asus_headset":
             # ASUS ROG Aura 64-byte HID RGB packet
-            self._xfer(([0x00, 0x51, 0x28, 0x00, 0x00, mode_code, r, g, b, br_byte] + [0] * 55)[:65], read_len=64, timeout_ms=140)
+            if not self._xfer(([0x00, 0x51, 0x28, 0x00, 0x00, mode_code, r, g, b, br_byte] + [0] * 55)[:65], read_len=64, timeout_ms=140):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         elif self.family == "corsair_void":
-            self._xfer(([0xC8, 0x00, 0x00 if clean_mode == "off" else 0x01, r, g, b] + [0] * 58)[:64], read_len=64, timeout_ms=140)
+            if not self._xfer(([0xC8, 0x00, 0x00 if clean_mode == "off" else 0x01, r, g, b] + [0] * 58)[:64], read_len=64, timeout_ms=140):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         elif self.family == "razer_headset":
-            self._xfer(([0x00, 0x0F, 0x03, mode_code, r, g, b, br_byte] + [0] * 57)[:65], read_len=64, timeout_ms=140)
+            if not self._xfer(([0x00, 0x0F, 0x03, mode_code, r, g, b, br_byte] + [0] * 57)[:65], read_len=64, timeout_ms=140):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
 
+        self._lighting = {"mode": clean_mode, "color": clean_hex, "brightness": bright}
         return {"ok": True, "lighting": dict(self._lighting)}
 
+    @device_operation
     def set_eq(self, gains: list[int]) -> dict[str, Any]:
         """Set 10-band headset EQ gains (-12..+12 dB) with hardware HID dispatch where supported."""
+        if not self.supports("eq"):
+            return {"ok": False, "error": "UNSUPPORTED"}
         if not isinstance(gains, list) or len(gains) != 10:
             return {"ok": False, "error": "10 bant EQ değeri gerekli"}
         clamped = [max(-12, min(12, int(v))) for v in gains]
-        self._eq_gains = clamped
 
         if self.family == "steelseries_nova":
             # SteelSeries Nova 10-band hardware EQ (offset +20)
             encoded = [max(0, min(40, v + 20)) for v in clamped]
-            self._xfer(([0x00, 0x33, 0x00] + encoded + [0] * 52)[:65], read_len=64, timeout_ms=140)
+            if not self._xfer(([0x00, 0x33, 0x00] + encoded + [0] * 52)[:65], read_len=64, timeout_ms=140):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         elif self.family == "asus_fusion_300":
             encoded = [v & 0xFF for v in clamped]
-            self._xfer(([0x00, 0x51, 0x20, 0x01] + encoded + [0, 0])[:16], read_len=16, timeout_ms=120)
+            if not self._xfer(([0x00, 0x51, 0x20, 0x01] + encoded + [0, 0])[:16], read_len=16, timeout_ms=120):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         elif self.family == "asus_headset":
             encoded = [v & 0xFF for v in clamped]
-            self._xfer(([0x00, 0x51, 0x20, 0x01] + encoded + [0] * 51)[:65], read_len=64, timeout_ms=140)
+            if not self._xfer(([0x00, 0x51, 0x20, 0x01] + encoded + [0] * 51)[:65], read_len=64, timeout_ms=140):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
 
+        self._eq_gains = clamped
         return {"ok": True, "eq": list(self._eq_gains)}
 
+    @device_operation
     def set_surround_71(self, enabled: bool) -> dict[str, Any]:
         """Toggle virtual 7.1 surround sound mode."""
-        self._surround_71 = bool(enabled)
-        flag = 0x01 if self._surround_71 else 0x00
+        if not self.supports("surround_71"):
+            return {"ok": False, "error": "UNSUPPORTED"}
+        flag = 0x01 if enabled else 0x00
         if self.family == "asus_fusion_300":
-            self._xfer(([0x00, 0x51, 0x10, flag] + [0] * 12)[:16], read_len=16, timeout_ms=120)
+            if not self._xfer(([0x00, 0x51, 0x10, flag] + [0] * 12)[:16], read_len=16, timeout_ms=120):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         elif self.family == "asus_headset":
-            self._xfer(([0x00, 0x51, 0x10, flag] + [0] * 61)[:65], read_len=64, timeout_ms=140)
+            if not self._xfer(([0x00, 0x51, 0x10, flag] + [0] * 61)[:65], read_len=64, timeout_ms=140):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+        self._surround_71 = bool(enabled)
         return {"ok": True, "surround_71": self._surround_71}
 
     def get_info(self) -> DeviceInfo:
-        caps = ["audio", "eq", "surround_71", "sidetone"]
-        if not self.wired:
+        caps = ["audio"]
+        if not self.wired and self.family in ("steelseries_nova", "steelseries_arctis", "corsair_void",
+                                              "hyperx_flight", "hyperx_alpha", "blk_5565", "asus_headset"):
             caps.append("battery")
-        if self.has_lighting:
-            caps.append("rgb")
+        if self.family in ("steelseries_nova", "steelseries_arctis", "corsair_void", "asus_headset"):
+            caps.append("sidetone")
+        if not self.wired and self.family in ("steelseries_nova", "steelseries_arctis", "hyperx_alpha"):
+            caps.append("inactive_min")
+        if self.family == "steelseries_nova":
+            caps.append("mic_led")
+        if self.has_lighting and self.family in ("asus_fusion_300", "asus_headset", "corsair_void", "razer_headset"):
+            caps.append("lighting")
+        if self.has_hw_eq and self.family in ("steelseries_nova", "asus_fusion_300", "asus_headset"):
+            caps.append("eq")
+        if self.has_hw_71 and self.family in ("asus_fusion_300", "asus_headset"):
+            caps.append("surround_71")
         return DeviceInfo(
             id=self.meta["id"],
             name=self.meta["name"],
@@ -382,8 +419,14 @@ class UniversalHeadset(BaseDevice):
             extra={"family": self.family, "wired": self.wired, "has_lighting": self.has_lighting},
         )
 
+    @device_operation
     def get_state(self) -> dict[str, Any]:
+        audio = self.audio.get_audio_state()
         return {
+            "matched_endpoint": audio.get("matched_endpoint", False),
+            "endpoint_id": audio.get("endpoint_id"),
+            "endpoint_name": audio.get("endpoint_name"),
+            "capabilities": self.get_info().capabilities,
             "id": self.meta["id"],
             "name": self.meta["name"],
             "brand": self.meta["brand"],
@@ -400,15 +443,15 @@ class UniversalHeadset(BaseDevice):
             "sidetone": self._last_sidetone,
             "inactive_min": self._last_inactive_min,
             "mic_led": self._last_mic_led,
-            "audio": self.audio.get_audio_state(),
+            "audio": audio,
         }
 
     @classmethod
-    def detect_all(cls) -> list[UniversalHeadset]:
+    def detect_all(cls, interfaces=None) -> list[UniversalHeadset]:
         found: list[UniversalHeadset] = []
         seen: set[tuple[int, int]] = set()
         by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
-        for d in hid.enumerate():
+        for d in (hid.enumerate() if interfaces is None else interfaces):
             by_pair.setdefault((d["vendor_id"], d["product_id"]), []).append(d)
 
         for key, ifaces in by_pair.items():

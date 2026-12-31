@@ -9,8 +9,7 @@ from core.config_manager import ConfigManager
 from core.scanner import DeviceManager
 from devices.asus_mouse import AsusRogMouse
 from devices.compx_mouse import CompxMouse
-from devices.generic_keyboard import GamepowerKeyboard, WinKeyBlocker
-from devices.generic_usb import GenericUSBDevice
+from devices.generic_keyboard import GLOBAL_WIN_BLOCKER, WinKeyBlocker
 from devices.headset_family import UniversalHeadset
 from devices.logitech_g733 import LogitechG733
 from devices.logitech_mouse import LogitechGMouse
@@ -28,109 +27,104 @@ class ProfileEngine:
     ):
         self.manager = manager
         self.config = config
-        self.global_win_blocker = global_win_blocker
+        self.global_win_blocker = global_win_blocker or GLOBAL_WIN_BLOCKER
 
     def apply_profile(self, profile_id: str) -> dict[str, Any]:
-        profile = self.config.get_profile(profile_id)
-        if not profile:
-            return {"ok": False, "error": f"Profil bulunamadı: {profile_id}"}
+        with self.manager.device_lock:
+            profile = self.config.get_profile(profile_id)
+            if not profile:
+                error = f"Profil bulunamadı: {profile_id}"
+                return {"ok": False, "error": error, "applied": [], "skipped": [], "errors": [error]}
 
-        applied: list[str] = []
+            applied: list[str] = []
 
-        # 1. Logitech G733
-        g733_cfg = profile.get("g733")
-        g733 = self.manager.get("logitech-g733")
-        if isinstance(g733, LogitechG733) and isinstance(g733_cfg, dict):
-            mode = g733_cfg.get("rgb_mode", "fixed")
-            c_top = g733_cfg.get("color_top", "#00e5ff")
-            c_bot = g733_cfg.get("color_bottom", "#7c3aed")
-            bright = int(g733_cfg.get("brightness", 100))
-            speed = int(g733_cfg.get("speed", 2000))
+            skipped, errors = [], []
 
-            g733.set_rgb_zone(1, mode, c_top, bright, speed)
-            g733.set_rgb_zone(0, mode, c_bot, bright, speed)
-            self.config.update_g733_rgb(1, mode, c_top, bright, speed)
-            self.config.update_g733_rgb(0, mode, c_bot, bright, speed)
+            def record(name, control, operation, persist=None):
+                try:
+                    result = operation()
+                    if not result.get("ok"):
+                        errors.append(f"{name} / {control} ({result.get('error', 'HID_IO_FAILED')})")
+                        return
+                    if persist:
+                        persist(result)
+                    if name not in applied:
+                        applied.append(name)
+                except Exception as exc:
+                    errors.append(f"{name} / {control} ({exc})")
 
-            if isinstance(g733_cfg.get("eq"), list) and len(g733_cfg["eq"]) == 10:
-                g733.set_eq_bands(g733_cfg["eq"])
-                self.config.set_g733_eq(g733_cfg["eq"])
+            headset = profile.get("g733") or {}
+            mouse = profile.get("w1") or {}
+            for device_id, dev in self.manager.list_devices().items():
+                try:
+                    name = dev.get_info().name
+                except Exception as exc:
+                    errors.append(f"{device_id} / {exc}")
+                    continue
+                if isinstance(dev, (LogitechG733, UniversalHeadset)) and headset:
+                    native = isinstance(dev, LogitechG733)
+                    for key in ("sidetone", "eq"):
+                        if key not in headset:
+                            continue
+                        if not dev.supports(key):
+                            skipped.append(f"{name} / {key}")
+                            continue
+                        if native:
+                            setter = dev.set_sidetone if key == "sidetone" else dev.set_eq_bands
+                            persist = self.config.set_g733_sidetone if key == "sidetone" else self.config.set_g733_eq
+                            record(name, key, lambda: setter(headset[key]),
+                                   lambda r: persist(r["gains" if key == "eq" else key]))
+                        else:
+                            setter = dev.set_sidetone if key == "sidetone" else dev.set_eq
+                            record(name, key, lambda: setter(headset[key]),
+                                   lambda r: self.config.set_headset_setting(device_id, key, r[key]))
+                    if "rgb_mode" in headset:
+                        mode = headset["rgb_mode"]
+                        bright = headset.get("brightness", 100)
+                        top = headset.get("color_top", "#00e5ff")
+                        if native:
+                            for zone, color in ((1, top), (0, headset.get("color_bottom", "#7c3aed"))):
+                                record(name, f"rgb-{zone}",
+                                       lambda: dev.set_rgb_zone(zone, mode, color, bright, headset.get("speed", 2000)),
+                                       lambda r: self.config.update_g733_rgb(zone, r["mode"], r["color"], r["brightness"], r["speed"]))
+                        elif dev.supports("lighting"):
+                            record(name, "lighting", lambda: dev.set_lighting(mode, top, bright),
+                                   lambda r: self.config.set_headset_setting(device_id, "lighting", r["lighting"]))
+                        else:
+                            skipped.append(f"{name} / lighting")
 
-            if "sidetone" in g733_cfg:
-                g733.set_sidetone(int(g733_cfg["sidetone"]))
-                self.config.set_g733_sidetone(int(g733_cfg["sidetone"]))
-            applied.append("Logitech G733")
+                if isinstance(dev, (WraithW1, CompxMouse, AsusRogMouse, LogitechGMouse)) and mouse:
+                    if isinstance(dev, WraithW1) and not dev.init_device():
+                        errors.append(f"{name} / HID_READ_FAILED")
+                        continue
+                    if mouse.get("polling_hz") is not None:
+                        supported = getattr(dev, "polling_rates", ())
+                        if not isinstance(supported, (list, tuple, set)):
+                            supported = getattr(dev.__class__, "polling_rates", ())
+                        rates = [hz for hz in supported if hz <= int(mouse["polling_hz"])]
+                        if dev.supports("polling_rate") and rates:
+                            record(name, "polling_rate", lambda: dev.set_polling_rate(max(rates)))
+                        else:
+                            skipped.append(f"{name} / polling_rate")
+                    if mouse.get("dpi_slot") is not None:
+                        if dev.supports("dpi_slot"):
+                            record(name, "dpi_slot", lambda: dev.switch_dpi_slot(int(mouse["dpi_slot"])))
+                        else:
+                            skipped.append(f"{name} / dpi_slot")
 
-        # 1b. All other headsets (SteelSeries/HyperX/Corsair/Razer/ATK/ASUS ROG)
-        if isinstance(g733_cfg, dict):
-            for dev_id, dev in list(self.manager.devices.items()):
-                if isinstance(dev, UniversalHeadset):
-                    try:
-                        changed_hs = False
-                        if not dev.wired and "sidetone" in g733_cfg:
-                            dev.set_sidetone(int(g733_cfg["sidetone"]))
-                            self.config.set_headset_setting(dev_id, "sidetone", int(g733_cfg["sidetone"]))
-                            changed_hs = True
-                        if dev.has_hw_eq and isinstance(g733_cfg.get("eq"), list) and len(g733_cfg["eq"]) == 10:
-                            dev.set_eq(g733_cfg["eq"])
-                            self.config.set_headset_setting(dev_id, "eq", list(g733_cfg["eq"]))
-                            changed_hs = True
-                        if dev.has_lighting and "rgb_mode" in g733_cfg:
-                            l_res = dev.set_lighting(
-                                str(g733_cfg.get("rgb_mode", "fixed")),
-                                str(g733_cfg.get("color_top", "#00e5ff")),
-                                int(g733_cfg.get("brightness", 100)),
-                            )
-                            if l_res.get("ok"):
-                                self.config.set_headset_setting(dev_id, "lighting", l_res["lighting"])
-                            changed_hs = True
-                        if changed_hs:
-                            applied.append(dev.get_info().name)
-                    except Exception:
-                        pass
+            keyboard = profile.get("keyboard") or {}
+            if "win_key_lock" in keyboard:
+                target = bool(keyboard["win_key_lock"])
+                record("Windows", "win_key_lock", lambda: {
+                    "ok": bool(self.global_win_blocker.set_enabled(target)) == target,
+                    "error": "HOOK_FAILED",
+                })
 
-        # 2. All connected mice (Wraith W1, Compx/VXE/ATK/Scyrox/Lamzu, ASUS ROG, Logitech G)
-        w1_cfg = profile.get("w1")
-        if isinstance(w1_cfg, dict):
-            for dev in list(self.manager.devices.values()):
-                if isinstance(dev, (WraithW1, CompxMouse, AsusRogMouse)):
-                    try:
-                        if w1_cfg.get("polling_hz") is not None:
-                            dev.set_polling_rate(int(w1_cfg["polling_hz"]))
-                        if w1_cfg.get("dpi_slot") is not None:
-                            dev.switch_dpi_slot(int(w1_cfg["dpi_slot"]))
-                        applied.append(dev.get_info().name)
-                    except Exception:
-                        pass
-                elif isinstance(dev, LogitechGMouse):
-                    if w1_cfg.get("polling_hz") is not None:
-                        try:
-                            dev.set_polling_rate(int(w1_cfg["polling_hz"]))
-                            applied.append(dev.get_info().name)
-                        except Exception:
-                            pass
-
-        # 3. Universal Windows Key Lock (works on EVERY PC/laptop + any connected keyboard)
-        kb_cfg = profile.get("keyboard")
-        if isinstance(kb_cfg, dict) and "win_key_lock" in kb_cfg:
-            lock_val = bool(kb_cfg["win_key_lock"])
-            kb_applied = False
-            for dev in list(self.manager.devices.values()):
-                if isinstance(dev, GamepowerKeyboard):
-                    dev.set_win_key_lock(lock_val)
-                    applied.append(dev.get_info().name)
-                    kb_applied = True
-                elif isinstance(dev, GenericUSBDevice) and dev.category == "keyboard":
-                    dev.set_win_key_lock(lock_val)
-                    applied.append(dev.get_info().name)
-                    kb_applied = True
-            if self.global_win_blocker is not None:
-                self.global_win_blocker.set_enabled(lock_val)
-                if not kb_applied:
-                    applied.append("Windows Tuşu Kilidi")
-
-        self.config.set_app_setting("active_profile_id", profile_id)
-        return {"ok": True, "profile": profile, "applied": applied}
+            ok = bool(applied) and not errors
+            if ok:
+                self.config.set_app_setting("active_profile_id", profile_id)
+            return {"ok": ok, "profile": profile, "applied": applied, "skipped": skipped,
+                    "errors": errors, **({} if ok else {"error": ", ".join(errors) or "UNSUPPORTED"})}
 
     def create_profile_from_current(
         self,

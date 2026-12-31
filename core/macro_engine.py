@@ -1,9 +1,4 @@
-"""Mouse Macro Engine for Perixis (Zero-Hook / Zero-Latency Design).
-
-Uses lightweight rising-edge polling via Win32 GetAsyncKeyState ONLY when at
-least one mouse macro is enabled — NEVER installs WH_MOUSE_LL, so 1000Hz–8000Hz
-gaming mice experience 0% input lag and zero game/Windows stutter.
-"""
+"""Poll ordinary macros and install a low-level mouse hook only for blocking bindings."""
 from __future__ import annotations
 
 import ctypes
@@ -13,6 +8,7 @@ import time
 from typing import Any
 
 from core.config_manager import ConfigManager
+from devices.generic_keyboard import HOOKPROC
 
 user32 = ctypes.windll.user32
 
@@ -119,16 +115,21 @@ def _send_mouse_click(button: str) -> None:
     ])
 
 
-def play_macro_steps(steps: list[dict[str, Any]], repeat: int = 1) -> None:
+def play_macro_steps(steps: list[dict[str, Any]], repeat: int = 1, cancel=None) -> None:
     """Execute a list of macro steps safely."""
     loops = max(1, min(20, int(repeat or 1)))
     for _ in range(loops):
         for step in steps[:50]:
+            if cancel and cancel.is_set():
+                return
             stype = str(step.get("type") or "").lower()
             val = step.get("value")
             if stype == "delay":
                 ms = max(5, min(5000, int(val or 50)))
-                time.sleep(ms / 1000.0)
+                if cancel is None:
+                    time.sleep(ms / 1000.0)
+                elif cancel.wait(ms / 1000.0):
+                    return
             elif stype == "key":
                 _send_key_combo(str(val or ""))
             elif stype == "click":
@@ -136,13 +137,18 @@ def play_macro_steps(steps: list[dict[str, Any]], repeat: int = 1) -> None:
 
 
 class MouseMacroEngine:
-    """Zero-hook mouse macro listener (active ONLY when at least one macro is enabled)."""
+    """Watch enabled bindings and keep injected macro clicks out of the hook."""
 
     def __init__(self, config: ConfigManager) -> None:
         self.config = config
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._playing = threading.Lock()
+        self._worker = None
+        self._cancel = threading.Event()
+        self._hook_mode = False
+        self._hook_tid = None
+        self._ready = threading.Event()
         self._bindings: dict[str, dict[str, Any]] = {}
         self._started = False
         self.reload()
@@ -154,6 +160,10 @@ class MouseMacroEngine:
         for m in macros:
             if m.get("enabled") and m.get("trigger") in TRIGGER_TO_VK:
                 active[m["trigger"]] = m
+        blocking = any(m.get("block_original") for m in active.values())
+        if blocking != self._hook_mode:
+            self._stop_thread()
+        self._hook_mode = blocking
         self._bindings = active
         if self._started:
             if self._bindings:
@@ -165,42 +175,94 @@ class MouseMacroEngine:
         macro = next((m for m in self.config.get_macros() if m.get("id") == macro_id), None)
         if not macro:
             return {"ok": False, "error": "Makro bulunamadı"}
-        threading.Thread(
-            target=self._run_macro_safe,
-            args=(macro,),
-            daemon=True,
-        ).start()
+        self._dispatch(macro)
         return {"ok": True}
 
-    def _run_macro_safe(self, macro: dict[str, Any]) -> None:
-        if not self._playing.acquire(blocking=False):
+    def _dispatch(self, macro):
+        if self._cancel.is_set() or not self._playing.acquire(blocking=False):
             return
+        self._worker = threading.Thread(target=self._run_macro_safe, args=(macro,), daemon=True)
+        self._worker.start()
+
+    def _run_macro_safe(self, macro: dict[str, Any]) -> None:
         try:
-            play_macro_steps(macro.get("steps", []), int(macro.get("repeat", 1)))
+            play_macro_steps(macro.get("steps", []), int(macro.get("repeat", 1)), self._cancel)
         finally:
             self._playing.release()
 
     def start(self) -> None:
+        self._cancel.clear()
         self._started = True
         if self._bindings:
             self._ensure_thread()
 
     def stop(self) -> None:
         self._started = False
+        self._cancel.set()
         self._stop_thread()
+        if self._worker and self._worker is not threading.current_thread():
+            self._worker.join(timeout=0.5)
 
     def _ensure_thread(self) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._poll_loop, daemon=True, name="Perixis-MacroPoll")
+        self._ready.clear()
+        target = self._hook_loop if self._hook_mode else self._poll_loop
+        self._thread = threading.Thread(target=target, daemon=True, name="PerixisMacro")
         self._thread.start()
+        if self._hook_mode:
+            self._ready.wait(timeout=0.5)
 
     def _stop_thread(self) -> None:
         self._stop.set()
-        if self._thread:
+        if self._hook_tid:
+            user32.PostThreadMessageW(self._hook_tid, 0x0012, 0, 0)
+        if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=1.0)
-            self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
+
+    def _handle_button(self, message, data, flags):
+        if flags & 1:  # LLMHF_INJECTED
+            return False
+        if message in (0x207, 0x208):
+            trigger = "mouse_middle"
+        elif message in (0x20B, 0x20C):
+            trigger = {1: "mouse_x1", 2: "mouse_x2"}.get(data >> 16)
+        else:
+            return False
+        macro = self._bindings.get(trigger)
+        if not macro:
+            return False
+        if message in (0x207, 0x20B):
+            self._dispatch(macro)
+        return bool(macro.get("block_original"))
+
+    def _hook_loop(self):
+        class MouseEvent(ctypes.Structure):
+            _fields_ = [("pt", wt.POINT), ("data", wt.DWORD), ("flags", wt.DWORD)]
+
+        @HOOKPROC
+        def callback(code, message, address):
+            if code == 0 and message in (0x207, 0x208, 0x20B, 0x20C):
+                event = MouseEvent.from_address(address)
+                if self._handle_button(message, event.data, event.flags):
+                    return 1
+            return user32.CallNextHookEx(None, code, message, address)
+
+        msg = wt.MSG()
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+        self._hook_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+        hook = user32.SetWindowsHookExW(14, callback, None, 0)
+        self._ready.set()
+        try:
+            while hook and not self._stop.is_set() and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            if hook:
+                user32.UnhookWindowsHookEx(hook)
+            self._hook_tid = None
 
     def _poll_loop(self) -> None:
         prev_down: dict[str, bool] = {k: False for k in TRIGGER_TO_VK}
@@ -212,10 +274,6 @@ class MouseMacroEngine:
                 vk = TRIGGER_TO_VK[trig]
                 is_down = bool(user32.GetAsyncKeyState(vk) & 0x8000)
                 if is_down and not prev_down[trig] and not self._playing.locked():
-                    threading.Thread(
-                        target=self._run_macro_safe,
-                        args=(macro,),
-                        daemon=True,
-                    ).start()
+                    self._dispatch(macro)
                 prev_down[trig] = is_down
             time.sleep(0.012)

@@ -2,6 +2,19 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import io
+import os
+import subprocess
+import sys
+import threading
+from unittest.mock import MagicMock, patch
+
+import core.updater as updater
+import core.catalog_updater as catalogs
+from core.scanner import DeviceManager
+from core.monitor import BackgroundMonitor
+from devices.asus_mouse import AsusRogMouse
 import tempfile
 import unittest
 import zipfile
@@ -30,8 +43,8 @@ from devices.logitech_mouse import LOGITECH_MICE
 class TestPerixisSecurity(unittest.TestCase):
     def test_trusted_github_urls(self):
         self.assertTrue(_is_trusted_github_url("https://github.com/ShaaRexx/Perixis/releases/download/v1.6.0/Perixis-Windows.zip"))
-        self.assertTrue(_is_trusted_github_url("https://objects.githubusercontent.com/abc/Perixis.zip"))
-        self.assertTrue(_is_trusted_github_url("https://release-assets.githubusercontent.com/xyz/Perixis.zip"))
+        self.assertFalse(_is_trusted_github_url("https://objects.githubusercontent.com/abc/Perixis.zip"))
+        self.assertFalse(_is_trusted_github_url("https://release-assets.githubusercontent.com/xyz/Perixis.zip"))
         self.assertFalse(_is_trusted_github_url("http://github.com/ShaaRexx/Perixis/a.zip"))
         self.assertFalse(_is_trusted_github_url("https://evil.example.com/Perixis.zip"))
         self.assertFalse(_is_trusted_github_url("file:///C:/Windows/cmd.exe"))
@@ -78,12 +91,6 @@ class TestPerixisSecurity(unittest.TestCase):
         prog = sess.get_progress()
         self.assertEqual(prog["state"], "idle")
         self.assertEqual(prog["percent"], 0)
-        # Ensure _worker references expected_sha256 (regression test for typo bug)
-        import inspect
-        src = inspect.getsource(HybridUpdateSession._worker)
-        self.assertNotIn("expected_sha.", src)
-        self.assertIn("expected_sha256.lower()", src)
-
     def test_internal_laptop_hid_filter(self):
         # ASUS TUF/ROG internal HIDI2C controller must be filtered out
         self.assertTrue(
@@ -183,8 +190,9 @@ class TestPerixisCore(unittest.TestCase):
             # 4. Catalog version precedence: newer bundled catalog beats older live cache
             old_live = td_path / "live_catalog.json"
             new_bundled = td_path / "bundled_catalog.json"
-            old_live.write_text(json.dumps({"version": 1, "devices": [{"id": "old"}]}), encoding="utf-8")
-            new_bundled.write_text(json.dumps({"version": 2, "devices": [{"id": "new1"}, {"id": "new2"}]}), encoding="utf-8")
+            entries = json.loads(cu.get_bundled_catalog_path().read_text(encoding="utf-8"))["devices"]
+            old_live.write_text(json.dumps({"version": 1, "devices": entries[:1]}), encoding="utf-8")
+            new_bundled.write_text(json.dumps({"version": 2, "devices": entries[:2]}), encoding="utf-8")
             with patch.object(cu, "get_live_catalog_path", return_value=old_live), \
                  patch.object(cu, "get_bundled_catalog_path", return_value=new_bundled):
                 eff = cu.load_effective_catalog()
@@ -272,7 +280,7 @@ class TestPerixisCore(unittest.TestCase):
             mock_mouse = MagicMock(spec=CompxMouse)
             mock_mouse.get_info.return_value = MagicMock(name="VXE R1")
             mock_mouse.get_info.return_value.name = "VXE R1"
-            dm.devices["vxe-r1-1k"] = mock_mouse
+            dm._devices["vxe-r1-1k"] = mock_mouse
 
             mock_blocker = MagicMock()
             eng = ProfileEngine(manager=dm, config=cfg, global_win_blocker=mock_blocker)
@@ -280,6 +288,830 @@ class TestPerixisCore(unittest.TestCase):
             self.assertTrue(res["ok"])
             mock_mouse.set_polling_rate.assert_called()
             mock_blocker.set_enabled.assert_called_with(True)
+
+
+class TestP0(unittest.TestCase):
+    url = "https://github.com/ShaaRexx/Perixis/releases/download/v99.0.0/Perixis-Setup.exe"
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, APPDATA=str(self.root), PERIXIS_ALLOW_LOCAL_UPDATES="0"))
+        os.environ.pop("PERIXIS_UPDATE_RECEIPT", None)
+
+    def test_portable_real_copy_preserves_user_files_and_motw(self):
+        src, dst = self.root / "src", self.root / "target [1]"
+        for directory in (src, dst):
+            (directory / "_internal").mkdir(parents=True)
+            (directory / "Perixis.exe").write_text(directory.name)
+            (directory / "_internal/engine.dll").write_text(directory.name)
+            (directory / "personal.dll").write_text(directory.name)
+        (dst / "other").mkdir()
+        (dst / "other/file").write_text("mine")
+        (dst / "_internal/extra").write_text("keep")
+        zone = Path(str(dst / "personal.dll") + ":Zone.Identifier")
+        zone.write_text("[ZoneTransfer]\nZoneId=3")
+        script = "$ErrorActionPreference='Stop'\n$dst=" + updater._ps_quote(dst) + "\n"
+        script += updater._portable_copy_script(src)
+        self.run_ps(script)
+        self.assertEqual((dst / "Perixis.exe").read_text(), "src")
+        self.assertEqual((dst / "_internal/engine.dll").read_text(), "src")
+        self.assertEqual((dst / "personal.dll").read_text(), dst.name)
+        self.assertEqual((dst / "other/file").read_text(), "mine")
+        self.assertEqual((dst / "_internal/extra").read_text(), "keep")
+        self.assertIn("ZoneId=3", zone.read_text())
+
+    def run_ps(self, script):
+        path = self.root / "test.ps1"
+        path.write_text(script, encoding="utf-8-sig")
+        proc = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(path)],
+                              capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_startup_motw_only_python_runtime(self):
+        import main
+        dll = self.root / "_internal/pythonnet/runtime/Python.Runtime.dll"
+        dll.parent.mkdir(parents=True)
+        files = [dll, self.root / "other.exe", self.root / "_internal/user.dll"]
+        for path in files:
+            path.touch()
+            Path(str(path) + ":Zone.Identifier").write_text("test")
+        with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(self.root / "Perixis.exe")):
+            main._unblock_motw_dlls()
+        self.assertEqual([Path(str(p) + ":Zone.Identifier").exists() for p in files], [False, True, True])
+
+    def test_sha_required_before_handoff(self):
+        self.enterContext(patch.object(tempfile, "tempdir", str(self.root)))
+        session = HybridUpdateSession()
+        ready = MagicMock()
+        launch = self.enterContext(patch.object(updater, "_launch_silent_setup_updater"))
+        network = self.enterContext(patch.object(updater, "_open_release"))
+        with patch.object(sys, "frozen", True, create=True), patch.object(updater, "is_setup_installation", return_value=True):
+            self.assertFalse(session.start(self.url, None, "99.0.0")["ok"])
+        session._worker(self.url, "setup", "99.0.0", None, ready)
+        network.assert_not_called()
+        for digest in ["0" * 64, hashlib.sha256(b"package").hexdigest()]:
+            response = io.BytesIO(b"package")
+            response.geturl = lambda: self.url
+            response.headers = {}
+            network.return_value = response
+            session._worker(self.url, "setup", "99.0.0", digest, None)
+            if digest.startswith("0000"):
+                self.assertIn("SHA-256", session.get_progress()["error"])
+                launch.assert_not_called()
+        launch.assert_called_once()
+        self.assertFalse((self.root / "Perixis/just_updated.json").exists())
+        ready.assert_not_called()
+
+    def test_loopback_feed_requires_explicit_opt_in(self):
+        local = "http://127.0.0.1:8877/test.zip"
+        updater._local_feed_path().write_text(json.dumps({"latest_version": "99.0.0", "download_url": local}))
+        with patch.object(updater, "_open_release", side_effect=OSError):
+            self.assertFalse(updater.check_for_updates(updater.DEFAULT_GITHUB_REPO)["ok"])
+            self.assertFalse(updater._is_trusted_update_url(local))
+            os.environ["PERIXIS_ALLOW_LOCAL_UPDATES"] = "1"
+            self.assertTrue(updater._is_trusted_update_url(local))
+            self.assertFalse(updater._is_trusted_update_url(local.replace("127.0.0.1", "example.org")))
+
+    def test_official_release_bridge_and_redirects(self):
+        from main import GearHubAPI
+        api = GearHubAPI.__new__(GearHubAPI)
+        with patch.object(updater, "_open_release") as network, patch.object(updater.update_session, "start") as start:
+            self.assertFalse(api.check_app_update("Other/Perixis")["ok"])
+            network.assert_not_called()
+            self.assertFalse(api.start_app_update(self.url, None, "99.0.0", "a" * 64)["ok"])
+            start.assert_not_called()
+        self.assertFalse(updater._is_trusted_update_url(self.url.replace("ShaaRexx", "other")))
+        self.assertFalse(updater._is_trusted_update_url(self.url.replace("v99", "../v99")))
+        req = updater.urllib.request.Request(self.url)
+        with self.assertRaises(ValueError):
+            updater._ReleaseRedirect().redirect_request(req, None, 302, "", {}, "https://evil.example/a")
+
+    def test_release_metadata_and_checksum_bound_to_bridge(self):
+        from main import GearHubAPI
+        api = GearHubAPI.__new__(GearHubAPI)
+        api.on_quit_app = MagicMock()
+        digest = "a" * 64
+        release = {"tag_name": "v99.0.0", "assets": [
+            {"name": "Perixis-Setup.exe", "browser_download_url": self.url}
+        ]}
+        network = self.enterContext(patch.object(updater, "_open_release"))
+        self.enterContext(patch.object(updater, "is_setup_installation", return_value=True))
+        response = network.return_value.__enter__.return_value
+        response.geturl.return_value = "https://api.github.com/repos/ShaaRexx/Perixis/releases/latest"
+        response.read.return_value = json.dumps(release).encode()
+        self.assertFalse(api.check_app_update()["ok"])
+        release["body"] = f"- `Perixis-Setup.exe`: `{digest}`"
+        response.read.return_value = json.dumps(release).encode()
+        self.assertTrue(api.check_app_update()["update_available"])
+        with patch.object(updater.update_session, "start", return_value={"ok": True}) as start:
+            self.assertFalse(api.start_app_update(self.url, None, "99.0.0", "b" * 64)["ok"])
+            start.assert_not_called()
+            self.assertTrue(api.start_app_update(self.url, None, "99.0.0", digest)["ok"])
+            start.assert_called_once()
+
+    def test_zip_windows_aliases_links_and_expansion(self):
+        link = zipfile.ZipInfo("link")
+        link.external_attr = 0o120777 << 16
+        for name in ("../out2/escape", "..\\x", "C:/file", "a:b", "CON.txt", "dir./x", link, "bomb"):
+            path = self.root / "bad.zip"
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("first", "ok")
+                z.writestr(name, b"0" * 100000 if name == "bomb" else b"x")
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                _safe_extract_zip(path, self.root / "out")
+            self.assertFalse((self.root / "out/first").exists())
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("one", b"123")
+            z.writestr("two", b"123")
+        with patch.object(updater, "MAX_EXPANDED", 5), self.assertRaises(ValueError):
+            _safe_extract_zip(path, self.root / "out")
+
+    def test_marker_requires_running_target_and_is_consumed_once(self):
+        marker = updater._appdata_dir() / "just_updated.json"
+        marker.write_text(json.dumps({"from": APP_VERSION, "to": "99.0.0"}))
+        self.assertIsNone(updater.consume_just_updated_marker())
+        self.assertFalse(marker.exists())
+        receipt = {"from": "1.0.0", "to": APP_VERSION}
+        os.environ["PERIXIS_UPDATE_RECEIPT"] = json.dumps(receipt)
+        self.assertEqual(updater.consume_just_updated_marker(), receipt)
+        self.assertIsNone(updater.consume_just_updated_marker())
+
+    def test_failed_supervisor_never_relaunches_or_sets_receipt(self):
+        exe = self.root / "Perixis.exe"
+        with patch.object(updater, "_spawn_detached_ps1"), patch.object(os, "getpid", return_value=2147483647):
+            updater._launch_update(self.root, exe, "99.0.0", "throw 'copy failed'")
+        script = (self.root / "apply_update.ps1").read_text(encoding="utf-8-sig")
+        self.run_ps("function Start-Process { Set-Content launched yes }\n"
+                    "Set-Location -LiteralPath " + updater._ps_quote(self.root) + "\ntry {\n" + script +
+                    "\n} catch { if ($env:PERIXIS_UPDATE_RECEIPT) { exit 1 }; exit 0 }\nexit 1")
+        self.assertFalse((self.root / "launched").exists())
+
+    def test_setup_exit_failure_does_not_launch_or_notify(self):
+        setup = self.root / "installer.bin"
+        setup.write_bytes(b"test")
+        work = self.root / "supervisor"
+        work.mkdir()
+        with patch.object(updater, "_spawn_detached_ps1"), patch.object(os, "getpid", return_value=2147483647):
+            updater._launch_silent_setup_updater(
+                setup, self.root / "Perixis.exe", work, "99.0.0", updater._compute_sha256(setup))
+        script = (work / "apply_update.ps1").read_text(encoding="utf-8-sig")
+        # The mock installer returns a nonzero exit code to the real supervisor.
+        self.run_ps("""
+$script:calls = 0
+function Start-Process {
+    $script:calls++
+    return [pscustomobject]@{ExitCode=5}
+}
+try {
+""" + script + """
+} catch {
+    if ($_.Exception.Message -eq 'Setup' -and $script:calls -eq 1 -and !$env:PERIXIS_UPDATE_RECEIPT) { exit 0 }
+}
+exit 1
+""")
+        self.assertFalse((self.root / "Perixis/just_updated.json").exists())
+
+    def test_valid_zip_reaches_supervisor_without_early_receipt(self):
+        url = self.url.replace("Perixis-Setup.exe", "Perixis-Windows.zip")
+        response = io.BytesIO()
+        with zipfile.ZipFile(response, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("Perixis.exe", b"new")
+            z.writestr("_internal/dir/library.dll", b"dll")
+            z.writestr("personal.txt", b"other")
+        digest = hashlib.sha256(response.getvalue()).hexdigest()
+        response.seek(0)
+        response.geturl = lambda: "https://release-assets.githubusercontent.com/example"
+        response.headers = {}
+        session = HybridUpdateSession()
+        with patch.object(updater, "_open_release", return_value=response), \
+             patch.object(tempfile, "tempdir", str(self.root)), \
+             patch.object(updater, "_launch_update") as launch:
+            session._worker(url, "zip", "99.0.0", digest, None)
+            launch.assert_called_once()
+            self.assertEqual(session.get_progress()["percent"], 100)
+            self.assertNotIn("personal.txt", launch.call_args.args[-1])
+            self.assertNotIn("PERIXIS_UPDATE_RECEIPT", os.environ)
+            self.assertFalse((self.root / "Perixis/just_updated.json").exists())
+
+    def test_ui_renders_untrusted_text_without_html_or_attribute_injection(self):
+        # Exercise the actual renderers and capture DOM writes, including the independent flyout.
+        js = r"""
+const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+const payload = '"><img data-injected=1> &';
+const input = {id: payload, name: payload, brand: payload, category: "mouse",
+               stats: [{value: payload}], trigger: payload, steps: [], exe: payload, icon: payload};
+const writes = [];
+const element = () => ({
+  set innerHTML(value) { writes.push(value); }, querySelectorAll: () => [], querySelector: element,
+  appendChild() {}, setAttribute() {}, focus() {}, addEventListener() {}, classList: { toggle() {} }
+});
+const api = {
+  get_device_state: () => ({error: payload}), get_settings: () => ({}),
+  get_overview_state: () => ({devices_summary: [input], profiles: [input]}),
+  get_profiles_state: () => ({profiles: [input]}), list_installed_apps: () => [input],
+  get_macros: () => [input]
+};
+const ctx = vm.createContext({
+  window: {addEventListener() {}, pywebview: {api}},
+  document: {getElementById: element, createElement: element, documentElement: element(), body: element()},
+  t: key => key, localizeProfileName: p => p.name, setTimeout() {}
+});
+function run(path) {
+  let code = fs.readFileSync(path, "utf8");
+  if (path.endsWith(".html")) code = code.split("<script>")[1].split("</script>")[0];
+  vm.runInContext(code, ctx);
+}
+function check(count) {
+  const html = writes.splice(0).join("");
+  assert(!html.includes("<img data-injected"));
+  assert(html.split("&quot;&gt;&lt;img data-injected=1&gt; &amp;").length > count);
+  return html;
+}
+(async () => {
+  run("ui/app.js"); run("ui/js/macros.js"); run("ui/js/colorways.js");
+  ctx.input = input;
+  vm.runInContext("devices = [input]; renderSidebar()", ctx);
+  check(2);
+  await ctx.selectDevice(payload); check(3);
+  await ctx.openProfilesView(); check(6);
+  await ctx.mountMouseMacroStudio("studio"); check(5);
+  await ctx.openInstalledAppPickerModal([], () => {}); check(3);
+  ctx.renderFamilyMousePanel(element(), input, {family:"asus_rog_mouse", hw_write_verified:false});
+  const html = check(3);
+  assert(html.includes("fm-spd") && !html.includes("fm-poll-btn") && !html.includes("fm-slot-sl"));
+  run("ui/flyout.html");
+  await ctx.refreshFlyout(); check(4);
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
+    def test_asus_slots_match_ui(self):
+        mouse = AsusRogMouse(b"", 0x0B05, 0x1A96, ASUS_MICE[0x0B05, 0x1A96])
+        with patch.object(mouse, "_rog_xfer", return_value=None):
+            self.assertEqual(mouse.get_state()["dpi_slots"],
+                             [{"slot": i, "dpi": dpi} for i, dpi in enumerate([400, 800, 1600, 3200])])
+
+    def test_asus_no_conflicting_or_fake_writes(self):
+        mouse = AsusRogMouse(b"", 0x0B05, 0x1A96, ASUS_MICE[0x0B05, 0x1A96])
+        with patch.object(mouse, "_rog_xfer") as transfer:
+            for result in (mouse.set_motion_sync(False), mouse.set_ripple(True), mouse.set_polling_rate(125),
+                           mouse.switch_dpi_slot(2), mouse.set_dpi_slot(1, 600), mouse.set_debounce(8)):
+                self.assertFalse(result["ok"])
+                self.assertTrue(result["error"])
+            transfer.assert_not_called()
+            self.assertEqual(mouse.read_dpi_slots()[1]["dpi"], 800)
+
+    def test_wildcards_cannot_enable_writes_by_metadata(self):
+        meta = dict(id="unknown", brand="Example", name="Mouse", hw_write_verified=True)
+        for cls, vid in [(CompxMouse, 0x373B), (AsusRogMouse, 0x0B05)]:
+            mouse = cls(b"", vid, 0xFFFF, meta)
+            with patch.object(mouse, "_ensure_open") as opened:
+                self.assertFalse(mouse.get_state()["hw_write_verified"])
+                self.assertFalse(mouse.get_info().extra["hw_write_verified"])
+                for method in ("set_dpi", "set_lod", "set_motion_sync", "set_ripple", "switch_dpi_slot",
+                               "set_angle_snap", "set_debounce", "set_sleep_timer", "set_polling_rate"):
+                    self.assertFalse(getattr(mouse, method)(1)["ok"])
+                opened.assert_not_called()
+
+    def test_verified_compx_requires_bundled_opt_in(self):
+        pair = (0x373B, 0x1085)
+        with patch.dict(COMPX_MICE[pair], hw_write_verified=True):
+            mouse = CompxMouse(b"", *pair, COMPX_MICE[pair])
+            with patch.object(mouse, "_compx_xfer", return_value=[8, 7]) as transfer:
+                self.assertTrue(mouse.set_dpi_slot(1, 800)["ok"])
+                transfer.assert_called_once()
+                transfer.return_value = None
+                self.assertFalse(mouse.set_dpi_slot(1, 2400)["ok"])
+                self.assertEqual(mouse._dpi_slots[1], 800)
+                self.assertFalse(mouse.set_polling_rate(125)["ok"])
+
+    def test_monitor_read_blocks_concurrent_close(self):
+        dm = DeviceManager()
+        mouse = MagicMock(spec=CompxMouse)
+        dm._devices["mouse"] = mouse
+        snapshot = dm.list_devices()
+        snapshot.clear()
+        self.assertIs(dm.get("mouse"), mouse)
+        reading, resume, closing = threading.Event(), threading.Event(), threading.Event()
+        def battery():
+            reading.set()
+            resume.wait(3)
+            return {"available": True, "percent": 75}
+        mouse.get_battery.side_effect = battery
+        monitor = BackgroundMonitor(dm, MagicMock(), MagicMock())
+        reader = threading.Thread(target=monitor._poll_battery_once)
+        closer = threading.Thread(target=lambda: (closing.set(), dm.close_all()))
+        reader.start()
+        self.assertTrue(reading.wait(2))
+        closer.start()
+        self.assertTrue(closing.wait(2))
+        self.assertFalse(dm.device_lock.acquire(timeout=0.05))
+        mouse.close.assert_not_called()
+        resume.set()
+        reader.join(2)
+        closer.join(2)
+        mouse.close.assert_called_once()
+        self.assertIsNone(dm.get("mouse"))
+
+    def test_import_validation_before_save(self):
+        from main import GearHubAPI
+        from core.config_manager import DEFAULT_PROFILES
+        api = GearHubAPI.__new__(GearHubAPI)
+        api.config = ConfigManager(path=self.root / "config.json")
+        before = api.config.get_profiles()
+        for bad in ({"name": []}, {"w1": {"dpi_slot": True}}, {"w1": {"polling_hz": 999}},
+                    {"g733": {"eq": [0] * 9}}, {"g733": {"color_top": "red"}},
+                    {"keyboard": {"win_key_lock": "true"}}, {"exe_triggers": [None]}, {"unknown": 1}):
+            self.assertFalse(api.import_profile_json(json.dumps({"name": "Test", **bad}))["ok"])
+        self.assertEqual(api.config.get_profiles(), before)
+        for profile in DEFAULT_PROFILES:
+            result = api.import_profile_json(json.dumps(profile))
+            self.assertTrue(result["ok"], result)
+            self.assertFalse(result["profile"]["builtin"])
+            self.assertNotEqual(result["profile"]["id"], profile["id"])
+
+    def test_bad_live_catalog_never_shadows_bundled_or_overwrites_cache(self):
+        path = catalogs.get_live_catalog_path()
+        item = load_effective_catalog()["devices"][0]
+        url = "https://raw.githubusercontent.com/ShaaRexx/Perixis/main/devices/catalog.json"
+        for bad in (None, {}, {**item, "vid": "xyz"}, {**item, "pids": [False]}, {**item, "brand": []}):
+            raw = json.dumps({"version": 9999, "devices": [bad]}).encode()
+            path.write_bytes(raw)
+            self.assertEqual(load_effective_catalog()["source"], "bundled")
+            path.write_bytes(b"old")
+            with patch.object(catalogs.urllib.request, "urlopen") as download:
+                response = download.return_value.__enter__.return_value
+                response.geturl.return_value = url
+                response.read.return_value = raw
+                self.assertFalse(update_catalog_from_url(url)["ok"])
+                self.assertEqual(path.read_bytes(), b"old")
+        path.write_bytes(b"invalid")
+        self.assertEqual(load_effective_catalog()["source"], "bundled")
+
+    def test_poll_failures_isolated_and_loop_continues(self):
+        dm, cfg, profiles = DeviceManager(), MagicMock(), MagicMock()
+        cfg.get_all.return_value = {"app": {}, "profiles": [None, {"id": "valid", "exe_triggers": [1, "game.exe"]}]}
+        bad, good = MagicMock(spec=CompxMouse), MagicMock(spec=CompxMouse)
+        bad.get_info.side_effect = OSError()
+        good.get_battery.return_value = {"percent": 77, "available": True}
+        dm._devices.update(bad=bad, good=good)
+        monitor = BackgroundMonitor(dm, cfg, profiles, battery_interval_sec=0)
+        monitor._poll_battery_once()
+        self.assertEqual(monitor.latest_batteries[0]["percent"], 77)
+        with patch("core.monitor.psutil.process_iter", side_effect=[OSError(), [MagicMock(info={"pid": 1, "name": "game.exe"})]]):
+            monitor._poll_games_once()
+            monitor._poll_games_once()
+            profiles.apply_profile.assert_called_once_with("valid")
+        monitor._poll_games_once = MagicMock(side_effect=[RuntimeError(), None])
+        monitor._poll_battery_once = MagicMock(side_effect=[RuntimeError(), None, None])
+        monitor._stop_event.wait = MagicMock(side_effect=[False, False, True])
+        with patch("core.monitor.time.sleep"), self.assertLogs(level="ERROR"):
+            monitor._loop()
+        self.assertEqual(monitor._poll_games_once.call_count, 2)
+        self.assertEqual(monitor._poll_battery_once.call_count, 3)
+
+
+class TestP1(unittest.TestCase):
+    def setUp(self):
+        from main import GearHubAPI
+        from core.profiles import ProfileEngine
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path(__file__).parent)))
+        self.config = ConfigManager(self.root / "config.json")
+        self.manager = DeviceManager()
+        self.engine = ProfileEngine(self.manager, self.config)
+        self.api = GearHubAPI(self.manager, self.config, self.engine, MagicMock())
+
+    def headset(self, family):
+        from devices.headset_family import UniversalHeadset
+        meta = dict(id=family, family=family, name=family, brand="Test")
+        device = UniversalHeadset(b"fake", 1, 1, meta)
+        device.audio = MagicMock()
+        device.audio.get_audio_state.return_value = {}
+        device._xfer = MagicMock(return_value=None)
+        device._feature_xfer = MagicMock(return_value=None)
+        self.manager._devices[family] = device
+        return device
+
+    def assertFailure(self, result):
+        self.assertIs(result["ok"], False)
+        self.assertTrue(result["error"])
+
+    def test_capabilities_in_info_and_state(self):
+        from devices.gamepad_family import UniversalGamepad
+        from devices.generic_usb import GenericUSBDevice
+        from devices.logitech_mouse import LogitechGMouse
+        logi = LogitechGMouse(b"", 0xC547, LOGITECH_MICE[0xC547])
+        logi._hidpp_req = MagicMock(return_value=None)
+        meta = dict(id="test", name="test", brand="test")
+        for dev, expected in [
+            (self.headset("steelseries_nova"), {"audio", "battery", "eq", "sidetone", "mic_led", "inactive_min"}),
+            (CompxMouse(b"", 1, 2, meta), {"pointer_speed", "enhance_precision"}),
+            (AsusRogMouse(b"", 1, 2, meta), {"pointer_speed", "enhance_precision"}),
+            (logi, {"pointer_speed", "enhance_precision"}),
+            (GenericUSBDevice("id", "kb", "brand", "keyboard", 1, 2), {"generic", "game_mode", "media_keys"}),
+            (UniversalGamepad("id", "pad", "sony", "dualsense", 1, 2, b"path"),
+             {"lightbar", "triggers", "player_leds"}),
+        ]:
+            with self.subTest(driver=type(dev).__name__):
+                self.assertEqual(set(dev.get_info().capabilities), expected)
+                self.assertEqual(set(dev.get_state()["capabilities"]), expected)
+
+    def test_unsupported_headset_controls_never_write(self):
+        for family in ("blk_5565", "hyperx_flight", "asus_fusion_300"):
+            dev = self.headset(family)
+            for kind in ("sidetone", "inactive_min", "mic_led"):
+                self.assertFalse(dev.supports(kind))
+                self.assertFailure(self.api.family_headset_set(family, kind, 42))
+            dev._xfer.assert_not_called()
+            self.assertEqual(self.config.get_headset_settings(family), {})
+
+    def test_failed_writes_keep_config_and_last_valid_state(self):
+        from devices.logitech_g733 import LogitechG733
+        dev = self.headset("steelseries_nova")
+        dev._xfer.return_value = [1]
+        self.assertTrue(self.api.family_headset_set(dev.family, "sidetone", 30)["ok"])
+        before = self.config.path.read_bytes()
+        dev._xfer.return_value = None
+        for key, value in (("sidetone", 70), ("eq", [2]*10), ("inactive_min", 5)):
+            self.assertFailure(self.api.family_headset_set(dev.family, key, value))
+        self.assertEqual(dev._last_sidetone, 30)
+        g = LogitechG733(b"fake")
+        self.manager._devices["logitech-g733"] = g
+        g.get_feature_index = MagicMock(return_value=1)
+        g._hidpp_request = MagicMock(return_value=None)
+        self.assertFailure(self.api.g733_set_rgb(0, "fixed", "#123456", 50, 500))
+        self.assertFailure(self.api.g733_set_sidetone(90))
+        self.assertFailure(self.api.g733_set_eq([3]*10))
+        self.assertFailure(g.apply_saved_config(self.config.get_all()["g733"]))
+        self.assertNotEqual(g._last_rgb[0]["color"], "#123456")
+        self.assertEqual(g._last_sidetone, 0)
+        self.assertEqual(self.config.path.read_bytes(), before)
+
+    def test_short_writes_and_missing_reads_fail(self):
+        from devices.wraith_w1 import WraithW1
+        from devices.gamepad_family import UniversalGamepad
+        from devices.logitech_mouse import LogitechGMouse
+        with patch.object(WraithW1, "_start_input_listener"):
+            mouse = WraithW1(b"")
+        mouse._dev = MagicMock()
+        mouse._dev.send_feature_report.return_value = 1
+        self.assertFailure(mouse.set_motion_sync(True))
+        with patch.object(mouse, "_query_cmd", return_value=None):
+            self.assertFailure(mouse.read_all_dpi())
+        logi = LogitechGMouse(b"", 0xC547, LOGITECH_MICE[0xC547])
+        logi.get_feature_index = MagicMock(return_value=1)
+        logi._hidpp_req = MagicMock(return_value=None)
+        self.assertFailure(logi.set_dpi(800))
+        self.assertFailure(logi.get_polling_rate())
+        self.assertFailure(logi.get_battery())
+        pad = UniversalGamepad("pad", "pad", "Sony", "dualsense", 1, 1, b"fake")
+        with patch("devices.gamepad_family.hid.device") as factory:
+            factory.return_value.write.return_value = -1
+            self.assertFailure(pad.set_lightbar("#123456"))
+            factory.return_value.close.assert_called_once()
+            self.assertNotEqual(pad.get_state()["lightbar"], "#123456")
+
+    def test_catalog_headsets_retain_identity(self):
+        from devices.logitech_g733 import HIDPP_USAGE_PAGE, HIDPP_USAGE, LogitechG733
+        rows = [dict(vendor_id=0x046D, product_id=pid, usage_page=HIDPP_USAGE_PAGE,
+                     usage=HIDPP_USAGE, path=b"fake") for pid in (0x0AC4, 0x0ADF)]
+        with patch("hid.enumerate", return_value=rows) as enumerate_bus, patch("devices.gamepad_family._connected_slots", return_value=[]):
+            devices = self.manager.scan()
+            enumerate_bus.assert_called_once_with()
+        self.assertEqual({d["id"] for d in devices}, {"logitech-g535", "logitech-g435"})
+        for d in devices:
+            self.assertIn(d["id"].split("-")[1].upper(), d["name"])
+            self.assertNotIn("rgb", d["capabilities"])
+        self.assertIsNone(self.api._get_g733())
+        with self.assertRaises(ValueError):
+            LogitechG733(b"", 0x0AC4)
+
+    def test_profile_adapts_polling_and_reports_partial_failure(self):
+        from devices.logitech_mouse import LogitechGMouse
+        logi = LogitechGMouse(b"", 0xC547, LOGITECH_MICE[0xC547])
+        self.manager._devices["mouse"] = logi
+        logi.get_feature_index = MagicMock(return_value=1)
+        logi._hidpp_req = MagicMock(return_value=[1])
+        self.enterContext(patch.object(self.engine.global_win_blocker, "set_enabled", return_value=True))
+        self.headset("blk_5565")
+        result = self.engine.apply_profile("fps")
+        self.assertTrue(result["ok"], result)
+        logi._hidpp_req.assert_called_once_with(1, 2, [1])
+        self.assertIn(logi.meta["name"], result["applied"])
+        self.assertTrue(result["skipped"])
+        logi._hidpp_req.return_value = None
+        self.config.set_app_setting("active_profile_id", "default")
+        result = self.engine.apply_profile("fps")
+        self.assertFailure(result)
+        self.assertNotIn(logi.meta["name"], result["applied"])
+        self.assertTrue(result["errors"])
+        self.assertEqual(self.config.get_all()["app"]["active_profile_id"], "default")
+
+    def test_keyboard_lock_single_owner_across_scan_and_profiles(self):
+        from devices.generic_keyboard import GamepowerKeyboard, GLOBAL_WIN_BLOCKER
+        from devices.generic_usb import GenericUSBDevice
+        first = GamepowerKeyboard()
+        second = GenericUSBDevice("x", "kb", "test", "keyboard", 1, 2)
+        self.manager._devices.update(a=first, b=second)
+        self.assertIs(first.win_blocker, second.win_blocker)
+        self.assertIs(first.win_blocker, self.api.global_win_blocker)
+        with patch.object(GLOBAL_WIN_BLOCKER, "set_enabled", return_value=True) as setter:
+            self.assertTrue(self.api.set_any_win_key_lock(True)["ok"])
+            setter.assert_called_once_with(True)
+            setter.reset_mock()
+            self.engine.apply_profile("fps")
+            self.manager.close_all()
+            setter.assert_called_once_with(True)
+
+    def test_duplicate_pads_and_verified_xinput_slot(self):
+        from devices.gamepad_family import UniversalGamepad
+        rows = [dict(vendor_id=0x045E, product_id=0x028E, usage_page=1, usage=5, interface_number=0, path=p) for p in (b"a", b"b")]
+        with patch("hid.enumerate", return_value=rows), patch("devices.gamepad_family._load_xinput") as load:
+            xi = load.return_value
+            xi.XInputGetState.side_effect = lambda slot, ptr: 0 if slot in (2, 3) else 1167
+            self.manager.scan()
+            pads = [p for p in self.manager.list_devices().values() if getattr(p, "hid_path", None)]
+            self.assertEqual(len({p.device_id for p in pads}), 2)
+            self.assertFailure(pads[0].test_vibration())
+            xi.XInputSetState.assert_not_called()
+            rows.pop()
+            xi.XInputGetState.side_effect = lambda slot, ptr: 0 if slot == 3 else 1167
+            pad, = UniversalGamepad.detect_all()
+            self.assertEqual(pad.xinput_slot, 3)
+            xi.XInputSetState.return_value = 1167
+            self.assertFailure(pad.test_vibration())
+            self.assertEqual(xi.XInputSetState.call_args.args[0], 3)
+            xi.XInputSetState.side_effect = [0, 0]
+            with patch("devices.gamepad_family.time.sleep"):
+                self.assertTrue(pad.test_vibration()["ok"])
+
+    def test_audio_matches_unique_endpoint_then_pins_id(self):
+        from core import audio_manager as audio
+        actor = audio._AudioSTAActor()
+        self.addCleanup(actor.stop)
+        with patch.object(audio, "_AUDIO_STA", actor), patch.object(audio, "AudioUtilities") as util:
+            enum = util.GetDeviceEnumerator.return_value
+            collection = enum.EnumAudioEndpoints.return_value
+            collection.GetCount.return_value = 1
+            wrapped = util.CreateDevice.return_value
+            wrapped.id, wrapped.FriendlyName = "first", "Speakers"
+            manager = audio.AudioManager("ATK N9")
+            self.assertFailure(manager.set_output_volume(32))
+            enum.GetDefaultAudioEndpoint.assert_not_called()
+            collection.Item.return_value.Activate.assert_not_called()
+            wrapped.FriendlyName = "Headphones ATK N9"
+            state = manager.get_audio_state()
+            self.assertTrue(state["matched_endpoint"])
+            self.assertEqual(state["endpoint_id"], "first")
+            wrapped.FriendlyName = "Renamed"
+            self.assertTrue(manager.set_output_mute(True)["ok"])
+            wrapped.id, wrapped.FriendlyName = "other", "ATK N9"
+            self.assertFailure(manager.set_output_mute(False))
+
+    def test_sta_timeout_cancels_queued_and_late_work(self):
+        from core.audio_manager import _AudioSTAActor
+        actor = _AudioSTAActor()
+        self.addCleanup(actor.stop)
+        gate, writes = threading.Event(), []
+        def slow():
+            gate.wait(1)
+            actor.check_active()
+            writes.append("late")
+        with self.assertRaises(TimeoutError):
+            actor.call(slow, timeout=0.03)
+        with self.assertRaises(TimeoutError):
+            actor.call(lambda: writes.append("queued"), timeout=0.01)
+        gate.set()
+        actor.call(lambda: writes.append("new"))
+        self.assertEqual(writes, ["new"])
+
+    def test_macro_blocks_only_physical_bound_down_and_up(self):
+        from core.macro_engine import MouseMacroEngine
+        self.config.get_macros = MagicMock(return_value=[
+            dict(enabled=True, trigger="mouse_x1", block_original=True),
+            dict(enabled=True, trigger="mouse_middle", block_original=False)])
+        engine = MouseMacroEngine(self.config)
+        engine._dispatch = MagicMock()
+        self.assertTrue(engine._handle_button(0x20B, 1 << 16, 0))
+        self.assertTrue(engine._handle_button(0x20C, 1 << 16, 0))
+        self.assertFalse(engine._handle_button(0x20B, 1 << 16, 1))
+        self.assertFalse(engine._handle_button(0x20B, 2 << 16, 0))
+        engine._dispatch.assert_called_once()
+        self.assertFalse(engine._handle_button(0x207, 0, 0))
+        self.assertEqual(engine._dispatch.call_count, 2)
+
+    def test_hotkey_reload_unregisters_and_propagates_conflict(self):
+        from core import hotkeys
+        enabled = lambda: self.config.get_all()["app"]["hotkeys_enabled"]
+        self.config.set_app_setting("hotkeys", [dict(action="test", combo="Ctrl+F1", enabled=True)])
+        manager = hotkeys.GlobalHotkeyManager(lambda _: None, enabled, self.config.get_hotkeys)
+        self.api.hotkeys = manager
+        with patch.object(hotkeys.user32, "RegisterHotKey", return_value=1) as register, \
+             patch.object(hotkeys.user32, "UnregisterHotKey") as unregister:
+            manager.start()
+            try:
+                self.assertTrue(self.api.set_app_setting("hotkeys_enabled", False)["ok"])
+                unregister.assert_called_once_with(None, 1)
+                self.assertEqual(register.call_count, 1)
+                self.api.set_app_setting("hotkeys_enabled", True)
+                register.side_effect = [0, 1]
+                with patch.object(hotkeys.kernel32, "GetLastError", return_value=1409):
+                    result = self.api.set_hotkey_binding("test", "Ctrl+F2")
+                self.assertFailure(result)
+                self.assertIn("1409", result["error"])
+                self.assertEqual(self.config.get_hotkeys()[0]["combo"], "Ctrl+F1")
+            finally:
+                manager.stop()
+            self.assertFalse(manager._thread.is_alive())
+
+    def test_battery_dpi_expiry_removes_stale_values(self):
+        from devices.wraith_w1 import WraithW1
+        pair = (0x373B, 0x1085)
+        c = CompxMouse(b"", *pair, COMPX_MICE[pair])
+        a = AsusRogMouse(b"", 0x0B05, 0x1A96, ASUS_MICE[0x0B05, 0x1A96])
+        with patch.object(WraithW1, "_start_input_listener"):
+            w = WraithW1(b"")
+        c._compx_xfer = MagicMock(side_effect=[[8, 4, 0, 0, 0, 0, 67, 0], None])
+        a._rog_xfer = MagicMock(side_effect=[[0x12, 7, 0, 0, 67], None])
+        w.prime_status = MagicMock()
+        with patch("time.monotonic", return_value=100) as now:
+            w._parse_input_report([67, 1, 0, 0, 1, 0, 0])
+            for dev in (a, c, w):
+                self.assertEqual(dev.get_battery()["percent"], 67)
+                self.assertEqual(dev.get_battery()["percent"], 67)
+            now.return_value += 13
+            for dev in (a, c, w):
+                self.assertFailure(dev.get_battery())
+            w.prime_status.assert_called_once()
+            w._query_cmd = MagicMock(return_value=[9, 140, 0, 15, 0])
+            c._compx_xfer = MagicMock(return_value=[8, 8, 0, 0, 0, 0, 15, 0, 0, 0])
+            for read, query in [(w.read_all_dpi, w._query_cmd), (c.read_dpi_slots, c._compx_xfer)]:
+                self.assertEqual(read()[0]["dpi"], 800)
+                query.return_value = None
+                self.assertEqual(read()[0]["dpi"], 800)
+                now.return_value += 15
+                self.assertFailure(read())
+
+    def test_battery_tray_keeps_update_before_thread_start(self):
+        from core import battery_tray
+        icon = battery_tray.BatteryTrayIcon("test", "Test", lambda: None)
+        with patch.object(battery_tray.threading, "Thread") as thread, \
+             patch.object(battery_tray, "GuidTrayIcon") as tray, \
+             patch.object(battery_tray, "render_battery_badge_image") as draw:
+            icon.start()
+            icon.update(83, True)
+            thread.call_args.kwargs["target"]()
+            draw.assert_called_once_with(83, True, "")
+            self.assertIn("83", tray.call_args.args[2])
+
+    def test_atomic_save_preserves_previous_file_on_replace_error(self):
+        self.config.save()
+        original = self.config.path.read_bytes()
+        self.config.data["app"]["theme"] = "new"
+        with patch("core.config_manager.os.replace", side_effect=OSError("busy")) as replace, \
+             patch("core.config_manager.os.fsync", wraps=os.fsync) as sync:
+            with self.assertRaises(OSError):
+                self.config.save()
+            sync.assert_called_once()
+            self.assertEqual(replace.call_args.args[0].parent, self.config.path.parent)
+        self.assertEqual(self.config.path.read_bytes(), original)
+        self.assertEqual(list(self.root.iterdir()), [self.config.path])
+        self.config.save()
+        self.assertEqual(json.loads(self.config.path.read_text(encoding="utf-8"))["app"]["theme"], "new")
+
+    def test_startup_snapshot_skips_hid_even_when_empty(self):
+        with patch("hid.enumerate") as scan:
+            self.assertEqual(self.api.current_devices(), [])
+            self.headset("blk_5565")
+            self.assertEqual(self.api.current_devices()[0]["id"], "blk_5565")
+            scan.assert_not_called()
+        with patch.object(self.manager, "scan", return_value=[]) as scan:
+            self.api.scan_devices(True)
+            scan.assert_called_once_with(reset_hidden=True)
+
+    def test_macro_hook_dispatch_and_unhook_on_shutdown(self):
+        import ctypes
+        from core import macro_engine as macros
+        self.config.get_macros = MagicMock(return_value=[
+            dict(enabled=True, trigger="mouse_x1", block_original=True)])
+        engine = macros.MouseMacroEngine(self.config)
+        engine._dispatch = MagicMock()
+        with patch.object(macros.user32, "SetWindowsHookExW", return_value=42) as install, \
+             patch.object(macros.user32, "UnhookWindowsHookEx") as remove:
+            engine.start()
+            try:
+                callback = install.call_args.args[1]
+                event = (ctypes.c_uint32 * 6)(0, 0, 1 << 16, 0, 0, 0)
+                self.assertEqual(callback(0, 0x20B, ctypes.addressof(event)), 1)
+                self.assertEqual(callback(0, 0x20C, ctypes.addressof(event)), 1)
+                engine._dispatch.assert_called_once()
+            finally:
+                engine.stop()
+            remove.assert_called_once_with(42)
+            self.assertIsNone(engine._thread)
+
+    def test_profile_does_not_persist_failed_headset_operations(self):
+        headset = self.headset("steelseries_nova")
+        self.config.get_profile = MagicMock(return_value={"g733": {"sidetone": 25, "eq": [3]*10}})
+        before = self.config.get_all()
+        result = self.engine.apply_profile("failed")
+        self.assertFailure(result)
+        self.assertEqual(len(result["errors"]), 2)
+        self.assertFalse(result["applied"])
+        self.assertEqual(before, self.config.get_all())
+        self.assertEqual(headset._eq_gains, [0]*10)
+
+    def test_background_stop_joins_workers(self):
+        from core.audio_manager import _AudioSTAActor, AudioEndpointWatcher
+        from core.macro_engine import MouseMacroEngine
+        actor = _AudioSTAActor()
+        actor.call(lambda: None)
+        actor.stop()
+        self.assertFalse(actor._thread.is_alive())
+        with self.assertRaises(RuntimeError):
+            actor.call(lambda: None)
+        watcher = AudioEndpointWatcher(lambda: None)
+        monitor = BackgroundMonitor(self.manager, self.config, self.engine)
+        for worker, event in [(watcher, watcher._stop), (monitor, monitor._stop_event)]:
+            worker._thread = threading.Thread(target=event.wait, args=(2,))
+            worker._thread.start()
+            worker.stop()
+            self.assertFalse(worker._thread.is_alive())
+        engine = MouseMacroEngine(self.config)
+        engine._dispatch({"steps": [{"type": "delay", "value": 5000}]})
+        engine.stop()
+        self.assertFalse(engine._worker.is_alive())
+
+    def test_ui_capability_filter_rollback_and_recorder_cleanup(self):
+        js = r"""
+const vm = require("node:vm"), fs = require("node:fs"), assert = require("node:assert/strict");
+const nodes = {}, keys = new Set(), events = {};
+const element = () => ({
+  classList: {toggle(){},add(){},remove(){}}, style: {setProperty(){}},
+  querySelectorAll(){ return []; }, querySelector(){return null;}, appendChild(){},
+  set innerHTML(v) { this.html = v; this.firstElementChild = {}; },
+  addEventListener(){}, setAttribute(){}, focus(){}
+});
+const get = id => nodes[id] ||= element();
+let scans = 0;
+const api = {get_macros:()=>[], current_devices:()=>[], scan_devices:()=>{scans++;return []},
+  family_headset_set:()=>({ok:false,error:"FAILED"}), gamepad_set_lightbar:()=>({ok:false,error:"RGB"})};
+const ctx = vm.createContext({document:{getElementById:get,createElement:element,body:element(),documentElement:element()},
+  window:{pywebview:{api},addEventListener(k,f){if(k==="keydown") keys.add(f);else events[k]=f;},
+    removeEventListener(k,f){if(k==="keydown") keys.delete(f);}},
+  t:k=>k,setTimeout(){},clearTimeout(){}});
+for (const f of ["ui/app.js","ui/js/colorways.js","ui/js/macros.js"])
+  vm.runInContext(fs.readFileSync(f, "utf8"),ctx);
+(async()=>{
+  await ctx.loadDevices(); assert.equal(scans,0);
+  await ctx.loadDevices(true); assert.equal(scans,1);
+  const panel = element(), dev = {id:"x",name:"Test",brand:"Test",category:"headset"};
+  ctx.renderFamilyHeadsetPanel(panel,dev,{capabilities:["audio"], family:"blk_5565"});
+  assert(!panel.html.includes('id="fh-side"') && !panel.html.includes('fh-sleep-btn'));
+  const state = {capabilities:["sidetone","surround_71"],sidetone:20,surround_71:false};
+  ctx.renderFamilyHeadsetPanel(panel,dev,state);
+  api.family_headset_set=()=>({ok:true,sidetone:32});
+  await get("fh-side").onchange({target:{value:32}});
+  api.family_headset_set=()=>({ok:false,error:"FAILED"});
+  await get("fh-side").onchange({target:{value:90}});
+  assert(panel.html.match(/id="fh-side"[^>]+value="32"/));
+  assert(get("status-toast").textContent.includes("FAILED"));
+  await get("fh-71").onchange({target:{checked:true}});
+  assert(!panel.html.match(/id="fh-71"[^>]+checked/));
+  ctx.renderGamepadPanel(panel,dev,{capabilities:["lightbar"],lightbar:"#abcdef"});
+  assert(!panel.html.includes("gp-test-vib"));
+  await get("gp-lightbar-color").onchange({target:{value:"#000000"}});
+  assert(panel.html.includes('value="#abcdef"'));
+  ctx.renderG733Panel(panel,{capabilities:["sidetone"],sidetone:15});
+  assert(!panel.html.includes("btn-sync-zones") && !panel.html.includes("eq-presets"));
+  api.g733_set_sidetone=()=>({ok:false,error:"G733"});
+  await get("rng-sidetone").onchange({target:{value:95}});
+  assert(panel.html.match(/id="rng-sidetone"[^>]+value="15"/));
+  assert(get("status-toast").textContent.includes("G733"));
+  dev.category="mouse";
+  ctx.renderWraithW1Panel(panel,dev,{capabilities:["motion_sync"],motion_sync:true});
+  api.w1_set_motion_sync=()=>({ok:false,error:"W1"});
+  await get("chk-w1-motion").onchange({target:{checked:false}});
+  assert(panel.html.match(/id="chk-w1-motion"[^>]+checked/));
+  assert(!panel.html.includes("chk-w1-ripple"));
+  assert(get("status-toast").textContent.includes("W1"));
+  ctx.renderFamilyMousePanel(panel,dev,{capabilities:["pointer_speed","enhance_precision"],pointer_speed:9});
+  api.family_mouse_set=()=>({ok:false,error:"MOUSE"});
+  await get("fm-spd").onchange({target:{value:20}});
+  assert(panel.html.match(/id="fm-spd"[^>]+value="9"/));
+  assert(get("status-toast").textContent.includes("MOUSE"));
+  await ctx.mountMouseMacroStudio("studio");
+  get("studio-record").onclick(); assert.equal(keys.size,1);
+  vm.runInContext("activeView='__mixer__';renderSidebar()",ctx); assert.equal(keys.size,0);
+  get("studio-record").onclick(); assert.equal(keys.size,1);
+  events.close(); assert.equal(keys.size,0);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        result = subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

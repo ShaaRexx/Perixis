@@ -1,6 +1,12 @@
 /* Perixis Internationalization (Full TR / EN) */
 const I18N_DICT = {
   tr: {
+    device_failed: "Cihaz ayarı uygulanamadı",
+    hotkey_failed: "Kısayol kaydedilemedi",
+    endpoint_missing: "Ses cihazı eşleşmedi",
+    mouse_read_only: "Donanım yazma komutları doğrulanmadığı için yalnızca Windows fare ayarları kullanılabilir.",
+    mouse_write_failed: "Fare ayarı uygulanamadı.",
+    update_unverified: "Güncelleme kaynağı veya SHA-256 doğrulanamadı.",
     nav_devices: "EKİPMANLAR",
     nav_overview: "Genel Bakış",
     nav_mixer: "Ses Mikseri",
@@ -168,6 +174,7 @@ const I18N_DICT = {
     disc_copy_btn: "HID Raporu Kopyala",
     disc_channels: "HID kanalı",
     // Macros
+    macro_block_original: "Orijinal fare tıklamasını engelle",
     macro_title: "Mouse Makro Stüdyosu",
     macro_sub: "Yan tuşlara (Mouse 4 / 5) veya orta tuşa özel tuş, tıklama ve gecikme dizileri ata.",
     macro_new: "Yeni Makro Oluştur",
@@ -177,6 +184,12 @@ const I18N_DICT = {
     standby: "Beklemede",
   },
   en: {
+    device_failed: "Could not apply device setting",
+    hotkey_failed: "Could not register shortcut",
+    endpoint_missing: "No matching audio endpoint",
+    mouse_read_only: "Only Windows mouse settings are available because hardware write commands are unverified.",
+    mouse_write_failed: "Could not apply the mouse setting.",
+    update_unverified: "Could not verify the update source or SHA-256.",
     nav_devices: "PERIPHERALS",
     nav_overview: "Overview",
     nav_mixer: "Audio Mixer",
@@ -344,6 +357,7 @@ const I18N_DICT = {
     disc_copy_btn: "Copy HID Report",
     disc_channels: "HID channels",
     // Macros
+    macro_block_original: "Block the original mouse click",
     macro_title: "Mouse Macro Studio",
     macro_sub: "Assign custom key combos, clicks, and delays to Mouse 4 / 5 or Middle Click.",
     macro_new: "Create New Macro",

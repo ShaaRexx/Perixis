@@ -23,17 +23,12 @@ def _unblock_motw_dlls() -> None:
     """
     if not getattr(sys, "frozen", False) or os.name != "nt":
         return
+    root = Path(sys.executable).parent
+    dll = root / "_internal" / "pythonnet" / "runtime" / "Python.Runtime.dll"
     try:
-        app_root = Path(sys.executable).parent
-        for ext in ("*.dll", "*.pyd", "*.exe"):
-            for fp in app_root.rglob(ext):
-                zone_stream = f"{fp}:Zone.Identifier"
-                if os.path.exists(zone_stream):
-                    try:
-                        os.remove(zone_stream)
-                    except OSError:
-                        pass
-    except Exception:
+        if dll.is_file() and dll.resolve() == root.resolve() / dll.relative_to(root) and dll.stat().st_nlink == 1:
+            os.remove(f"{dll}:Zone.Identifier")
+    except OSError:
         pass
 
 
@@ -45,8 +40,8 @@ from PIL import Image, ImageDraw
 
 from core.app_scanner import list_installed_apps
 from core.audio_manager import (
+    _AUDIO_STA,
     AudioEndpointWatcher,
-    AudioManager,
     get_app_audio_sessions,
     get_default_audio_state,
     get_mixer_snapshot,
@@ -77,7 +72,7 @@ from core.updater import (
 from devices.asus_mouse import AsusRogMouse
 from devices.compx_mouse import CompxMouse
 from devices.gamepad_family import UniversalGamepad
-from devices.generic_keyboard import GamepowerKeyboard, WinKeyBlocker
+from devices.generic_keyboard import GamepowerKeyboard, GLOBAL_WIN_BLOCKER
 from devices.generic_usb import GenericUSBDevice, probe_usb_protocol
 from devices.headset_family import UniversalHeadset
 from devices.logitech_g733 import LogitechG733
@@ -134,205 +129,173 @@ class GearHubAPI:
         self.on_open_main = None
         self.on_hide_flyout = None
         self.on_quit_app = None
-        self.global_win_blocker: WinKeyBlocker | None = None
-        self._default_audio = AudioManager("__windows_default_endpoint__")
+        self.global_win_blocker = profiles.global_win_blocker
         self._hydrate_g733_from_config()
 
     def _hydrate_g733_from_config(self) -> None:
-        dev = self._get_g733()
-        if dev:
-            saved = self.config.get_all()["g733"]
-            for zone in (0, 1):
-                z = saved["rgb"].get(str(zone))
-                if isinstance(z, dict):
-                    dev._last_rgb[zone] = dict(z)
-            dev._last_sidetone = int(saved.get("sidetone", 0))
-        # Hydrate persisted EQ / Lighting / 7.1 settings for all UniversalHeadset devices
-        for dev_id, hdev in list(self.manager.devices.items()):
-            if isinstance(hdev, UniversalHeadset):
-                hs = self.config.get_headset_settings(dev_id)
-                if isinstance(hs.get("eq"), list) and len(hs["eq"]) == 10:
-                    hdev._eq_gains = [max(-12, min(12, int(v))) for v in hs["eq"]]
-                if isinstance(hs.get("lighting"), dict):
-                    hdev._lighting.update(hs["lighting"])
-                if "surround_71" in hs:
-                    hdev._surround_71 = bool(hs["surround_71"])
-                if "sidetone" in hs:
-                    hdev._last_sidetone = int(hs["sidetone"])
-                if "inactive_min" in hs:
-                    hdev._last_inactive_min = int(hs["inactive_min"])
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if dev:
+                saved = self.config.get_all()["g733"]
+                for zone in (0, 1):
+                    z = saved["rgb"].get(str(zone))
+                    if isinstance(z, dict):
+                        dev._last_rgb[zone] = dict(z)
+                dev._last_sidetone = int(saved.get("sidetone", 0))
+            # Hydrate persisted EQ / Lighting / 7.1 settings for all UniversalHeadset devices
+            for dev_id, hdev in self.manager.list_devices().items():
+                if isinstance(hdev, UniversalHeadset):
+                    hs = self.config.get_headset_settings(dev_id)
+                    if isinstance(hs.get("eq"), list) and len(hs["eq"]) == 10:
+                        hdev._eq_gains = [max(-12, min(12, int(v))) for v in hs["eq"]]
+                    if isinstance(hs.get("lighting"), dict):
+                        hdev._lighting.update(hs["lighting"])
+                    if "surround_71" in hs:
+                        hdev._surround_71 = bool(hs["surround_71"])
+                    if "sidetone" in hs:
+                        hdev._last_sidetone = int(hs["sidetone"])
+                    if "inactive_min" in hs:
+                        hdev._last_inactive_min = int(hs["inactive_min"])
+
+    def current_devices(self) -> list[dict[str, Any]]:
+        with self.manager.device_lock:
+            return [dev.get_info().to_dict() for dev in self.manager.list_devices().values()]
 
     def scan_devices(self, reset_hidden: bool = False) -> list[dict[str, Any]]:
-        found = self.manager.scan(reset_hidden=bool(reset_hidden))
-        self._hydrate_g733_from_config()
-        return found
+        with self.manager.device_lock:
+            found = self.manager.scan(reset_hidden=bool(reset_hidden))
+            self._hydrate_g733_from_config()
+            return found
 
     def get_all_batteries(self) -> dict[str, dict[str, Any]]:
         """Return live battery status for ALL connected wireless devices immediately."""
-        result: dict[str, dict[str, Any]] = {}
-        for dev_id, dev in list(self.manager.devices.items()):
-            try:
-                if isinstance(dev, LogitechG733):
-                    bat = dev.get_battery()
-                    result[dev_id] = bat
-                elif isinstance(dev, WraithW1):
-                    # Ensure background status reader has polled at least once
-                    st = dev.read_status_report()
-                    if not st.get("battery_available"):
-                        dev.get_state()
-                        st = dev.read_status_report()
-                    result[dev_id] = {
-                        "available": bool(st.get("battery_available")),
-                        "percent": st.get("battery_percent"),
-                        "charging": bool(st.get("charging")),
-                    }
-                elif isinstance(dev, (UniversalHeadset, LogitechGMouse, CompxMouse, AsusRogMouse, UniversalGamepad)):
-                    st = dev.get_state()
-                    if isinstance(st.get("battery"), dict):
-                        result[dev_id] = st["battery"]
-            except Exception:
-                continue
-        return result
+        with self.manager.device_lock:
+            result: dict[str, dict[str, Any]] = {}
+            for dev_id, dev in self.manager.list_devices().items():
+                try:
+                    if hasattr(dev, "get_battery"):
+                        result[dev_id] = dev.get_battery()
+                except Exception:
+                    continue
+            return result
 
     def get_overview_state(self) -> dict[str, Any]:
         """Single fast dynamic snapshot for Command Overview & Flyout across ALL connected devices."""
-        cfg = self.config.get_all()
-        master_audio = self.get_master_audio()
-        devices_summary: list[dict[str, Any]] = []
-        any_win_lock = False
+        with self.manager.device_lock:
+            cfg = self.config.get_all()
+            master_audio = self.get_master_audio()
+            devices_summary: list[dict[str, Any]] = []
+            any_win_lock = self.global_win_blocker.enabled
 
-        for dev_id, dev in list(self.manager.devices.items()):
-            info = dev.get_info()
-            item: dict[str, Any] = {
-                "id": info.id,
-                "name": info.name,
-                "brand": info.brand,
-                "category": info.category,
-                "battery": {"available": False, "percent": None, "charging": False},
-                "stats": [],
-            }
-            try:
-                if isinstance(dev, LogitechG733):
-                    bat = dev.get_battery()
-                    aud = dev.audio.get_audio_state()
-                    item["battery"] = bat
-                    item["stats"] = [
-                        {"label": "Ses", "value": f"{aud.get('output_volume', 0)}%"},
-                        {"label": "Mikrofon", "value": "Kapalı" if aud.get("mic_muted") else f"{aud.get('mic_volume', 0)}%"},
-                    ]
-                elif isinstance(dev, WraithW1):
-                    st = dev._cached_state or dev.get_state()
-                    live = dev.read_status_report()
-                    slot = live.get("active_dpi_slot", st.get("active_dpi_slot", 0))
-                    slots = st.get("dpi_slots", [])
-                    active_dpi = next((s["dpi"] for s in slots if s["slot"] == slot), "—")
-                    hz = st.get("polling_hz", 1000)
-                    item["battery"] = {
-                        "available": bool(live.get("battery_available")),
-                        "percent": live.get("battery_percent"),
-                        "charging": bool(live.get("charging")),
-                    }
-                    item["stats"] = [
-                        {"label": "Polling", "value": f"{hz // 1000}K Hz" if hz >= 1000 else f"{hz} Hz"},
-                        {"label": "DPI", "value": str(active_dpi)},
-                    ]
-                elif isinstance(dev, GamepowerKeyboard):
-                    locked = bool(dev.win_blocker.enabled)
-                    if locked:
-                        any_win_lock = True
-                    item["stats"] = [{"label": "Win Kilidi", "value": "Kilitli" if locked else "Açık"}]
-                elif isinstance(dev, UniversalHeadset):
-                    st = dev.get_state()
-                    item["battery"] = st.get("battery", item["battery"])
-                    aud = st.get("audio", {})
-                    item["stats"] = [
-                        {"label": "Ses", "value": f"{aud.get('output_volume', 0)}%"},
-                        {"label": "Mikrofon", "value": "Kapalı" if aud.get("mic_muted") else f"{aud.get('mic_volume', 0)}%"},
-                    ]
-                elif isinstance(dev, (LogitechGMouse, CompxMouse, AsusRogMouse)):
-                    st = dev.get_state()
-                    item["battery"] = st.get("battery", item["battery"])
-                    hz = st.get("polling_hz", 1000)
-                    item["stats"] = [{"label": "Polling", "value": f"{hz} Hz"}]
-                    if st.get("dpi"):
-                        item["stats"].append({"label": "DPI", "value": str(st["dpi"])})
-                elif isinstance(dev, UniversalGamepad):
-                    st = dev.get_state()
-                    item["battery"] = st.get("battery", item["battery"])
-                    item["stats"] = [{"label": "Tip", "value": info.brand}]
-                elif isinstance(dev, GenericUSBDevice):
-                    if dev.category == "keyboard" and getattr(dev, "win_blocker", None) and dev.win_blocker.enabled:
-                        any_win_lock = True
-                        item["stats"] = [{"label": "Win Kilidi", "value": "Kilitli"}]
-                    else:
+            for dev_id, dev in self.manager.list_devices().items():
+                info = dev.get_info()
+                item: dict[str, Any] = {
+                    "id": info.id,
+                    "name": info.name,
+                    "brand": info.brand,
+                    "category": info.category,
+                    "battery": {"available": False, "percent": None, "charging": False},
+                    "stats": [],
+                }
+                try:
+                    if isinstance(dev, (LogitechG733, UniversalHeadset)):
+                        item["battery"] = dev.get_battery()
+                        aud = dev.audio.get_audio_state()
+                        if aud.get("matched_endpoint"):
+                            item["stats"].append({"label": "Ses", "value": f"{aud['output_volume']}%"})
+                        if aud.get("mic_matched_endpoint"):
+                            value = "Kapalı" if aud["mic_muted"] else f"{aud['mic_volume']}%"
+                            item["stats"].append({"label": "Mikrofon", "value": value})
+                    elif isinstance(dev, WraithW1):
+                        live = dev.read_status_report()
+                        item["battery"] = {
+                            "available": bool(live.get("battery_available")),
+                            "percent": live.get("battery_percent"),
+                            "charging": bool(live.get("charging")),
+                        }
+                        if live.get("polling_hz"):
+                            item["stats"].append({"label": "Polling", "value": f"{live['polling_hz']} Hz"})
+                        if live.get("active_dpi"):
+                            item["stats"].append({"label": "DPI", "value": str(live["active_dpi"])})
+                    elif info.category == "keyboard":
+                        item["stats"] = [{"label": "Win Kilidi", "value": "Kilitli" if any_win_lock else "Açık"}]
+                    elif isinstance(dev, (LogitechGMouse, CompxMouse, AsusRogMouse)):
+                        st = dev.get_state()
+                        item["battery"] = st.get("battery", item["battery"])
+                        item["hw_write_verified"] = st.get("hw_write_verified", True)
+                        if "polling_rate" in info.capabilities and st.get("polling_hz"):
+                            item["stats"].append({"label": "Polling", "value": f"{st['polling_hz']} Hz"})
+                        if "dpi" in info.capabilities and st.get("dpi"):
+                            item["stats"].append({"label": "DPI", "value": str(st["dpi"])})
+                    elif isinstance(dev, UniversalGamepad):
+                        st = dev.get_state()
+                        item["battery"] = st.get("battery", item["battery"])
+                        item["stats"] = [{"label": "Tip", "value": info.brand}]
+                    elif isinstance(dev, GenericUSBDevice):
                         item["stats"] = [{"label": "Durum", "value": "Bağlı"}]
-            except Exception:
-                pass
-            devices_summary.append(item)
+                except Exception:
+                    pass
+                devices_summary.append(item)
 
-        if self.global_win_blocker is not None and self.global_win_blocker.enabled:
-            any_win_lock = True
+            active_pid = cfg["app"].get("active_profile_id", "default")
+            profiles = cfg.get("profiles", [])
+            active_profile = next((p for p in profiles if p["id"] == active_pid), None)
 
-        active_pid = cfg["app"].get("active_profile_id", "default")
-        profiles = cfg.get("profiles", [])
-        active_profile = next((p for p in profiles if p["id"] == active_pid), None)
-
-        return {
-            "devices_summary": devices_summary,
-            "master_audio": master_audio,
-            "win_key_lock": any_win_lock,
-            "profiles": profiles,
-            "active_profile_id": active_pid,
-            "active_profile_name": active_profile["name"] if active_profile else "Varsayılan",
-            "game_status": self.monitor.get_game_status(),
-        }
+            return {
+                "devices_summary": devices_summary,
+                "master_audio": master_audio,
+                "win_key_lock": any_win_lock,
+                "profiles": profiles,
+                "active_profile_id": active_pid,
+                "active_profile_name": active_profile["name"] if active_profile else "Varsayılan",
+                "game_status": self.monitor.get_game_status(),
+            }
 
     def set_any_win_key_lock(self, enabled: bool) -> dict[str, Any]:
         """Toggle Windows key lock universally on ANY PC/laptop + connected keyboards."""
-        val = bool(enabled)
-        if self.global_win_blocker is not None:
-            self.global_win_blocker.set_enabled(val)
-        for dev in list(self.manager.devices.values()):
-            if isinstance(dev, GamepowerKeyboard):
-                dev.set_win_key_lock(val)
-            elif isinstance(dev, GenericUSBDevice) and dev.category == "keyboard":
-                dev.set_win_key_lock(val)
-        return {"ok": True, "win_key_lock": val}
+        with self.manager.device_lock:
+            val = bool(enabled)
+            actual = self.global_win_blocker.set_enabled(val)
+            if actual != val:
+                return {"ok": False, "error": "HOOK_FAILED"}
+            return {"ok": True, "win_key_lock": actual}
 
     def get_diagnostics_report(self) -> dict[str, Any]:
         """Privacy-safe hardware & driver diagnostics report for troubleshooting on any PC."""
-        detected = []
-        for dev_id, dev in list(self.manager.devices.items()):
-            info = dev.get_info()
-            detected.append({
-                "id": dev_id,
-                "name": info.name,
-                "brand": info.brand,
-                "category": info.category,
-                "driver": type(dev).__name__,
-                "vid": f"0x{info.vendor_id:04X}",
-                "pid": f"0x{info.product_id:04X}",
-                "capabilities": info.capabilities,
-            })
-        return {
-            "app_version": APP_VERSION,
-            "detected_devices": detected,
-            "unknown_devices": self.manager.discover_unknown_devices(),
-        }
+        with self.manager.device_lock:
+            detected = []
+            for dev_id, dev in self.manager.list_devices().items():
+                info = dev.get_info()
+                detected.append({
+                    "id": dev_id,
+                    "name": info.name,
+                    "brand": info.brand,
+                    "category": info.category,
+                    "driver": type(dev).__name__,
+                    "vid": f"0x{info.vendor_id:04X}",
+                    "pid": f"0x{info.product_id:04X}",
+                    "capabilities": info.capabilities,
+                })
+            return {
+                "app_version": APP_VERSION,
+                "detected_devices": detected,
+                "unknown_devices": self.manager.discover_unknown_devices(),
+            }
 
     def get_device_state(self, device_id: str) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if dev is None:
-            return {"error": f"Device '{device_id}' not found"}
-        try:
-            state = dev.get_state()
-        except Exception as exc:
-            return {"error": str(exc), "id": device_id}
-        if device_id == "logitech-g733":
-            saved = self.config.get_all()["g733"]
-            state["sync_zones"] = bool(saved.get("sync_zones", False))
-            state["colorway"] = saved.get("colorway", "white")
-        return state
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if dev is None:
+                return {"ok": False, "error": f"Device '{device_id}' not found"}
+            try:
+                state = dev.get_state()
+            except Exception as exc:
+                return {"ok": False, "error": str(exc), "id": device_id}
+            if device_id == "logitech-g733":
+                saved = self.config.get_all()["g733"]
+                state["sync_zones"] = bool(saved.get("sync_zones", False))
+                state["colorway"] = saved.get("colorway", "white")
+            return state
 
     # --- Settings & Automation ---
     def get_settings(self) -> dict[str, Any]:
@@ -340,6 +303,10 @@ class GearHubAPI:
 
     def set_app_setting(self, key: str, value: Any) -> dict[str, Any]:
         res = self.config.set_app_setting(key, value)
+        if key == "hotkeys_enabled" and self.hotkeys:
+            errors = self.hotkeys.reload()
+            if errors:
+                return {"ok": False, "error": ", ".join(errors.values())}
         if key == "tray_battery_icons" and callable(self.on_tray_battery_toggle):
             self.on_tray_battery_toggle(bool(value))
         return res
@@ -356,10 +323,6 @@ class GearHubAPI:
         return {"ok": True}
 
     # --- Per-App & Master Audio Mixer ---
-    def _active_audio(self) -> AudioManager:
-        g = self._get_g733()
-        return g.audio if g else self._default_audio
-
     def get_master_audio(self) -> dict[str, Any]:
         try:
             return get_default_audio_state()
@@ -418,13 +381,9 @@ class GearHubAPI:
 
     def import_profile_json(self, raw_json: str) -> dict[str, Any]:
         try:
-            data = json.loads(raw_json)
-            if not isinstance(data, dict) or not data.get("name"):
+            if not isinstance(raw_json, str) or len(raw_json) > 65536:
                 return {"ok": False, "error": "Geçersiz profil JSON formatı"}
-            import time as _t
-            data["id"] = f"imported-{int(_t.time()) % 100000}"
-            data["builtin"] = False
-            self.config.upsert_profile(data)
+            data = self.config.import_profile(json.loads(raw_json))
             return {"ok": True, "profile": data}
         except Exception as exc:
             return {"ok": False, "error": f"JSON okunamadı: {exc}"}
@@ -444,20 +403,14 @@ class GearHubAPI:
         res = update_catalog_from_url(url)
         if res.get("ok"):
             self.config.set_app_setting("catalog_url", url.strip())
-            self.manager.catalog = load_effective_catalog().get("devices", [])
             self.manager.scan()
         return res
 
     # --- GitHub Releases Self-Updater ---
     def check_app_update(self, repo: str | None = None) -> dict[str, Any]:
-        target_repo = (
-            repo
-            if repo is not None
-            else (self.config.get_all()["app"].get("github_repo") or DEFAULT_GITHUB_REPO)
-        ).strip()
-        if not target_repo:
-            return {"ok": False, "update_available": False, "current_version": APP_VERSION, "error": "GitHub reposu henüz bağlanmadı."}
-        return check_for_updates(target_repo)
+        result = check_for_updates(DEFAULT_GITHUB_REPO if repo is None else repo)
+        self._release = dict(result) if result.get("update_available") else {}
+        return result
 
     def start_app_update(
         self,
@@ -467,6 +420,12 @@ class GearHubAPI:
         sha256_setup: str | None = None,
         sha256_zip: str | None = None,
     ) -> dict[str, Any]:
+        release = getattr(self, "_release", {})
+        if not release or any(release.get(key) != value for key, value in (
+            ("setup_url", setup_url), ("download_url", zip_url), ("latest_version", latest_version),
+            ("sha256_setup", sha256_setup), ("sha256_zip", sha256_zip),
+        )):
+            return {"ok": False, "error": "GitHub / SHA-256"}
         return update_session.start(
             setup_url=setup_url,
             zip_url=zip_url,
@@ -483,32 +442,32 @@ class GearHubAPI:
         return consume_just_updated_marker()
 
     def install_app_update(self, download_url: str) -> dict[str, Any]:
-        return update_session.start(
-            setup_url=download_url if (download_url or "").lower().endswith(".exe") else None,
-            zip_url=download_url if (download_url or "").lower().endswith(".zip") else None,
-            on_ready_to_quit=self.on_quit_app,
-        )
+        return download_and_launch_updater(download_url, self.on_quit_app)
 
     # --- Logitech G733 controls ---
     def _get_g733(self) -> LogitechG733 | None:
-        dev = self.manager.get("logitech-g733")
-        return dev if isinstance(dev, LogitechG733) else None
+        with self.manager.device_lock:
+            dev = self.manager.get("logitech-g733")
+            return dev if isinstance(dev, LogitechG733) else None
 
     def g733_get_battery(self) -> dict[str, Any]:
-        dev = self._get_g733()
-        if not dev:
-            return {"available": False, "percent": None, "charging": False}
-        return dev.get_battery()
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if not dev:
+                return {"ok": False, "error": "DISCONNECTED", "available": False, "percent": None, "charging": False}
+            return dev.get_battery()
 
     def g733_set_rgb(
         self, zone: int, mode: str, color_hex: str, brightness: int, speed_ms: int
     ) -> dict[str, Any]:
-        dev = self._get_g733()
-        if not dev:
-            return {"ok": False, "error": "Logitech G733 bağlı değil"}
-        res = dev.set_rgb_zone(zone, mode, color_hex, brightness, speed_ms)
-        self.config.update_g733_rgb(zone, mode, color_hex, brightness, speed_ms)
-        return res
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if not dev:
+                return {"ok": False, "error": "Logitech G733 bağlı değil"}
+            res = dev.set_rgb_zone(zone, mode, color_hex, brightness, speed_ms)
+            if res.get("ok"):
+                self.config.update_g733_rgb(res["zone"], res["mode"], res["color"], res["brightness"], res["speed"])
+            return res
 
     def g733_set_sync_zones(self, synced: bool) -> dict[str, Any]:
         self.config.set_g733_sync_zones(bool(synced))
@@ -529,141 +488,165 @@ class GearHubAPI:
         return {"ok": True, "colorways": mapping, "colorway": colorway}
 
     def g733_set_sidetone(self, level: int) -> dict[str, Any]:
-        dev = self._get_g733()
-        if not dev:
-            return {"ok": False, "error": "Logitech G733 bağlı değil"}
-        res = dev.set_sidetone(level)
-        self.config.set_g733_sidetone(level)
-        return res
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if not dev:
+                return {"ok": False, "error": "Logitech G733 bağlı değil"}
+            res = dev.set_sidetone(level)
+            if res.get("ok"):
+                self.config.set_g733_sidetone(res["sidetone"])
+            return res
 
     def g733_set_eq(self, gains: list[int]) -> dict[str, Any]:
-        dev = self._get_g733()
-        if not dev:
-            return {"ok": False, "error": "Logitech G733 bağlı değil"}
-        res = dev.set_eq_bands(gains)
-        self.config.set_g733_eq(gains)
-        return res
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if not dev:
+                return {"ok": False, "error": "Logitech G733 bağlı değil"}
+            res = dev.set_eq_bands(gains)
+            if res.get("ok"):
+                self.config.set_g733_eq(res["gains"])
+            return res
 
     def g733_reapply_saved(self) -> dict[str, Any]:
         return self.monitor.apply_g733_saved_settings()
 
     def g733_set_volume(self, percent: int) -> dict[str, Any]:
-        dev = self._get_g733()
-        if not dev:
-            return {"ok": False, "error": "Logitech G733 bağlı değil"}
-        return dev.audio.set_output_volume(percent)
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if not dev:
+                return {"ok": False, "error": "Logitech G733 bağlı değil"}
+            return dev.audio.set_output_volume(percent)
 
     def g733_set_mute(self, muted: bool) -> dict[str, Any]:
-        dev = self._get_g733()
-        if not dev:
-            return {"ok": False, "error": "Logitech G733 bağlı değil"}
-        return dev.audio.set_output_mute(muted)
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if not dev:
+                return {"ok": False, "error": "Logitech G733 bağlı değil"}
+            return dev.audio.set_output_mute(muted)
 
     def g733_set_mic_volume(self, percent: int) -> dict[str, Any]:
-        dev = self._get_g733()
-        if not dev:
-            return {"ok": False, "error": "Logitech G733 bağlı değil"}
-        return dev.audio.set_mic_volume(percent)
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if not dev:
+                return {"ok": False, "error": "Logitech G733 bağlı değil"}
+            return dev.audio.set_mic_volume(percent)
 
     def g733_set_mic_mute(self, muted: bool) -> dict[str, Any]:
-        dev = self._get_g733()
-        if not dev:
-            return {"ok": False, "error": "Logitech G733 bağlı değil"}
-        return dev.audio.set_mic_mute(muted)
+        with self.manager.device_lock:
+            dev = self._get_g733()
+            if not dev:
+                return {"ok": False, "error": "Logitech G733 bağlı değil"}
+            return dev.audio.set_mic_mute(muted)
 
     # --- Wraith W1 controls ---
     def _get_w1(self) -> WraithW1 | None:
-        dev = self.manager.get("wraith-w1")
-        return dev if isinstance(dev, WraithW1) else None
+        with self.manager.device_lock:
+            dev = self.manager.get("wraith-w1")
+            return dev if isinstance(dev, WraithW1) else None
 
     def w1_get_status(self) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"battery_available": False}
-        return dev.read_status_report()
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "DISCONNECTED", "battery_available": False}
+            return dev.read_status_report()
 
     def w1_set_dpi(self, slot: int, dpi: int) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_dpi(slot, dpi)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_dpi(slot, dpi)
 
     def w1_switch_dpi_slot(self, slot: int) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.switch_dpi_slot(slot)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.switch_dpi_slot(slot)
 
     def w1_set_polling_rate(self, hz: int) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_polling_rate(hz)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_polling_rate(hz)
 
     def w1_set_lod(self, lod_mm: float) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_lod(lod_mm)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_lod(lod_mm)
 
     def w1_set_motion_sync(self, enabled: bool) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_motion_sync(enabled)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_motion_sync(enabled)
 
     def w1_set_angle_snap(self, enabled: bool) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_angle_snap(enabled)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_angle_snap(enabled)
 
     def w1_set_ripple(self, enabled: bool) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_ripple(enabled)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_ripple(enabled)
 
     def w1_set_debounce(self, ms: int) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_debounce(ms)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_debounce(ms)
 
     def w1_set_sleep_timer(self, seconds: int) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_sleep_timer(seconds)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_sleep_timer(seconds)
 
     def w1_set_pointer_speed(self, speed: int) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_pointer_speed(speed)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_pointer_speed(speed)
 
     def w1_set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
-        dev = self._get_w1()
-        if not dev:
-            return {"ok": False, "error": "Wraith W1 bağlı değil"}
-        return dev.set_enhance_precision(enabled)
+        with self.manager.device_lock:
+            dev = self._get_w1()
+            if not dev:
+                return {"ok": False, "error": "Wraith W1 bağlı değil"}
+            return dev.set_enhance_precision(enabled)
 
     # --- Gamepower Keyboard controls ---
     def _get_kb(self) -> GamepowerKeyboard | None:
-        dev = self.manager.get("gamepower-kb")
-        return dev if isinstance(dev, GamepowerKeyboard) else None
+        with self.manager.device_lock:
+            dev = self.manager.get("gamepower-kb")
+            return dev if isinstance(dev, GamepowerKeyboard) else None
 
     def kb_set_win_key_lock(self, enabled: bool) -> dict[str, Any]:
-        dev = self._get_kb()
-        if not dev:
-            return {"ok": False, "error": "Klavye bağlı değil"}
-        return dev.set_win_key_lock(enabled)
+        with self.manager.device_lock:
+            dev = self._get_kb()
+            if not dev:
+                return {"ok": False, "error": "Klavye bağlı değil"}
+            return dev.set_win_key_lock(enabled)
 
     def kb_media(self, action: str) -> dict[str, Any]:
-        dev = self._get_kb()
-        if not dev:
-            return {"ok": False, "error": "Klavye bağlı değil"}
-        return dev.trigger_media(action)
+        with self.manager.device_lock:
+            dev = self._get_kb()
+            if not dev:
+                return {"ok": False, "error": "Klavye bağlı değil"}
+            return dev.trigger_media(action)
 
     # --- Unified Profiles ---
     def get_profiles_state(self) -> dict[str, Any]:
@@ -717,201 +700,223 @@ class GearHubAPI:
     def add_manual_device(
         self, vid_hex: str, pid_hex: str, name: str, brand: str, category: str, protocol: str = "generic"
     ) -> dict[str, Any]:
-        import re
-        clean_name = (name or "").strip() or f"USB Cihaz ({vid_hex}:{pid_hex})"
-        slug = re.sub(r"[^a-z0-9]+", "-", clean_name.lower()).strip("-") or "usb-device"
-        entry = {
-            "id": f"custom-{slug}-{str(pid_hex).replace('0x', '').lower()}",
-            "name": clean_name,
-            "brand": (brand or "USB").strip(),
-            "category": category if category in ("headset", "mouse", "keyboard", "other") else "other",
-            "vid": str(vid_hex),
-            "pid": str(pid_hex),
-            "protocol": protocol or "generic",
-        }
-        self.config.add_custom_device(entry)
-        try:
-            self.config.unhide_device_pair(int(str(vid_hex), 16), int(str(pid_hex), 16))
-        except Exception:
-            pass
-        self.manager.scan()
-        return {"ok": True, "device": entry}
+        with self.manager.device_lock:
+            import re
+            clean_name = (name or "").strip() or f"USB Cihaz ({vid_hex}:{pid_hex})"
+            slug = re.sub(r"[^a-z0-9]+", "-", clean_name.lower()).strip("-") or "usb-device"
+            entry = {
+                "id": f"custom-{slug}-{str(pid_hex).replace('0x', '').lower()}",
+                "name": clean_name,
+                "brand": (brand or "USB").strip(),
+                "category": category if category in ("headset", "mouse", "keyboard", "other") else "other",
+                "vid": str(vid_hex),
+                "pid": str(pid_hex),
+                "protocol": protocol or "generic",
+            }
+            self.config.add_custom_device(entry)
+            try:
+                self.config.unhide_device_pair(int(str(vid_hex), 16), int(str(pid_hex), 16))
+            except Exception:
+                pass
+            self.manager.scan()
+            return {"ok": True, "device": entry}
 
     def remove_manual_device(self, device_id: str) -> dict[str, Any]:
         return self.remove_or_hide_device(device_id)
 
     def remove_or_hide_device(self, device_id: str) -> dict[str, Any]:
         """Remove a manually added device or hide an auto-detected device until next full rescan."""
-        removed_manual = self.config.remove_custom_device(device_id)
-        dev = self.manager.get(device_id)
-        hid_auto = False
-        if dev is not None and not removed_manual:
-            try:
-                info = dev.get_info()
-                self.config.hide_device_pair(info.vendor_id, info.product_id)
-                hid_auto = True
-            except Exception:
-                pass
-        found = self.manager.scan(reset_hidden=False)
-        self._hydrate_g733_from_config()
-        return {"ok": bool(removed_manual or hid_auto), "devices": found}
+        with self.manager.device_lock:
+            removed_manual = self.config.remove_custom_device(device_id)
+            dev = self.manager.get(device_id)
+            hid_auto = False
+            if dev is not None and not removed_manual:
+                try:
+                    info = dev.get_info()
+                    self.config.hide_device_pair(info.vendor_id, info.product_id)
+                    hid_auto = True
+                except Exception:
+                    pass
+            found = self.manager.scan(reset_hidden=False)
+            self._hydrate_g733_from_config()
+            return {"ok": bool(removed_manual or hid_auto), "devices": found}
 
     def get_hotkeys_info(self) -> list[dict[str, str]]:
-        return self.config.get_hotkeys()
+        errors = self.hotkeys.errors if self.hotkeys else {}
+        return [dict(binding, error=errors.get(binding["action"])) for binding in self.config.get_hotkeys()]
+
+    def _reload_hotkeys(self, updated, previous, action=None):
+        errors = self.hotkeys.reload() if self.hotkeys else {}
+        if action:
+            errors = {k: v for k, v in errors.items() if k in (action, "system")}
+        if errors:
+            self.config.set_app_setting("hotkeys", previous)
+            self.hotkeys.reload()
+            return {"ok": False, "error": ", ".join(errors.values())}
+        return {"ok": True, "hotkeys": updated}
 
     def set_hotkey_binding(self, action: str, combo: str) -> dict[str, Any]:
         if not parse_combo(combo):
             return {"ok": False, "error": "Geçersiz tuş kombinasyonu (en az Ctrl/Alt/Shift + tuş veya F1-F12 olmalı)"}
+        previous = self.config.get_hotkeys()
         updated = self.config.set_hotkey(action, combo)
-        if self.hotkeys is not None:
-            self.hotkeys.reload()
-        return {"ok": True, "hotkeys": updated}
+        return self._reload_hotkeys(updated, previous, action)
 
     def set_hotkey_enabled(self, action: str, enabled: bool) -> dict[str, Any]:
+        previous = self.config.get_hotkeys()
         updated = self.config.set_hotkey_enabled(action, bool(enabled))
-        if self.hotkeys is not None:
-            self.hotkeys.reload()
-        return {"ok": True, "hotkeys": updated}
+        return self._reload_hotkeys(updated, previous, action)
 
     def reset_hotkey_bindings(self) -> dict[str, Any]:
+        previous = self.config.get_hotkeys()
         updated = self.config.reset_hotkeys()
-        if self.hotkeys is not None:
-            self.hotkeys.reload()
-        return {"ok": True, "hotkeys": updated}
+        return self._reload_hotkeys(updated, previous)
 
     # --- Generic Custom Device Controls ---
     def generic_set_audio(self, device_id: str, kind: str, value: Any) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, GenericUSBDevice) or not dev.audio:
-            return {"ok": False}
-        if kind == "out_vol":
-            return dev.audio.set_output_volume(int(value))
-        if kind == "out_mute":
-            return dev.audio.set_output_mute(bool(value))
-        if kind == "mic_vol":
-            return dev.audio.set_mic_volume(int(value))
-        if kind == "mic_mute":
-            return dev.audio.set_mic_mute(bool(value))
-        return {"ok": False}
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, GenericUSBDevice) or not dev.audio:
+                return {"ok": False, "error": "UNSUPPORTED"}
+            if kind == "out_vol":
+                return dev.audio.set_output_volume(int(value))
+            if kind == "out_mute":
+                return dev.audio.set_output_mute(bool(value))
+            if kind == "mic_vol":
+                return dev.audio.set_mic_volume(int(value))
+            if kind == "mic_mute":
+                return dev.audio.set_mic_mute(bool(value))
+            return {"ok": False, "error": "UNSUPPORTED"}
 
     def generic_set_mouse(self, device_id: str, kind: str, value: Any) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, GenericUSBDevice):
-            return {"ok": False}
-        if kind == "speed":
-            return dev.set_pointer_speed(int(value))
-        if kind == "epp":
-            return dev.set_enhance_precision(bool(value))
-        return {"ok": False}
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, GenericUSBDevice):
+                return {"ok": False, "error": "UNSUPPORTED"}
+            if kind == "speed":
+                return dev.set_pointer_speed(int(value))
+            if kind == "epp":
+                return dev.set_enhance_precision(bool(value))
+            return {"ok": False, "error": "UNSUPPORTED"}
 
     def generic_set_keyboard(self, device_id: str, kind: str, value: Any) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, GenericUSBDevice):
-            return {"ok": False}
-        if kind == "win_lock":
-            return dev.set_win_key_lock(bool(value))
-        if kind == "media":
-            return dev.trigger_media(str(value))
-        return {"ok": False}
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, GenericUSBDevice):
+                return {"ok": False, "error": "UNSUPPORTED"}
+            if kind == "win_lock":
+                return dev.set_win_key_lock(bool(value))
+            if kind == "media":
+                return dev.trigger_media(str(value))
+            return {"ok": False, "error": "UNSUPPORTED"}
 
     # --- Multi-Brand Family Device Controls ---
     def family_headset_set(self, device_id: str, kind: str, value: Any) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, UniversalHeadset):
-            return {"ok": False}
-        if kind == "sidetone":
-            res = dev.set_sidetone(int(value))
-            self.config.set_headset_setting(device_id, "sidetone", res["sidetone"])
-            return res
-        if kind == "inactive_min":
-            res = dev.set_inactive_time(int(value))
-            self.config.set_headset_setting(device_id, "inactive_min", res["inactive_min"])
-            return res
-        if kind == "mic_led":
-            return dev.set_mic_led_brightness(int(value))
-        if kind == "eq":
-            res = dev.set_eq(list(value) if isinstance(value, list) else [])
-            if res.get("ok"):
-                self.config.set_headset_setting(device_id, "eq", res["eq"])
-            return res
-        if kind == "lighting" and isinstance(value, dict):
-            res = dev.set_lighting(
-                str(value.get("mode", "fixed")),
-                str(value.get("color", "#ef4444")),
-                int(value.get("brightness", 100)),
-            )
-            if res.get("ok"):
-                self.config.set_headset_setting(device_id, "lighting", res["lighting"])
-            return res
-        if kind == "surround_71":
-            res = dev.set_surround_71(bool(value))
-            self.config.set_headset_setting(device_id, "surround_71", res["surround_71"])
-            return res
-        if kind == "out_vol":
-            return dev.audio.set_output_volume(int(value))
-        if kind == "out_mute":
-            return dev.audio.set_output_mute(bool(value))
-        if kind == "mic_vol":
-            return dev.audio.set_mic_volume(int(value))
-        if kind == "mic_mute":
-            return dev.audio.set_mic_mute(bool(value))
-        return {"ok": False}
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, UniversalHeadset):
+                return {"ok": False, "error": "UNSUPPORTED"}
+            if kind == "sidetone":
+                res = dev.set_sidetone(int(value))
+                if res.get("ok"):
+                    self.config.set_headset_setting(device_id, "sidetone", res["sidetone"])
+                return res
+            if kind == "inactive_min":
+                res = dev.set_inactive_time(int(value))
+                if res.get("ok"):
+                    self.config.set_headset_setting(device_id, "inactive_min", res["inactive_min"])
+                return res
+            if kind == "mic_led":
+                return dev.set_mic_led_brightness(int(value))
+            if kind == "eq":
+                res = dev.set_eq(list(value) if isinstance(value, list) else [])
+                if res.get("ok"):
+                    self.config.set_headset_setting(device_id, "eq", res["eq"])
+                return res
+            if kind == "lighting" and isinstance(value, dict):
+                res = dev.set_lighting(
+                    str(value.get("mode", "fixed")),
+                    str(value.get("color", "#ef4444")),
+                    int(value.get("brightness", 100)),
+                )
+                if res.get("ok"):
+                    self.config.set_headset_setting(device_id, "lighting", res["lighting"])
+                return res
+            if kind == "surround_71":
+                res = dev.set_surround_71(bool(value))
+                if res.get("ok"):
+                    self.config.set_headset_setting(device_id, "surround_71", res["surround_71"])
+                return res
+            if kind == "out_vol":
+                return dev.audio.set_output_volume(int(value))
+            if kind == "out_mute":
+                return dev.audio.set_output_mute(bool(value))
+            if kind == "mic_vol":
+                return dev.audio.set_mic_volume(int(value))
+            if kind == "mic_mute":
+                return dev.audio.set_mic_mute(bool(value))
+            return {"ok": False, "error": "UNSUPPORTED"}
 
     def family_mouse_set(self, device_id: str, kind: str, value: Any) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, (LogitechGMouse, CompxMouse, AsusRogMouse)):
-            return {"ok": False}
-        adv = isinstance(dev, (CompxMouse, AsusRogMouse))
-        if kind == "dpi":
-            return dev.set_dpi(int(value))
-        if kind == "dpi_slot" and adv and isinstance(value, dict):
-            return dev.set_dpi_slot(int(value["slot"]), int(value["dpi"]))
-        if kind == "switch_slot" and adv:
-            return dev.switch_dpi_slot(int(value))
-        if kind == "polling":
-            return dev.set_polling_rate(int(value))
-        if kind == "lod" and adv:
-            return dev.set_lod(float(value))
-        if kind == "debounce" and adv:
-            return dev.set_debounce(int(value))
-        if kind == "motion_sync" and adv:
-            return dev.set_motion_sync(bool(value))
-        if kind == "ripple" and adv:
-            return dev.set_ripple(bool(value))
-        if kind == "angle_snap" and adv:
-            return dev.set_angle_snap(bool(value))
-        if kind == "sleep" and adv:
-            return dev.set_sleep_timer(int(value))
-        if kind == "speed":
-            return dev.set_pointer_speed(int(value))
-        if kind == "epp":
-            return dev.set_enhance_precision(bool(value))
-        return {"ok": False}
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, (LogitechGMouse, CompxMouse, AsusRogMouse)):
+                return {"ok": False, "error": "UNSUPPORTED"}
+            adv = isinstance(dev, (CompxMouse, AsusRogMouse))
+            if kind == "dpi":
+                return dev.set_dpi(int(value))
+            if kind == "dpi_slot" and adv and isinstance(value, dict):
+                return dev.set_dpi_slot(int(value["slot"]), int(value["dpi"]))
+            if kind == "switch_slot" and adv:
+                return dev.switch_dpi_slot(int(value))
+            if kind == "polling":
+                return dev.set_polling_rate(int(value))
+            if kind == "lod" and adv:
+                return dev.set_lod(float(value))
+            if kind == "debounce" and adv:
+                return dev.set_debounce(int(value))
+            if kind == "motion_sync" and adv:
+                return dev.set_motion_sync(bool(value))
+            if kind == "ripple" and adv:
+                return dev.set_ripple(bool(value))
+            if kind == "angle_snap" and adv:
+                return dev.set_angle_snap(bool(value))
+            if kind == "sleep" and adv:
+                return dev.set_sleep_timer(int(value))
+            if kind == "speed":
+                return dev.set_pointer_speed(int(value))
+            if kind == "epp":
+                return dev.set_enhance_precision(bool(value))
+            return {"ok": False, "error": "UNSUPPORTED"}
 
     # --- Universal Gamepad Controls ---
     def gamepad_test_vibration(self, device_id: str, left_pct: int = 60, right_pct: int = 60) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, UniversalGamepad):
-            return {"ok": False, "error": "Gamepad bağlı değil"}
-        return dev.test_vibration(left_pct, right_pct)
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, UniversalGamepad):
+                return {"ok": False, "error": "Gamepad bağlı değil"}
+            return dev.test_vibration(left_pct, right_pct)
 
     def gamepad_set_lightbar(self, device_id: str, color_hex: str) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, UniversalGamepad):
-            return {"ok": False, "error": "Gamepad bağlı değil"}
-        return dev.set_lightbar(color_hex)
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, UniversalGamepad):
+                return {"ok": False, "error": "Gamepad bağlı değil"}
+            return dev.set_lightbar(color_hex)
 
     def gamepad_set_triggers(self, device_id: str, mode: str) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, UniversalGamepad):
-            return {"ok": False, "error": "Gamepad bağlı değil"}
-        return dev.set_adaptive_triggers(mode)
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, UniversalGamepad):
+                return {"ok": False, "error": "Gamepad bağlı değil"}
+            return dev.set_adaptive_triggers(mode)
 
     def gamepad_set_player_leds(self, device_id: str, count: int) -> dict[str, Any]:
-        dev = self.manager.get(device_id)
-        if not isinstance(dev, UniversalGamepad):
-            return {"ok": False, "error": "Gamepad bağlı değil"}
-        return dev.set_player_leds(count)
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, UniversalGamepad):
+                return {"ok": False, "error": "Gamepad bağlı değil"}
+            return dev.set_player_leds(count)
 
     # --- Mouse Macros ---
     def get_macros(self) -> list[dict[str, Any]]:
@@ -1012,7 +1017,7 @@ def main() -> None:
             except Exception:
                 pass
 
-    global_win_blocker = WinKeyBlocker()
+    global_win_blocker = GLOBAL_WIN_BLOCKER
     profiles = ProfileEngine(manager=manager, config=config, global_win_blocker=global_win_blocker)
 
     # Dynamic live taskbar battery icons for ALL connected wireless devices
@@ -1047,7 +1052,7 @@ def main() -> None:
                     show_window,
                     category=b.get("category", ""),
                 )
-                icon.start()
+                icon.start(int(b["percent"]), bool(b.get("charging")))
                 battery_icons[dev_id] = icon
             battery_icons[dev_id].update(int(b["percent"]), bool(b.get("charging")))
         # Stop icons for devices that went offline
@@ -1070,7 +1075,6 @@ def main() -> None:
         game_interval_sec=8,
     )
     api = GearHubAPI(manager, config, profiles, monitor)
-    api.global_win_blocker = global_win_blocker
 
     saved_theme = str(config.get_all().get("app", {}).get("theme") or "dark")
     win_bg = "#f4f5f7" if saved_theme == "light" else "#06070a"
@@ -1162,16 +1166,19 @@ def main() -> None:
     audio_watcher = AudioEndpointWatcher(on_change=on_audio_device_event)
     audio_watcher.start()
 
-    def quit_app(icon=None, _item=None):
-        quitting["value"] = True
-        sync_battery_icons_enabled(False)
-        try:
-            global_win_blocker.set_enabled(False)
-        except Exception:
-            pass
+    def stop_services():
+        macro_engine.stop()
+        hotkeys.stop()
         audio_watcher.stop()
         monitor.stop()
+        global_win_blocker.close()
+        sync_battery_icons_enabled(False)
         manager.close_all()
+        _AUDIO_STA.stop()
+
+    def quit_app(icon=None, _item=None):
+        quitting["value"] = True
+        stop_services()
         if icon is not None:
             icon.stop()
         try:
@@ -1267,16 +1274,15 @@ def main() -> None:
     try:
         webview.start(debug=False)
     finally:
-        sync_battery_icons_enabled(False)
-        macro_engine.stop()
-        hotkeys.stop()
-        monitor.stop()
-        manager.close_all()
+        if not quitting["value"]:
+            stop_services()
         if tray_icon_holder["icon"] is not None:
             try:
                 tray_icon_holder["icon"].stop()
             except Exception:
                 pass
+        if tray_thread is not threading.current_thread():
+            tray_thread.join(timeout=1.0)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo
+from core.device_base import BaseDevice, DeviceInfo, device_operation
 
 SINO_WEALTH_VID = 0x258A
 GAMEPOWER_PID = 0x002A
@@ -86,6 +86,8 @@ class WinKeyBlocker:
                 return self._enabled
             if target:
                 self._start_hook()
+                if not self._hook_id:
+                    return False
             else:
                 self._stop_hook()
             self._enabled = target
@@ -108,18 +110,19 @@ class WinKeyBlocker:
 
             self._proc = HOOKPROC(_low_level_proc)
             self._hook_id = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, None, 0)
+            user32.PeekMessageW(ctypes.byref(wintypes.MSG()), None, 0, 0, 0)
             ready.set()
-            if not self._hook_id:
-                return
-
             msg = wintypes.MSG()
-            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                user32.TranslateMessage(ctypes.byref(msg))
-                user32.DispatchMessageW(ctypes.byref(msg))
-
-            if self._hook_id:
-                user32.UnhookWindowsHookEx(self._hook_id)
+            try:
+                while self._hook_id and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+            finally:
+                if self._hook_id:
+                    user32.UnhookWindowsHookEx(self._hook_id)
                 self._hook_id = None
+                self._thread_id = None
+                self._enabled = False
 
         self._thread = threading.Thread(target=_hook_thread, name="WinKeyBlocker", daemon=True)
         self._thread.start()
@@ -130,11 +133,16 @@ class WinKeyBlocker:
             user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=1.0)
+            if self._thread.is_alive():
+                return
         self._thread = None
         self._thread_id = None
 
     def close(self) -> None:
         self.set_enabled(False)
+
+
+GLOBAL_WIN_BLOCKER = WinKeyBlocker()
 
 
 def send_media_key(action: str) -> bool:
@@ -152,18 +160,17 @@ class GamepowerKeyboard(BaseDevice):
     def __init__(self, product_name: str = "Gamepower Keyboard", vendor_interfaces: int = 0):
         self.product_name = (product_name or "Gamepower Keyboard").strip()
         self.vendor_interfaces = vendor_interfaces
-        self.win_blocker = WinKeyBlocker()
+        self.win_blocker = GLOBAL_WIN_BLOCKER
 
+    @device_operation
     def set_win_key_lock(self, enabled: bool) -> dict[str, Any]:
         actual = self.win_blocker.set_enabled(enabled)
-        return {"ok": True, "win_key_lock": actual}
+        return {"ok": actual == bool(enabled), "win_key_lock": actual}
 
+    @device_operation
     def trigger_media(self, action: str) -> dict[str, Any]:
         ok = send_media_key(action)
         return {"ok": ok, "action": action}
-
-    def close(self) -> None:
-        self.win_blocker.close()
 
     def get_info(self) -> DeviceInfo:
         return DeviceInfo(
@@ -181,8 +188,10 @@ class GamepowerKeyboard(BaseDevice):
             },
         )
 
+    @device_operation
     def get_state(self) -> dict[str, Any]:
         return {
+            "capabilities": self.get_info().capabilities,
             "id": "gamepower-kb",
             "connected": True,
             "usb_product": self.product_name,
@@ -191,10 +200,10 @@ class GamepowerKeyboard(BaseDevice):
         }
 
     @classmethod
-    def detect(cls) -> GamepowerKeyboard | None:
+    def detect(cls, interfaces=None) -> GamepowerKeyboard | None:
         matches = [
-            d for d in hid.enumerate(SINO_WEALTH_VID)
-            if d["product_id"] == GAMEPOWER_PID
+            d for d in (hid.enumerate(SINO_WEALTH_VID) if interfaces is None else interfaces)
+            if d["vendor_id"] == SINO_WEALTH_VID and d["product_id"] == GAMEPOWER_PID
         ]
         if not matches:
             return None
