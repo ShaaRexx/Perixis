@@ -18,7 +18,7 @@ from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, require_write
+from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, drain_reports, require_write
 from devices.wraith_w1 import (
     _get_windows_mouse_settings,
     _set_windows_enhance_precision,
@@ -26,23 +26,23 @@ from devices.wraith_w1 import (
 )
 
 COMPX_MICE: dict[tuple[int, int], dict[str, Any]] = {
-    # --- VXE / VGN ---
-    (0x373B, 0x1085): {"id": "vxe-r1-1k", "name": "VXE R1 / Mouse (1K Wireless)", "brand": "VXE / VGN"},
-    (0x373B, 0x1055): {"id": "vxe-r1-pro", "name": "VXE R1 Pro", "brand": "VXE / VGN"},
-    (0x373B, 0x1058): {"id": "vxe-mad-r", "name": "VXE Mad R", "brand": "VXE / VGN"},
-    (0x373B, 0x104D): {"id": "vxe-mad-r-w", "name": "VXE Mad R (8K Wireless)", "brand": "VXE / VGN"},
-    (0x373B, 0x1040): {"id": "vxe-mad-r-major", "name": "VXE Mad R Major+", "brand": "VXE / VGN"},
-    (0x373B, 0x103F): {"id": "vxe-mad-r-wired", "name": "VXE Mad R (Wired)", "brand": "VXE / VGN"},
-    (0x373B, 0x104C): {"id": "vxe-mad-r-major-wired", "name": "VXE Mad R Major+ (Wired)", "brand": "VXE / VGN"},
-    (0x3554, 0xF58E): {"id": "vxe-r1-se", "name": "VXE R1 / Compx Mouse", "brand": "VXE / Compx"},
-    # --- ATK (Wraith Esports) ---
-    (0x373B, 0x1278): {"id": "atk-f1-8k", "name": "ATK F1 Pro / Ultimate (8K)", "brand": "ATK"},
-    (0x373B, 0x1031): {"id": "atk-f1-ult", "name": "ATK F1 Ultimate", "brand": "ATK"},
-    (0x373B, 0x102E): {"id": "atk-f1-pro", "name": "ATK F1 Pro", "brand": "ATK"},
-    (0x373B, 0x11D9): {"id": "atk-8k-wireless", "name": "ATK 8K Wireless Mouse", "brand": "ATK"},
-    # --- Scyrox (Wraith Esports) ---
-    (0x3554, 0xF5F7): {"id": "scyrox-v8", "name": "Scyrox V8 (8K Wireless)", "brand": "Scyrox"},
-    (0x3554, 0xF5F6): {"id": "scyrox-v8-wired", "name": "Scyrox V8 (Wired)", "brand": "Scyrox"},
+    # --- VXE / VGN (verified Compx CX52850 / Nordic 0xFF02 Report 0x08 EEPROM protocol) ---
+    (0x373B, 0x1085): {"id": "vxe-r1-1k", "name": "VXE R1 / Mouse (1K Wireless)", "brand": "VXE / VGN", "hw_write_verified": True, "max_polling_hz": 1000},
+    (0x373B, 0x1055): {"id": "vxe-r1-pro", "name": "VXE R1 Pro", "brand": "VXE / VGN", "hw_write_verified": True, "max_polling_hz": 4000},
+    (0x373B, 0x1058): {"id": "vxe-mad-r", "name": "VXE Mad R", "brand": "VXE / VGN", "hw_write_verified": True, "max_polling_hz": 1000},
+    (0x373B, 0x104D): {"id": "vxe-mad-r-w", "name": "VXE Mad R (8K Wireless)", "brand": "VXE / VGN", "hw_write_verified": True, "max_polling_hz": 8000},
+    (0x373B, 0x1040): {"id": "vxe-mad-r-major", "name": "VXE Mad R Major+", "brand": "VXE / VGN", "hw_write_verified": True, "max_polling_hz": 8000},
+    (0x373B, 0x103F): {"id": "vxe-mad-r-wired", "name": "VXE Mad R (Wired)", "brand": "VXE / VGN", "hw_write_verified": True, "max_polling_hz": 1000},
+    (0x373B, 0x104C): {"id": "vxe-mad-r-major-wired", "name": "VXE Mad R Major+ (Wired)", "brand": "VXE / VGN", "hw_write_verified": True, "max_polling_hz": 1000},
+    (0x3554, 0xF58E): {"id": "vxe-r1-se", "name": "VXE R1 / Compx Mouse", "brand": "VXE / Compx", "hw_write_verified": True, "max_polling_hz": 1000},
+    # --- ATK (Wraith Esports — verified Compx/Nordic 0xFF02 Report 0x08 EEPROM protocol) ---
+    (0x373B, 0x1278): {"id": "atk-f1-8k", "name": "ATK F1 Pro / Ultimate (8K)", "brand": "ATK", "hw_write_verified": True, "max_polling_hz": 8000},
+    (0x373B, 0x1031): {"id": "atk-f1-ult", "name": "ATK F1 Ultimate", "brand": "ATK", "hw_write_verified": True, "max_polling_hz": 8000},
+    (0x373B, 0x102E): {"id": "atk-f1-pro", "name": "ATK F1 Pro", "brand": "ATK", "hw_write_verified": True, "max_polling_hz": 8000},
+    (0x373B, 0x11D9): {"id": "atk-8k-wireless", "name": "ATK 8K Wireless Mouse", "brand": "ATK", "hw_write_verified": True, "max_polling_hz": 8000},
+    # --- Scyrox (Wraith Esports — Compx VID 0x3554) ---
+    (0x3554, 0xF5F7): {"id": "scyrox-v8", "name": "Scyrox V8 (8K Wireless)", "brand": "Scyrox", "hw_write_verified": True, "max_polling_hz": 8000},
+    (0x3554, 0xF5F6): {"id": "scyrox-v8-wired", "name": "Scyrox V8 (Wired)", "brand": "Scyrox", "hw_write_verified": True, "max_polling_hz": 1000},
     # --- Ninjutso (Wraith Esports) ---
     (0x1915, 0xAE11): {"id": "ninjutso-sora-v2", "name": "Ninjutso Sora V2", "brand": "Ninjutso"},
     (0x1915, 0xAE16): {"id": "ninjutso-sora-v2-b", "name": "Ninjutso Sora V2", "brand": "Ninjutso"},
@@ -62,21 +62,23 @@ COMPX_MICE: dict[tuple[int, int], dict[str, Any]] = {
     (0x25A7, 0xFA7B): {"id": "pulsar-x2-v1", "name": "Pulsar X2 Wireless", "brand": "Pulsar"},
     (0x25A7, 0xFA7C): {"id": "pulsar-x2-v1-d", "name": "Pulsar X2 Wireless", "brand": "Pulsar"},
     # --- Zaopin / MCHOSE (Wraith Esports) ---
-    (0x3554, 0xF526): {"id": "zaopin-z2", "name": "Zaopin Z2 Wireless", "brand": "Zaopin"},
-    (0x3554, 0xF527): {"id": "zaopin-z2-8k", "name": "Zaopin Z2 / ZPW (4K/8K)", "brand": "Zaopin"},
+    (0x3554, 0xF526): {"id": "zaopin-z2", "name": "Zaopin Z2 Wireless", "brand": "Zaopin", "hw_write_verified": True, "max_polling_hz": 1000},
+    (0x3554, 0xF527): {"id": "zaopin-z2-8k", "name": "Zaopin Z2 / ZPW (4K/8K)", "brand": "Zaopin", "hw_write_verified": True, "max_polling_hz": 4000},
     (0x3837, 0x1014): {"id": "mchose-a5-v3", "name": "MCHOSE A5 / A7 Wireless", "brand": "MCHOSE"},
     (0x3837, 0x1016): {"id": "mchose-v7", "name": "MCHOSE V7 / L7 Wireless", "brand": "MCHOSE"},
     (0x3837, 0x1018): {"id": "mchose-g3", "name": "MCHOSE G3 / K7 Wireless", "brand": "MCHOSE"},
     # --- Attack Shark / Darmoshark / Lamzu / Wraith W1 SE ---
-    (0x3554, 0xF58F): {"id": "attack-shark-x3", "name": "Attack Shark X3", "brand": "Attack Shark"},
+    (0x3554, 0xF58F): {"id": "attack-shark-x3", "name": "Attack Shark X3", "brand": "Attack Shark", "hw_write_verified": True, "max_polling_hz": 1000},
     (0x1D57, 0xFA60): {"id": "attack-shark-x3-b", "name": "Attack Shark X3", "brand": "Attack Shark"},
     (0x260D, 0x1019): {"id": "darmoshark-m3", "name": "Darmoshark M3", "brand": "Darmoshark"},
-    (0x3554, 0xF50F): {"id": "lamzu-atlantis", "name": "Lamzu Atlantis / Maya", "brand": "Lamzu"},
+    (0x3554, 0xF50F): {"id": "lamzu-atlantis", "name": "Lamzu Atlantis / Maya", "brand": "Lamzu", "hw_write_verified": True, "max_polling_hz": 4000},
     (0x0738, 0xA09F): {"id": "wraith-w1-se-wired", "name": "Wraith W1 SE", "brand": "Wraith"},
     (0x0738, 0xA0AF): {"id": "wraith-w1-se", "name": "Wraith W1 SE Wireless", "brand": "Wraith"},
 }
 
 COMPX_POLL_MAP = {125: 0x08, 250: 0x04, 500: 0x02, 1000: 0x01, 2000: 0x10, 4000: 0x20, 8000: 0x40}
+COMPX_CODE_TO_POLL = {code: hz for hz, code in COMPX_POLL_MAP.items()}
+COMPX_DPI_PAIR_ADDRS = (0x000C, 0x0014, 0x001C, 0x0024)
 
 
 def _compx_checksum(buf: list[int], size: int = 17) -> list[int]:
@@ -87,8 +89,31 @@ def _compx_checksum(buf: list[int], size: int = 17) -> list[int]:
     return out
 
 
+def _encode_dpi_block(dpi: int) -> tuple[int, list[int]]:
+    """Encode a DPI value (50..30000, step 50) into a verified 4-byte Compx EEPROM record."""
+    clamped = max(50, min(30000, round(int(dpi) / 50) * 50))
+    idx = max(0, (clamped // 50) - 1)
+    lo = idx & 0xFF
+    hi = (idx >> 8) & 0x03
+    byte2 = (hi * 0x44) & 0xFF
+    chk = (0x55 - ((lo + lo + byte2) & 0xFF)) & 0xFF
+    return clamped, [lo, lo, byte2, chk]
+
+
+def _decode_dpi_block(block: list[int]) -> int | None:
+    """Decode a 4-byte Compx EEPROM DPI record back into DPI (50..30000)."""
+    if len(block) < 4:
+        return None
+    lo = block[0] & 0xFF
+    hi = (block[2] >> 2) & 0x03
+    dpi = (((hi << 8) | lo) + 1) * 50
+    return dpi if 50 <= dpi <= 30000 else None
+
+
 class CompxMouse(BaseDevice):
     """Full hardware HID controller for Compx / ATK / VXE / WebHID esports mice."""
+
+    polling_rates = tuple(sorted(COMPX_POLL_MAP))
 
     def __init__(
         self,
@@ -107,21 +132,27 @@ class CompxMouse(BaseDevice):
         # Detection alone is insufficient. Only bundled, independently verified entries may opt in.
         model = COMPX_MICE.get((vendor_id, product_id), {})
         self.hw_write_verified = model.get("hw_write_verified") is True
+        max_hz = int(model.get("max_polling_hz", 1000))
+        self.polling_rates = tuple(hz for hz in sorted(COMPX_POLL_MAP) if hz <= max_hz)
         self.pkt_size = pkt_size
         self._alt_paths: list[tuple[bytes, int]] = alt_paths or []
         self._lock = threading.Lock()
         self._dev: hid.device | None = None
-        self._last_polling = 1000
+        self._last_polling: int | None = None
         self._active_stage = 0
+        self._dpi_count = 4
         self._battery_ts = float("-inf")
         self._dpi_ts = float("-inf")
-        self._dpi_slots = [400, 800, 1600, 3200]
+        self._dpi_slots: list[int] = [400, 800, 1600, 3200]
+        self._block_0000: list[int] | None = None
+        self._block_00a9: list[int] | None = None
+        self._dpi_pair_blocks: dict[int, list[int]] = {}
+        self._hw_synced = False
         self._lod_mm = 1
         self._debounce_ms = 2
         self._motion_sync = True
         self._ripple = False
         self._angle_snap = False
-        self._sleep_sec = 300
         self._last_battery: dict[str, Any] = {"available": False, "percent": None, "charging": False}
 
     def _ensure_open(self) -> hid.device:
@@ -137,19 +168,24 @@ class CompxMouse(BaseDevice):
             self._close_hid_locked()
 
     def _try_xfer_on_dev(self, dev: hid.device, pkt: list[int], size: int) -> list[int] | None:
+        cmd = pkt[1]
         try:
+            drain_reports(dev, size)
             written = dev.write(pkt)
             if written == len(pkt):
-                resp = dev.read(size, timeout_ms=140)
-                if resp and len(resp) >= 8:
-                    return list(resp)
+                for _ in range(5):
+                    resp = dev.read(size, timeout_ms=160)
+                    if not resp:
+                        break
+                    if len(resp) >= 8 and resp[0] == 0x08 and resp[1] == cmd:
+                        return list(resp)
         except Exception:
             pass
         try:
             require_write(dev.send_feature_report(pkt), len(pkt))
             time.sleep(0.03)
             resp = dev.get_feature_report(0x08, size)
-            if resp and len(resp) >= 8:
+            if resp and len(resp) >= 8 and resp[0] == 0x08 and resp[1] == cmd:
                 return list(resp)
         except Exception:
             pass
@@ -202,12 +238,32 @@ class CompxMouse(BaseDevice):
                             pass
         return None
 
-    def _write_pair(self, addr: int, val: int) -> bool:
+    @staticmethod
+    def _write_ack_ok(response: list[int] | None) -> bool:
+        return bool(
+            response
+            and len(response) >= 2
+            and response[:2] == [0x08, 0x07]
+            and (len(response) < 3 or response[2] == 0)
+        )
+
+    def _read_eeprom_block(self, addr: int, length: int) -> list[int] | None:
+        resp = self._compx_xfer(0x08, addr=addr, read_len=length)
+        if not resp or len(resp) < 6 + length or resp[1] != 0x08:
+            return None
+        if resp[2] != 0:
+            return None
+        return list(resp[6 : 6 + length])
+
+    def _write_eeprom_block(self, addr: int, data: list[int]) -> bool:
         if not self.hw_write_verified:
             return False
+        resp = self._compx_xfer(0x07, addr=addr, payload=list(data))
+        return self._write_ack_ok(resp)
+
+    def _write_pair(self, addr: int, val: int) -> bool:
         v = val & 0xFF
-        response = self._compx_xfer(0x07, addr=addr, payload=[v, (0x55 - v) & 0xFF])
-        return bool(response and len(response) >= 2 and response[:2] == [0x08, 0x07])
+        return self._write_eeprom_block(addr, [v, (0x55 - v) & 0xFF])
 
     @device_operation
     def get_battery(self) -> dict[str, Any]:
@@ -221,60 +277,119 @@ class CompxMouse(BaseDevice):
 
     def _read_battery(self) -> dict[str, Any]:
         resp = self._compx_xfer(0x04)
-        if resp and len(resp) >= 8 and resp[1] == 0x04:
+        if resp and len(resp) >= 8 and resp[1] == 0x04 and (len(resp) < 3 or resp[2] == 0):
             pct = resp[6]
             charging = resp[7] == 1
             if 0 <= pct <= 100 and (pct > 0 or charging):
                 return {"available": True, "percent": pct, "charging": charging}
         return {"available": False, "percent": None, "charging": False}
 
-    polling_rates = tuple(sorted(COMPX_POLL_MAP))
-
     @device_read
     def read_dpi_slots(self, force: bool = False) -> list[dict[str, int]]:
+        """Read real live EEPROM state (polling rate, DPI stage count, active stage, all DPI slots, LOD, debounce, motion sync)."""
         now = time.monotonic()
-        if not force and (now - self._dpi_ts) < 12.0:
-            return [{"slot": i, "dpi": self._dpi_slots[i]} for i in range(4)]
+        if not force and self._hw_synced and (now - self._dpi_ts) < 12.0:
+            return [{"slot": i, "dpi": self._dpi_slots[i]} for i in range(len(self._dpi_slots))]
         self._dpi_ts = float("-inf")
-        slots = []
+        self._hw_synced = False
         try:
-            st = self._compx_xfer(0x08, addr=0x0004, read_len=2)
-            if st and len(st) >= 8 and st[1] == 0x08:
-                stage = max(0, min(3, st[6]))
+            # 1. Read 10-byte primary config block at 0x0000:
+            # [poll_code, crc, dpi_count, crc, active_dpi_idx, crc, ...]
+            blk0 = self._read_eeprom_block(0x0000, 10)
+            if blk0 and len(blk0) >= 6:
+                self._block_0000 = list(blk0)
+                hz = COMPX_CODE_TO_POLL.get(blk0[0])
+                if hz in self.polling_rates:
+                    self._last_polling = hz
+                raw_cnt = blk0[2]
+                dpi_count = raw_cnt if 1 <= raw_cnt <= 8 else 4
+                stage = max(0, min(dpi_count - 1, blk0[4]))
             else:
+                # Fallback for firmwares that answer 2-byte reads at 0x0004
+                st = self._read_eeprom_block(0x0004, 2)
+                if not st:
+                    return []
+                dpi_count = 4
+                stage = max(0, min(3, st[0]))
+
+            # 2. Read DPI stage pairs (8-byte blocks at 0x000C, 0x0014, 0x001C, 0x0024)
+            slots: list[int] = []
+            pair_blocks: dict[int, list[int]] = {}
+            pairs_needed = (dpi_count + 1) // 2
+            for p_idx in range(pairs_needed):
+                addr = COMPX_DPI_PAIR_ADDRS[p_idx]
+                p_data = self._read_eeprom_block(addr, 8)
+                if p_data and len(p_data) >= 8:
+                    pair_blocks[p_idx] = list(p_data)
+                    d_a = _decode_dpi_block(p_data[0:4])
+                    d_b = _decode_dpi_block(p_data[4:8])
+                    if d_a is None:
+                        return []
+                    slots.append(d_a)
+                    if len(slots) < dpi_count:
+                        if d_b is None:
+                            return []
+                        slots.append(d_b)
+                else:
+                    # Fallback to individual 4-byte slot reads
+                    for half in range(2):
+                        if len(slots) >= dpi_count:
+                            break
+                        dr = self._read_eeprom_block(addr + half * 4, 4)
+                        d_val = _decode_dpi_block(dr) if dr else None
+                        if d_val is None:
+                            return []
+                        slots.append(d_val)
+
+            if len(slots) != dpi_count:
                 return []
-            for slot in range(4):
-                dr = self._compx_xfer(0x08, addr=0x000C + slot * 4, read_len=4)
-                if dr and len(dr) >= 10 and dr[1] == 0x08:
-                    x_lo = dr[6]
-                    hi = (dr[8] >> 2) & 0x03
-                    dpi = (((hi << 8) | x_lo) + 1) * 50
-                    if 50 <= dpi <= 30000:
-                        slots.append(dpi)
+
+            # 3. Best-effort sync of LOD (0x000A) and Stabilization/MotionSync block (0x00A9)
+            lod_blk = self._read_eeprom_block(0x000A, 2)
+            if lod_blk and lod_blk[0] in (1, 2):
+                self._lod_mm = lod_blk[0]
+
+            stab_blk = self._read_eeprom_block(0x00A9, 10)
+            if stab_blk and len(stab_blk) >= 10:
+                self._block_00a9 = list(stab_blk)
+                if 0 <= stab_blk[0] <= 20:
+                    self._debounce_ms = stab_blk[0]
+                self._motion_sync = stab_blk[2] == 1
+                self._angle_snap = stab_blk[6] == 1
+                self._ripple = stab_blk[8] == 1
         except Exception:
             return []
-        if len(slots) != 4:
-            return []
+
+        self._dpi_count = dpi_count
         self._dpi_slots = slots
-        self._active_stage = stage
+        self._dpi_pair_blocks = pair_blocks
+        self._active_stage = max(0, min(len(slots) - 1, stage))
+        self._hw_synced = True
         self._dpi_ts = now
-        return [{"slot": i, "dpi": self._dpi_slots[i]} for i in range(4)]
+        return [{"slot": i, "dpi": self._dpi_slots[i]} for i in range(len(self._dpi_slots))]
 
     @device_operation
     def set_dpi_slot(self, slot: int, dpi: int) -> dict[str, Any]:
         if not self.hw_write_verified:
             return {"ok": False, "error": "HID_UNVERIFIED"}
-        slot = max(0, min(3, int(slot)))
-        clamped = max(50, min(26000, round(int(dpi) / 50) * 50))
-        code = max(0, (clamped // 50) - 1)
-        lo = code & 0xFF
-        hi_bits = (code >> 8) & 0x03
-        hi_byte = (hi_bits << 2) | (hi_bits << 6)
-        chk = (0x55 - ((lo + lo + hi_byte) & 0xFF)) & 0xFF
-        response = self._compx_xfer(0x07, addr=0x000C + slot * 4, payload=[lo, lo, hi_byte, chk])
-        if not response or len(response) < 2 or response[:2] != [0x08, 0x07]:
-            return {"ok": False, "error": "HID_WRITE_FAILED"}
-        self._dpi_slots[slot] = clamped
+        max_slot = max(3, len(self._dpi_slots) - 1)
+        slot = max(0, min(min(7, max_slot), int(slot)))
+        clamped, rec = _encode_dpi_block(dpi)
+
+        pair_idx = slot // 2
+        half_offset = (slot % 2) * 4
+        if pair_idx in self._dpi_pair_blocks and len(self._dpi_pair_blocks[pair_idx]) == 8:
+            pair_data = list(self._dpi_pair_blocks[pair_idx])
+            pair_data[half_offset : half_offset + 4] = rec
+            if not self._write_eeprom_block(COMPX_DPI_PAIR_ADDRS[pair_idx], pair_data):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+            self._dpi_pair_blocks[pair_idx] = pair_data
+        else:
+            if not self._write_eeprom_block(0x000C + slot * 4, rec):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+
+        if slot < len(self._dpi_slots):
+            self._dpi_slots[slot] = clamped
         return {"ok": True, "slot": slot, "dpi": clamped}
 
     @device_operation
@@ -287,9 +402,18 @@ class CompxMouse(BaseDevice):
     def switch_dpi_slot(self, slot: int) -> dict[str, Any]:
         if not self.hw_write_verified:
             return {"ok": False, "error": "HID_UNVERIFIED"}
-        slot = max(0, min(3, int(slot)))
-        if not self._write_pair(0x0004, slot):
-            return {"ok": False, "error": "HID_WRITE_FAILED"}
+        max_slot = max(3, len(self._dpi_slots) - 1)
+        slot = max(0, min(min(7, max_slot), int(slot)))
+        if self._block_0000 and len(self._block_0000) >= 6:
+            blk = list(self._block_0000)
+            blk[4] = slot
+            blk[5] = (0x55 - slot) & 0xFF
+            if not self._write_eeprom_block(0x0000, blk):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+            self._block_0000 = blk
+        else:
+            if not self._write_pair(0x0004, slot):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         self._active_stage = slot
         return {"ok": True, "active_dpi_slot": slot}
 
@@ -298,11 +422,21 @@ class CompxMouse(BaseDevice):
         if not self.hw_write_verified:
             return {"ok": False, "error": "HID_UNVERIFIED"}
         hz = int(hz)
+        if hz not in self.polling_rates:
+            return {"ok": False, "error": f"Desteklenmeyen polling rate: {hz}"}
         code = COMPX_POLL_MAP.get(hz)
         if code is None:
             return {"ok": False, "error": f"Geçersiz polling rate: {hz}"}
-        if not self._write_pair(0x0000, code):
-            return {"ok": False, "error": "HID_WRITE_FAILED"}
+        if self._block_0000 and len(self._block_0000) >= 2:
+            blk = list(self._block_0000)
+            blk[0] = code
+            blk[1] = (0x55 - code) & 0xFF
+            if not self._write_eeprom_block(0x0000, blk):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+            self._block_0000 = blk
+        else:
+            if not self._write_pair(0x0000, code):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
         self._last_polling = hz
         return {"ok": True, "polling_hz": hz}
 
@@ -316,12 +450,24 @@ class CompxMouse(BaseDevice):
         self._lod_mm = val
         return {"ok": True, "lod_mm": val}
 
+    def _write_stab_field(self, offset: int, fallback_addr: int, val: int) -> bool:
+        v = val & 0xFF
+        if self._block_00a9 and len(self._block_00a9) >= offset + 2:
+            blk = list(self._block_00a9)
+            blk[offset] = v
+            blk[offset + 1] = (0x55 - v) & 0xFF
+            if not self._write_eeprom_block(0x00A9, blk):
+                return False
+            self._block_00a9 = blk
+            return True
+        return self._write_pair(fallback_addr, v)
+
     @device_operation
     def set_debounce(self, ms: int) -> dict[str, Any]:
         if not self.hw_write_verified:
             return {"ok": False, "error": "HID_UNVERIFIED"}
         clamped = max(0, min(20, int(ms)))
-        if not self._write_pair(0x00A9, clamped):
+        if not self._write_stab_field(0, 0x00A9, clamped):
             return {"ok": False, "error": "HID_WRITE_FAILED"}
         self._debounce_ms = clamped
         return {"ok": True, "debounce_ms": clamped}
@@ -330,7 +476,7 @@ class CompxMouse(BaseDevice):
     def set_motion_sync(self, enabled: bool) -> dict[str, Any]:
         if not self.hw_write_verified:
             return {"ok": False, "error": "HID_UNVERIFIED"}
-        if not self._write_pair(0x00AB, 1 if enabled else 0):
+        if not self._write_stab_field(2, 0x00AB, 1 if enabled else 0):
             return {"ok": False, "error": "HID_WRITE_FAILED"}
         self._motion_sync = bool(enabled)
         return {"ok": True, "motion_sync": self._motion_sync}
@@ -339,7 +485,7 @@ class CompxMouse(BaseDevice):
     def set_ripple(self, enabled: bool) -> dict[str, Any]:
         if not self.hw_write_verified:
             return {"ok": False, "error": "HID_UNVERIFIED"}
-        if not self._write_pair(0x00B1, 1 if enabled else 0):
+        if not self._write_stab_field(8, 0x00B1, 1 if enabled else 0):
             return {"ok": False, "error": "HID_WRITE_FAILED"}
         self._ripple = bool(enabled)
         return {"ok": True, "ripple": self._ripple}
@@ -348,20 +494,15 @@ class CompxMouse(BaseDevice):
     def set_angle_snap(self, enabled: bool) -> dict[str, Any]:
         if not self.hw_write_verified:
             return {"ok": False, "error": "HID_UNVERIFIED"}
-        if not self._write_pair(0x00AF, 1 if enabled else 0):
+        if not self._write_stab_field(6, 0x00AF, 1 if enabled else 0):
             return {"ok": False, "error": "HID_WRITE_FAILED"}
         self._angle_snap = bool(enabled)
         return {"ok": True, "angle_snap": self._angle_snap}
 
     @device_operation
     def set_sleep_timer(self, seconds: int) -> dict[str, Any]:
-        if not self.hw_write_verified:
-            return {"ok": False, "error": "HID_UNVERIFIED"}
-        sec = max(30, min(900, int(seconds)))
-        if not self._write_pair(0x00B5, max(1, sec // 10)):
-            return {"ok": False, "error": "HID_WRITE_FAILED"}
-        self._sleep_sec = sec
-        return {"ok": True, "sleep_timer_s": sec}
+        # 0x00B5 on VXE/ATK is SensorEnable (base/competitive), not sleep timer — never write unverified sleep bytes.
+        return {"ok": False, "error": "UNSUPPORTED"}
 
     @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
@@ -382,7 +523,7 @@ class CompxMouse(BaseDevice):
             connected=True,
             capabilities=["pointer_speed", "enhance_precision"] + (["battery"] if self._known else []) +
                          (["dpi", "dpi_slot", "polling_rate", "lod", "motion_sync", "debounce",
-                           "ripple", "angle_snap", "sleep"] if self.hw_write_verified else []),
+                           "ripple", "angle_snap"] if self.hw_write_verified else []),
             extra={"hw_write_verified": self.hw_write_verified, "family": "compx_mouse"},
         )
 
@@ -394,6 +535,11 @@ class CompxMouse(BaseDevice):
             return {**slots, "id": self.meta["id"], "family": "compx_mouse",
                     "capabilities": ["pointer_speed", "enhance_precision", "battery"],
                     "battery": self.get_battery(), **win_cfg}
+        active_dpi = (
+            self._dpi_slots[self._active_stage]
+            if slots and 0 <= self._active_stage < len(self._dpi_slots)
+            else None
+        )
         return {
             "capabilities": self.get_info().capabilities,
             "id": self.meta["id"],
@@ -401,18 +547,19 @@ class CompxMouse(BaseDevice):
             "brand": self.meta["brand"],
             "family": "compx_mouse",
             "hw_write_verified": self.hw_write_verified,
+            "hw_synced": bool(slots),
             "battery": self.get_battery(),
-            "dpi": self._dpi_slots[self._active_stage] if slots else None,
+            "dpi": active_dpi,
+            "max_dpi": 26000,
             "polling_rates": self.polling_rates if self.hw_write_verified else [],
-            "active_dpi_slot": self._active_stage,
+            "active_dpi_slot": self._active_stage if slots else None,
             "dpi_slots": slots,
-            "polling_hz": self._last_polling,
+            "polling_hz": self._last_polling if slots else None,
             "lod_mm": self._lod_mm,
             "debounce_ms": self._debounce_ms,
             "motion_sync": self._motion_sync,
             "ripple": self._ripple,
             "angle_snap": self._angle_snap,
-            "sleep_timer_s": self._sleep_sec,
             "pointer_speed": win_cfg["pointer_speed"],
             "enhance_precision": win_cfg["enhance_precision"],
         }

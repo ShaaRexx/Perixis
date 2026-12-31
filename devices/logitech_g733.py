@@ -74,7 +74,7 @@ class LogitechG733(BaseDevice):
         self._dev: hid.device | None = None
         self._feature_cache: dict[int, int] = {}
         self._sw_id = 0x0A
-        self.audio = AudioManager("G733")
+        self.audio = AudioManager("G733", vendor_id=LOGITECH_VID, product_id=product_id)
         # Track last known UI state for RGB & sidetone
         self._last_rgb: dict[int, dict[str, Any]] = {
             0: {"mode": "fixed", "color": "#00e5ff", "brightness": 100, "speed": 2000},

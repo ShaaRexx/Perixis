@@ -118,22 +118,78 @@ def _get_default_endpoint_volume_sta(data_flow: int):
     return interface.QueryInterface(IAudioEndpointVolume)
 
 
-def _find_endpoint_volume_sta(name_substring: str, data_flow: int, endpoint_id=None):
+_AUDIO_HW_PROP_KEYS = (
+    "{B3F8FA53-0004-438E-9003-51A46E139BFC} 2",
+    "{80F111C3-B103-42E1-AFB6-DB7A6FA8BE1F} 0",
+    "{233164C8-1B2C-4C7D-BC68-B671687A2567} 1",
+)
+
+
+def _endpoint_hw_blob(wrapped: Any) -> str:
+    """Safely extract lowercased Windows MMDevice USB hardware/instance IDs."""
+    props = getattr(wrapped, "properties", None)
+    if not isinstance(props, dict):
+        return ""
+    parts = [str(props.get(k) or "") for k in _AUDIO_HW_PROP_KEYS]
+    return " ".join(p for p in parts if p).lower()
+
+
+def _find_endpoint_volume_sta(
+    name_substring: str | list[str] | tuple[str, ...],
+    data_flow: int,
+    endpoint_id=None,
+    vendor_id: int | None = None,
+    product_id: int | None = None,
+):
     enumerator = AudioUtilities.GetDeviceEnumerator()
     collection = enumerator.EnumAudioEndpoints(data_flow, 1)
-    matches = []
-    hint = name_substring.strip().casefold()
+    endpoints = []
     for i in range(collection.GetCount()):
         dev = collection.Item(i)
         wrapped = AudioUtilities.CreateDevice(dev)
+        wid = wrapped.id
         name = wrapped.FriendlyName or ""
-        if (wrapped.id == endpoint_id if endpoint_id else hint and hint in name.casefold()):
-            matches.append((dev, wrapped.id, name))
-    if len(matches) != 1:
-        raise LookupError("ENDPOINT_NOT_MATCHED")
-    target, identity, name = matches[0]
-    interface = target.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-    return interface.QueryInterface(IAudioEndpointVolume), identity, name
+        hw_blob = _endpoint_hw_blob(wrapped)
+        endpoints.append((dev, wid, name, hw_blob))
+
+    # 1. Exact pinned endpoint ID match
+    if endpoint_id:
+        matches = [(d, wid, n) for d, wid, n, _ in endpoints if wid == endpoint_id]
+        if len(matches) != 1:
+            raise LookupError("ENDPOINT_NOT_MATCHED")
+        target, identity, name = matches[0]
+        interface = target.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        return interface.QueryInterface(IAudioEndpointVolume), identity, name
+
+    # 2. Hardware-exact USB VID/PID match via Windows MMDevice properties
+    pool = endpoints
+    if vendor_id is not None and product_id is not None:
+        token = f"vid_{int(vendor_id):04x}&pid_{int(product_id):04x}"
+        vid_matches = [ep for ep in endpoints if token in ep[3]]
+        if len(vid_matches) == 1:
+            target, identity, name, _ = vid_matches[0]
+            interface = target.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            return interface.QueryInterface(IAudioEndpointVolume), identity, name
+        if len(vid_matches) > 1:
+            # Disambiguate multi-endpoint USB headsets (e.g. Game/Chat) using name hints
+            pool = vid_matches
+
+    # 3. Prioritized unique name-hint match
+    raw_hints = [name_substring] if isinstance(name_substring, str) else list(name_substring or [])
+    hints: list[str] = []
+    for h in raw_hints:
+        cleaned = str(h or "").strip().casefold()
+        if cleaned and cleaned not in hints:
+            hints.append(cleaned)
+
+    for hint in hints:
+        matches = [(d, wid, n) for d, wid, n, _ in pool if hint in n.casefold()]
+        if len(matches) == 1:
+            target, identity, name = matches[0]
+            interface = target.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            return interface.QueryInterface(IAudioEndpointVolume), identity, name
+
+    raise LookupError("ENDPOINT_NOT_MATCHED")
 
 
 def _list_audio_endpoints_sta() -> dict[str, Any]:
@@ -389,13 +445,28 @@ class AudioEndpointWatcher:
 class AudioManager:
     """Controls Windows volume & mute for a specific headset's speaker and mic."""
 
-    def __init__(self, device_name_hint: str = "G733", endpoint_id=None, mic_endpoint_id=None):
+    def __init__(
+        self,
+        device_name_hint: str | list[str] | tuple[str, ...] = "G733",
+        endpoint_id=None,
+        mic_endpoint_id=None,
+        vendor_id: int | None = None,
+        product_id: int | None = None,
+    ):
         self.device_name_hint = device_name_hint
+        self.vendor_id = vendor_id
+        self.product_id = product_id
         self._ids = {"output": endpoint_id, "mic": mic_endpoint_id}
 
     def _resolve(self, channel):
         flow = EDataFlow.eRender if channel == "output" else EDataFlow.eCapture
-        volume, identity, name = _find_endpoint_volume_sta(self.device_name_hint, flow.value, self._ids[channel])
+        volume, identity, name = _find_endpoint_volume_sta(
+            self.device_name_hint,
+            flow.value,
+            self._ids[channel],
+            vendor_id=self.vendor_id,
+            product_id=self.product_id,
+        )
         _AUDIO_STA.check_active()
         self._ids[channel] = identity
         return volume, identity, name

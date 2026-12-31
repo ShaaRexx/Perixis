@@ -59,7 +59,7 @@ HEADSET_MODELS: dict[tuple[int, int], dict[str, Any]] = {
         "name": "ASUS ROG Strix Fusion 300",
         "brand": "ASUS ROG",
         "family": "asus_fusion_300",
-        "audio_hint": "Fusion 300",
+        "audio_hint": ["Fusion 300", "ROG Strix HS", "ROG Strix Fusion"],
         "wired": True,
         "has_lighting": False,
         "has_hw_eq": False,
@@ -148,8 +148,22 @@ class UniversalHeadset(BaseDevice):
             "color": self.single_color_hex or "#ef4444",
             "brightness": 100,
         }
-        self.audio = AudioManager(meta.get("audio_hint") or meta["name"], endpoint_id=meta.get("endpoint_id"),
-                                  mic_endpoint_id=meta.get("mic_endpoint_id"))
+        raw_hint = meta.get("audio_hint")
+        hints: list[str] = []
+        if isinstance(raw_hint, (list, tuple)):
+            hints.extend(str(h) for h in raw_hint if h)
+        elif raw_hint:
+            hints.append(str(raw_hint))
+        if meta.get("hid_product"):
+            hints.append(str(meta["hid_product"]))
+        hints.append(str(meta["name"]))
+        self.audio = AudioManager(
+            hints,
+            endpoint_id=meta.get("endpoint_id"),
+            mic_endpoint_id=meta.get("mic_endpoint_id"),
+            vendor_id=vendor_id,
+            product_id=product_id,
+        )
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -467,13 +481,17 @@ class UniversalHeadset(BaseDevice):
             if vendor_iface is None:
                 continue
 
-            if key in HEADSET_MODELS:
-                seen.add(key)
-                found.append(cls(vendor_iface["path"], vid, pid, HEADSET_MODELS[key]))
-                continue
-
             prod = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
             mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
+
+            if key in HEADSET_MODELS:
+                seen.add(key)
+                meta_copy = dict(HEADSET_MODELS[key])
+                if prod.strip():
+                    meta_copy["hid_product"] = prod.strip()
+                found.append(cls(vendor_iface["path"], vid, pid, meta_copy))
+                continue
+
             combined = f"{mfr} {prod}".lower()
 
             # Wildcard 1: Wraith / ATK Neptune N9 / N9 V2 / Mercury / MCHOSE V9 / VXE Siren V1

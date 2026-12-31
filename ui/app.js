@@ -359,12 +359,17 @@ function deviceWriter(panel, state, redraw) {
 }
 
 function filterAudioControls(panel, state, outputId, micId) {
-  for (const [id, field] of [[outputId, "matched_endpoint"], [micId, "mic_matched_endpoint"]]) {
-    if (!supports(state, "audio") || !state.audio?.[field]) {
-      const row = panel.querySelector("#" + id)?.closest?.(".control-row");
-      if (row) row.textContent = t("endpoint_missing");
-    }
+  const outOk = supports(state, "audio") && Boolean(state.audio?.matched_endpoint);
+  const micOk = supports(state, "audio") && Boolean(state.audio?.mic_matched_endpoint);
+  const outRow = panel.querySelector("#" + outputId)?.closest?.(".control-row");
+  const micRow = panel.querySelector("#" + micId)?.closest?.(".control-row");
+  if (!outOk && !micOk) {
+    if (outRow) outRow.textContent = t("endpoint_missing");
+    if (micRow) micRow.style.display = "none";
+    return;
   }
+  if (!outOk && outRow) outRow.textContent = t("endpoint_missing");
+  if (!micOk && micRow) micRow.textContent = t("endpoint_missing");
 }
 
 async function selectDevice(deviceId) {
@@ -2364,8 +2369,10 @@ function renderFamilyMousePanel(panel, dev, state) {
   const hasSlots = has("dpi_slot");
   const canWrite = has("dpi") || has("polling_rate");
   const pollList = has("polling_rate") ? state.polling_rates || [] : [];
-  const dpiSlots = state.dpi_slots || [{ slot: 0, dpi: 400 }, { slot: 1, dpi: 800 }, { slot: 2, dpi: 1600 }, { slot: 3, dpi: 3200 }];
-  let activeSlot = Number(state.active_dpi_slot ?? 0);
+  const dpiSlots = Array.isArray(state.dpi_slots) ? state.dpi_slots : [];
+  const maxDpi = Number(state.max_dpi || 26000);
+  let activeSlot = state.active_dpi_slot != null ? Number(state.active_dpi_slot) : 0;
+  const activeDpiVal = state.dpi ?? dpiSlots.find((s) => s.slot === activeSlot)?.dpi ?? null;
   const cw = getActiveColorwayObj(dev);
 
   panel.innerHTML = `
@@ -2384,21 +2391,21 @@ function renderFamilyMousePanel(panel, dev, state) {
     <div class="telemetry-strip">
       <div class="telemetry-pill">🔋 <strong>${pct != null ? `%${escapeHtml(pct)}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong></div>
       ${canWrite ? `
-      ${has("dpi") ? `<div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${escapeHtml(state.dpi ?? 800)}</strong></div>` : ""}
-      ${has("polling_rate") ? `<div class="telemetry-pill">⚡ Polling: <strong id="fm-poll-pill">${escapeHtml(state.polling_hz ?? 1000)} Hz</strong></div>` : ""}
-      ${has("lod") ? `<div class="telemetry-pill">📏 LOD: <strong id="fm-lod-pill">${escapeHtml(state.lod_mm ?? 1)} mm</strong></div>` : ""}
-      ${has("debounce") ? `<div class="telemetry-pill">⏱️ Debounce: <strong id="fm-deb-pill">${escapeHtml(state.debounce_ms ?? 2)} ms</strong></div>` : ""}
+      ${has("dpi") && activeDpiVal != null ? `<div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill">${escapeHtml(activeDpiVal)}</strong></div>` : ""}
+      ${has("polling_rate") && state.polling_hz != null ? `<div class="telemetry-pill">⚡ Polling: <strong id="fm-poll-pill">${escapeHtml(state.polling_hz)} Hz</strong></div>` : ""}
+      ${has("lod") && state.hw_synced !== false ? `<div class="telemetry-pill">📏 LOD: <strong id="fm-lod-pill">${escapeHtml(state.lod_mm ?? 1)} mm</strong></div>` : ""}
+      ${has("debounce") && state.hw_synced !== false ? `<div class="telemetry-pill">⏱️ Debounce: <strong id="fm-deb-pill">${escapeHtml(state.debounce_ms ?? 2)} ms</strong></div>` : ""}
       ` : `<span class="muted">${t("mouse_read_only")}</span>`}
     </div>
 
     ${canWrite ? `<div class="grid-2">
-      ${has("dpi") ? `<!-- DPI Card (4-stage for Compx/ATK, single slider for Logitech) -->
+      ${has("dpi") ? `<!-- DPI Card (multi-stage for Compx/ATK, single slider for Logitech) -->
       <div class="card">
         <div class="card-header">
-          <div class="card-title">${hasSlots ? "4 Kademeli DPI Kontrolü" : "Donanım DPI Kontrolü"}</div>
+          <div class="card-title">${hasSlots ? (dpiSlots.length ? `${dpiSlots.length} Kademeli DPI Kontrolü` : "DPI Kontrolü") : "Donanım DPI Kontrolü"}</div>
           <span class="badge accent">${escapeHtml(dev.brand)}</span>
         </div>
-        ${hasSlots ? `
+        ${hasSlots ? (dpiSlots.length ? `
           <div style="display: flex; flex-direction: column; gap: 8px;">
             ${dpiSlots.map((s) => `
               <div class="sub-box" id="fm-slot-box-${escapeHtml(s.slot)}" style="border-color: ${s.slot === activeSlot ? "var(--accent)" : "var(--border)"};">
@@ -2408,14 +2415,19 @@ function renderFamilyMousePanel(panel, dev, state) {
                     ${s.slot === activeSlot ? "Aktif" : "Aktif Yap"}
                   </button>
                 </div>
-                <input class="fm-slot-sl" data-slot="${escapeHtml(s.slot)}" type="range" min="100" max="12800" step="50" value="${Math.min(12800, s.dpi)}" />
+                <input class="fm-slot-sl" data-slot="${escapeHtml(s.slot)}" type="range" min="100" max="${escapeHtml(maxDpi)}" step="50" value="${Math.min(maxDpi, s.dpi)}" />
               </div>
             `).join("")}
           </div>
         ` : `
+          <div class="sub-box" style="display: flex; flex-direction: column; gap: 10px; align-items: flex-start;">
+            <span class="muted">${window.currentLang === "en" ? "Mouse is asleep or did not reply — move the mouse and refresh to load live DPI stages." : "Fare uyku modunda veya yanıt vermedi — canlı DPI profillerini okumak için fareyi hareket ettirip yenileyin."}</span>
+            <button id="fm-dpi-refresh" class="btn-secondary">↻ ${window.currentLang === "en" ? "Refresh" : "Yenile"}</button>
+          </div>
+        `) : `
           <div class="control-row">
             <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${escapeHtml(state.dpi ?? 800)} DPI</strong></div>
-            <input id="fm-dpi" type="range" min="100" max="12800" step="50" value="${escapeHtml(Math.min(12800, state.dpi ?? 800))}" />
+            <input id="fm-dpi" type="range" min="100" max="${escapeHtml(maxDpi)}" step="50" value="${escapeHtml(Math.min(maxDpi, state.dpi ?? 800))}" />
           </div>
         `}
       </div>` : ""}
@@ -2424,7 +2436,7 @@ function renderFamilyMousePanel(panel, dev, state) {
       <div class="card">
         <div class="card-header">
           <div class="card-title">Polling Rate & Sensör</div>
-          <span id="fm-poll-badge" class="badge accent">${escapeHtml(state.polling_hz ?? 1000)} Hz</span>
+          <span id="fm-poll-badge" class="badge accent">${state.polling_hz != null ? `${escapeHtml(state.polling_hz)} Hz` : "—"}</span>
         </div>
         <div class="control-row">
           <div class="control-label"><span>Polling Rate (Bildirim Hızı)</span></div>
@@ -2508,12 +2520,18 @@ function renderFamilyMousePanel(panel, dev, state) {
     return Boolean(await write(window.pywebview.api.family_mouse_set(dev.id, kind, value)));
   }
 
+  const dpiRefreshBtn = panel.querySelector("#fm-dpi-refresh");
+  if (dpiRefreshBtn) {
+    dpiRefreshBtn.onclick = () => selectDevice(dev.id);
+  }
+
   if (hasSlots) {
     panel.querySelectorAll(".fm-slot-sl").forEach((sl) => {
       sl.oninput = (e) => {
         const s = Number(e.target.dataset.slot);
         document.getElementById(`fm-slot-lbl-${s}`).textContent = `${e.target.value} DPI`;
-        if (s === activeSlot) document.getElementById("fm-dpi-pill").textContent = e.target.value;
+        const pill = document.getElementById("fm-dpi-pill");
+        if (s === activeSlot && pill) pill.textContent = e.target.value;
       };
       sl.onchange = async (e) => {
         const s = Number(e.target.dataset.slot);
@@ -2527,6 +2545,9 @@ function renderFamilyMousePanel(panel, dev, state) {
         const s = Number(btn.dataset.slot);
         if (!await writeMouse("switch_slot", s)) return;
         activeSlot = s;
+        const slEl = panel.querySelector(`.fm-slot-sl[data-slot="${s}"]`);
+        const pill = document.getElementById("fm-dpi-pill");
+        if (slEl && pill) pill.textContent = slEl.value;
         panel.querySelectorAll(".fm-slot-act").forEach((b) => {
           const bs = Number(b.dataset.slot);
           b.classList.toggle("active", bs === s);

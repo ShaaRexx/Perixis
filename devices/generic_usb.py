@@ -127,7 +127,15 @@ class GenericUSBDevice(BaseDevice):
         self.vendor_id = vendor_id
         self.product_id = product_id
         self.protocol = protocol
-        self.audio = AudioManager(name.removeprefix("Logitech ").removesuffix(" Wireless")) if category == "headset" else None
+        self.audio = (
+            AudioManager(
+                name.removeprefix("Logitech ").removesuffix(" Wireless"),
+                vendor_id=vendor_id,
+                product_id=product_id,
+            )
+            if category == "headset"
+            else None
+        )
         self.win_blocker = GLOBAL_WIN_BLOCKER if category == "keyboard" else None
 
     def get_info(self) -> DeviceInfo:

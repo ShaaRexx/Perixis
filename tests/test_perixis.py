@@ -1113,6 +1113,94 @@ for (const f of ["ui/app.js","ui/js/colorways.js","ui/js/macros.js"])
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
+    def test_audio_matches_by_usb_vid_pid_when_windows_name_differs(self):
+        from core import audio_manager as audio
+        actor = audio._AudioSTAActor()
+        self.addCleanup(actor.stop)
+        with patch.object(audio, "_AUDIO_STA", actor), patch.object(audio, "AudioUtilities") as util:
+            enum = util.GetDeviceEnumerator.return_value
+            collection = enum.EnumAudioEndpoints.return_value
+            collection.GetCount.return_value = 2
+            dev0, dev1 = MagicMock(), MagicMock()
+            collection.Item.side_effect = lambda idx: dev0 if idx == 0 else dev1
+            w0 = MagicMock(id="id-realtek", FriendlyName="Hoparlör (Realtek(R) Audio)",
+                           properties={"{B3F8FA53-0004-438E-9003-51A46E139BFC} 2": "{1}.HDAUDIO\\FUNC_01&VEN_10EC"})
+            w1 = MagicMock(id="id-fusion", FriendlyName="Kulaklık İşitme Bölümü (ROG Strix HS)",
+                           properties={"{B3F8FA53-0004-438E-9003-51A46E139BFC} 2": "{1}.USB\\VID_0B05&PID_1859&MI_00\\8&25B248BE"})
+            util.CreateDevice.side_effect = lambda d: w0 if d is dev0 else w1
+            vol = dev1.Activate.return_value.QueryInterface.return_value
+            vol.GetMasterVolumeLevelScalar.return_value = 0.64
+            vol.GetMute.return_value = 0
+
+            manager = audio.AudioManager("Fusion 300", vendor_id=0x0B05, product_id=0x1859)
+            state = manager.get_audio_state()
+            self.assertTrue(state["matched_endpoint"])
+            self.assertEqual(state["endpoint_id"], "id-fusion")
+            self.assertEqual(state["output_volume"], 64)
+
+    def test_compx_vxe_r1_verified_block_read_modify_write(self):
+        from devices.compx_mouse import _encode_dpi_block
+        pair = (0x373B, 0x1085)
+        mouse = CompxMouse(b"", *pair, COMPX_MICE[pair])
+        self.assertTrue(mouse.hw_write_verified)
+        self.assertEqual(mouse.polling_rates, (125, 250, 500, 1000))
+        self.assertIn("dpi", mouse.get_info().capabilities)
+        self.assertIn("dpi_slot", mouse.get_info().capabilities)
+        self.assertNotIn("sleep", mouse.get_info().capabilities)
+
+        # Build realistic 6-stage VXE R1 EEPROM blocks (active stage = index 4 -> 5th slot = 3200 DPI, 500 Hz)
+        blk0 = [0x02, 0x53, 0x06, 0x4F, 0x04, 0x51, 0x00, 0x55, 0x00, 0x55]
+        dpis = [400, 800, 1600, 2400, 3200, 13000]
+        p0 = _encode_dpi_block(dpis[0])[1] + _encode_dpi_block(dpis[1])[1]
+        p1 = _encode_dpi_block(dpis[2])[1] + _encode_dpi_block(dpis[3])[1]
+        p2 = _encode_dpi_block(dpis[4])[1] + _encode_dpi_block(dpis[5])[1]
+        lod = [0x02, 0x53]
+        stab = [0x04, 0x51, 0x01, 0x54, 0x12, 0x43, 0x00, 0x55, 0x01, 0x54]
+        mem = {0x0000: blk0, 0x000C: p0, 0x0014: p1, 0x001C: p2, 0x000A: lod, 0x00A9: stab}
+        writes = []
+
+        def fake_xfer(cmd, addr=0, payload=None, read_len=None):
+            if cmd == 0x04:
+                return [0x08, 0x04, 0x00, 0x00, 0x00, 0x02, 78, 0] + [0] * 9
+            if cmd == 0x08 and addr in mem:
+                data = mem[addr][: (read_len or len(mem[addr]))]
+                return [0x08, 0x08, 0x00, (addr >> 8) & 0xFF, addr & 0xFF, len(data)] + data + [0]
+            if cmd == 0x07:
+                writes.append((addr, list(payload or [])))
+                mem[addr] = list(payload or [])
+                return [0x08, 0x07, 0x00, (addr >> 8) & 0xFF, addr & 0xFF, len(payload or [])] + [0] * 11
+            return None
+
+        with patch.object(mouse, "_compx_xfer", side_effect=fake_xfer):
+            st = mouse.get_state()
+            self.assertTrue(st["hw_synced"])
+            self.assertEqual(len(st["dpi_slots"]), 6)
+            self.assertEqual([s["dpi"] for s in st["dpi_slots"]], dpis)
+            self.assertEqual(st["active_dpi_slot"], 4)
+            self.assertEqual(st["dpi"], 3200)
+            self.assertEqual(st["polling_hz"], 500)
+            self.assertEqual(st["lod_mm"], 2)
+            self.assertEqual(st["debounce_ms"], 4)
+            self.assertTrue(st["motion_sync"])
+            self.assertTrue(st["ripple"])
+
+            # Switch to 6th stage (index 5 = 13000 DPI) via 10-byte RMW at 0x0000
+            self.assertTrue(mouse.switch_dpi_slot(5)["ok"])
+            self.assertEqual(writes[-1][0], 0x0000)
+            self.assertEqual(writes[-1][1][4], 5)
+            self.assertEqual(writes[-1][1][0], 0x02)  # polling rate preserved!
+
+            # Edit slot 5 (index 5) to 16000 DPI via 8-byte pair RMW at 0x001C
+            self.assertTrue(mouse.set_dpi_slot(5, 16000)["ok"])
+            self.assertEqual(writes[-1][0], 0x001C)
+            self.assertEqual(len(writes[-1][1]), 8)
+            self.assertEqual(writes[-1][1][:4], _encode_dpi_block(3200)[1])  # sibling slot 4 preserved!
+
+            # Reject unsupported 8K polling on 1K dongle and never write sleep to 0x00B5
+            self.assertFalse(mouse.set_polling_rate(8000)["ok"])
+            self.assertFalse(mouse.set_sleep_timer(300)["ok"])
+            self.assertFalse(any(a == 0x00B5 for a, _ in writes))
+
 
 if __name__ == "__main__":
     unittest.main()
