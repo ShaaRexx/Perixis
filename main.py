@@ -985,15 +985,19 @@ def main() -> None:
             )
             for p in config.get_profiles()
         ]
-        # Left-click triggers default=True (Hızlı Pencere); Right-click shows full menu including Perixis'i Aç
-        menu = pystray.Menu(
+        # Left-click triggers default=True (Hızlı Pencere); Right-click shows clean dynamic menu
+        menu_items = [
             pystray.MenuItem("Hızlı Pencere", toggle_flyout, default=True),
             pystray.MenuItem("Perixis'i Aç", show_window),
             pystray.MenuItem("Profiller", pystray.Menu(*profile_items)),
-            pystray.MenuItem("G733 Ayarlarını Yeniden Uygula", reapply_from_tray),
+        ]
+        if manager.get("logitech-g733") is not None:
+            menu_items.append(pystray.MenuItem("G733 Ayarlarını Yeniden Uygula", reapply_from_tray))
+        menu_items.extend([
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Çıkış", quit_app),
-        )
+        ])
+        menu = pystray.Menu(*menu_items)
         icon = GuidTrayIcon("Perixis", _create_tray_icon_image(), "Perixis", menu, guid_key="Perixis-Main")
         tray_icon_holder["icon"] = icon
         icon.run()

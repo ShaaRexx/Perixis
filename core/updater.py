@@ -61,8 +61,33 @@ def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
         zf.extractall(dest_resolved)
 
 
+def _check_via_redirect_fallback(repo: str) -> dict[str, Any]:
+    """Rate-limit-free fallback: follow https://github.com/{repo}/releases/latest redirect to get latest tag."""
+    latest_url = f"https://github.com/{repo}/releases/latest"
+    req = urllib.request.Request(latest_url, headers={"User-Agent": f"Perixis/{APP_VERSION}"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        final_url = resp.geturl()
+    m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not m:
+        raise ValueError("Son sürüm etiketi okunamadı")
+    tag = m.group(1).strip()
+    latest_ver = tag.lstrip("vV")
+    is_newer = _parse_ver(latest_ver) > _parse_ver(APP_VERSION)
+    zip_url = f"https://github.com/{repo}/releases/download/{tag}/Perixis-Windows.zip"
+    return {
+        "ok": True,
+        "update_available": is_newer,
+        "current_version": APP_VERSION,
+        "latest_version": latest_ver or tag,
+        "release_name": tag,
+        "notes": "",
+        "download_url": zip_url,
+        "html_url": final_url,
+    }
+
+
 def check_for_updates(github_repo: str) -> dict[str, Any]:
-    """Check https://api.github.com/repos/{owner}/{repo}/releases/latest for a newer version."""
+    """Check GitHub Releases for a newer version (REST API with rate-limit-free redirect fallback)."""
     repo = (github_repo or "").strip().strip("/")
     if repo.startswith("https://github.com/"):
         repo = repo.replace("https://github.com/", "").strip("/")
@@ -108,13 +133,17 @@ def check_for_updates(github_repo: str) -> dict[str, Any]:
             "download_url": zip_url,
             "html_url": data.get("html_url", f"https://github.com/{repo}/releases"),
         }
-    except Exception as exc:
-        return {
-            "ok": False,
-            "update_available": False,
-            "current_version": APP_VERSION,
-            "error": f"GitHub kontrol hatası: {exc}",
-        }
+    except Exception:
+        # Fallback to zero-rate-limit GitHub web redirect if API hits 403 rate limit or transient error
+        try:
+            return _check_via_redirect_fallback(repo)
+        except Exception as exc2:
+            return {
+                "ok": False,
+                "update_available": False,
+                "current_version": APP_VERSION,
+                "error": f"GitHub kontrol hatası: {exc2}",
+            }
 
 
 def download_and_launch_updater(download_url: str) -> dict[str, Any]:

@@ -2362,7 +2362,7 @@ async function openSettingsView() {
           ${renderToggle("chk-osd", Boolean(appCfg.osd_notifications))}
         </div>
 
-        <button id="btn-reapply-now" class="btn-secondary" style="margin-top: 4px;">Kayıtlı G733 Ayarlarını Şimdi Uygula</button>
+        ${devices.some((d) => d.id === "logitech-g733") ? `<button id="btn-reapply-now" class="btn-secondary" style="margin-top: 4px;">Kayıtlı G733 Ayarlarını Şimdi Uygula</button>` : ""}
       </div>
 
       <div class="card">
@@ -2537,10 +2537,13 @@ async function openSettingsView() {
     };
   });
 
-  document.getElementById("btn-reapply-now").onclick = async () => {
-    const res = await window.pywebview.api.g733_reapply_saved();
-    showToast(res.ok ? "Kayıtlı G733 ayarları uygulandı" : (res.error || "Uygulanamadı"));
-  };
+  const btnReapply = document.getElementById("btn-reapply-now");
+  if (btnReapply) {
+    btnReapply.onclick = async () => {
+      const res = await window.pywebview.api.g733_reapply_saved();
+      showToast(res.ok ? "Kayıtlı G733 ayarları uygulandı" : (res.error || "Uygulanamadı"));
+    };
+  }
 
   panel.querySelectorAll(".low-bat-btn").forEach((btn) => {
     btn.onclick = async () => {
@@ -2596,7 +2599,9 @@ function showSidebarUpdateButton(res) {
   };
 }
 
+let _lastUpdateCheckTs = 0;
 async function checkStartupUpdateBadge() {
+  _lastUpdateCheckTs = Date.now();
   try {
     const res = await window.pywebview.api.check_app_update(null);
     if (res && res.ok && res.update_available) {
@@ -2609,5 +2614,13 @@ window.addEventListener("pywebviewready", async () => {
   await initThemeFromConfig();
   await loadDevices();
   startBatteryAutoRefresh();
-  setTimeout(checkStartupUpdateBadge, 3000);
+  setTimeout(checkStartupUpdateBadge, 2000);
+  // Periodically check every 5 minutes so running apps see newly published updates automatically
+  setInterval(checkStartupUpdateBadge, 5 * 60 * 1000);
+});
+
+window.addEventListener("focus", () => {
+  if (Date.now() - _lastUpdateCheckTs > 60 * 1000) {
+    checkStartupUpdateBadge();
+  }
 });

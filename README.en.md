@@ -12,9 +12,9 @@ Tired of running separate bloated vendor drivers for every single peripheral on 
 
 <br/>
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v1.9.2-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows_(Setup)-v2.0.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
 
-<sub>Download the ZIP → Extract → Run <strong>Perixis.exe</strong>. No installer bloat, no background telemetry.</sub>
+<sub>Run <strong>Perixis-Setup.exe</strong> to install cleanly (no admin required, automatic updates built-in). · <a href="https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip">Download Portable ZIP</a></sub>
 
 </div>
 

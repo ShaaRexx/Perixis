@@ -28,28 +28,38 @@ jobs:
       - name: Run automated tests before building
         run: python -m unittest discover -s tests -v
 
-      - name: Build Perixis.exe & Perixis-Windows.zip
+      - name: Build Perixis.exe, Perixis-Setup.exe & Perixis-Windows.zip
         shell: pwsh
         run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
           python -c "from PIL import Image; img=Image.open('ui/assets/perixis_logo.png').convert('RGBA'); img.save('ui/assets/perixis.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
           python -m PyInstaller --noconfirm --clean --onedir --windowed --name Perixis --icon "ui/assets/perixis.ico" --add-data "ui;ui" --add-data "devices/catalog.json;devices" --collect-all webview --collect-all clr_loader --collect-all pythonnet --collect-binaries hid --collect-all pycaw --collect-all comtypes --hidden-import pystray._win32 --hidden-import comtypes.stream main.py
           Set-Content -Path "dist\Perixis\Perixis.exe.config" -Value '<?xml version="1.0" encoding="utf-8"?><configuration><runtime><loadFromRemoteSources enabled="true" /></runtime></configuration>' -Encoding UTF8
           Compress-Archive -Path "dist\Perixis\*" -DestinationPath "dist\Perixis-Windows.zip" -Force
-          $hash = (Get-FileHash "dist\Perixis-Windows.zip" -Algorithm SHA256).Hash
-          "SHA256=$hash" >> $env:GITHUB_ENV
+
+          # Build Perixis-Setup.exe with Inno Setup (pre-installed on windows-latest)
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y; $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DMyAppVersion=$ver" installer.iss
+
+          $setupHash = (Get-FileHash "dist\Perixis-Setup.exe" -Algorithm SHA256).Hash
+          $zipHash = (Get-FileHash "dist\Perixis-Windows.zip" -Algorithm SHA256).Hash
+          "SETUP_SHA256=$setupHash" >> $env:GITHUB_ENV
+          "ZIP_SHA256=$zipHash" >> $env:GITHUB_ENV
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Perixis-Windows.zip
+          files: |
+            dist/Perixis-Setup.exe
+            dist/Perixis-Windows.zip
           body: |
-            ### Nasıl Kullanılır? / How to Use
-            1. Aşağıdaki **Perixis-Windows.zip** dosyasını indir / Download **Perixis-Windows.zip** below.
-            2. Bir klasöre çıkar ve **Perixis.exe**'yi çalıştır / Extract and run **Perixis.exe**.
+            ### Kurulum / Installation
+            - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).
+            - **Taşınabilir (ZIP):** **Perixis-Windows.zip** dosyasını çıkarıp `Perixis.exe`'yi çalıştır.
 
-            **SHA-256 Doğrulama Kodu / Checksum:**
-            ```
-            ${{ env.SHA256 }}
-            ```
+            **SHA-256 Doğrulama Kodları / Checksums:**
+            - `Perixis-Setup.exe`: `${{ env.SETUP_SHA256 }}`
+            - `Perixis-Windows.zip`: `${{ env.ZIP_SHA256 }}`
 
             > İlk açılışta Windows SmartScreen uyarısı çıkarsa **Ek bilgi → Yine de çalıştır** diyebilirsin.

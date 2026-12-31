@@ -12,9 +12,9 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 
 <br/>
 
-[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir-v1.9.2-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)
+[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir_(Setup)-v2.0.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
 
-<sub>Tek tıkla ZIP'i indir → Klasöre çıkar → <strong>Perixis.exe</strong>'yi çalıştır. Kurulum sihirbazı yok, arka planda ekstra servis bırakmaz.</sub>
+<sub>Tek tıkla <strong>Perixis-Setup.exe</strong>'yi indirip kur — masaüstü kısayolu otomatik oluşur, sonraki güncellemeler uygulama içinden tek tıkla yapılır. · <a href="https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip">Taşınabilir ZIP İndir</a></sub>
 
 </div>
 
@@ -89,9 +89,8 @@ Kullandığın bir kulaklık, mouse, klavye veya gamepad'in Perixis'e eklenmesin
 
 ## İndirme ve Kurulum
 
-1. Yukarıdaki yeşil **[Windows için İndir](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip)** butonuna tıkla (veya sağ taraftaki **Releases** kısmından en son sürümü indir).
-2. İnen `Perixis-Windows.zip` dosyasını istediğin bir klasöre çıkar.
-3. `Perixis.exe` dosyasına çift tıkla — hepsi bu kadar.
+1. Yukarıdaki yeşil **[Windows için İndir (Setup)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)** butonuna tıkla.
+2. `Perixis-Setup.exe`'yi çalıştır — hepsi bu kadar! *(Taşınabilir sürüm istersen [Perixis-Windows.zip](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip) de mevcut.)*
 
 > **Windows SmartScreen uyarısı hakkında:** Proje bağımsız ve açık kaynaklı olduğu için ücretli Microsoft kod imzalama sertifikası bulunmuyor. İlk açılışta Windows *"Bilgisayarınızı korudu"* penceresi çıkarırsa **Ek bilgi → Yine de çalıştır** diyerek devam edebilirsin. Tüm kaynak kod burada açıkça incelenebilir.
 
