@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "devices": [
     {
       "id": "logitech-g733",
@@ -117,6 +117,60 @@
       "vid": "0x373B",
       "pids": ["0x3554"],
       "protocol": "madlions_he_kb"
+    },
+    {
+      "id": "fantech-atom-he68",
+      "name": "Fantech Atom HE68 Pro",
+      "brand": "Fantech",
+      "category": "keyboard",
+      "vid": "0x0C45",
+      "pids": ["0x80CB", "0xFEFE"],
+      "protocol": "fantech_he_kb"
+    },
+    {
+      "id": "wooting-he",
+      "name": "Wooting 60HE / 80HE / Two HE",
+      "brand": "Wooting",
+      "category": "keyboard",
+      "vid": "0x31E3",
+      "pids": ["0x1310", "0x1312", "0x1320", "0x1330", "0x1340"],
+      "protocol": "wooting_he_kb"
+    },
+    {
+      "id": "asus-rog-azoth",
+      "name": "ASUS ROG Azoth Wireless",
+      "brand": "ASUS ROG",
+      "category": "keyboard",
+      "vid": "0x0B05",
+      "pids": ["0x1A83", "0x1A85"],
+      "protocol": "asus_rog_kb"
+    },
+    {
+      "id": "asus-rog-falchion",
+      "name": "ASUS ROG Falchion / RX Low Profile",
+      "brand": "ASUS ROG",
+      "category": "keyboard",
+      "vid": "0x0B05",
+      "pids": ["0x193C", "0x193E", "0x1B07", "0x1B09"],
+      "protocol": "asus_rog_kb"
+    },
+    {
+      "id": "asus-rog-scope2-96",
+      "name": "ASUS ROG Strix Scope II 96 Wireless",
+      "brand": "ASUS ROG",
+      "category": "keyboard",
+      "vid": "0x0B05",
+      "pids": ["0x1AB8", "0x1ABA"],
+      "protocol": "asus_rog_kb"
+    },
+    {
+      "id": "asus-tuf-k3",
+      "name": "ASUS TUF Gaming K3 / K1",
+      "brand": "ASUS TUF",
+      "category": "keyboard",
+      "vid": "0x0B05",
+      "pids": ["0x194B", "0x1945"],
+      "protocol": "asus_tuf_kb"
     },
     {
       "id": "havit-fuxi-h3",

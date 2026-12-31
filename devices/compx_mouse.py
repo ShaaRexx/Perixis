@@ -46,6 +46,26 @@ COMPX_MICE: dict[tuple[int, int], dict[str, str]] = {
     (0x1915, 0xAE11): {"id": "ninjutso-sora-v2", "name": "Ninjutso Sora V2", "brand": "Ninjutso"},
     (0x1915, 0xAE16): {"id": "ninjutso-sora-v2-b", "name": "Ninjutso Sora V2", "brand": "Ninjutso"},
     (0x1915, 0xAE1C): {"id": "ninjutso-sora-v2-c", "name": "Ninjutso Sora V2 (8K)", "brand": "Ninjutso"},
+    # --- WLmouse (Wraith Esports) ---
+    (0x36A7, 0xA887): {"id": "wlmouse-beastx-8k", "name": "WLmouse Beast X / Mini (8K)", "brand": "WLmouse"},
+    (0x36A7, 0xA882): {"id": "wlmouse-beastx-max", "name": "WLmouse Beast X Max", "brand": "WLmouse"},
+    # --- Pulsar (Wraith Esports) ---
+    (0x3710, 0x1401): {"id": "pulsar-xlite", "name": "Pulsar Xlite V3 / V4", "brand": "Pulsar"},
+    (0x3710, 0x1402): {"id": "pulsar-x2", "name": "Pulsar X2 / X2V2", "brand": "Pulsar"},
+    (0x3710, 0x1403): {"id": "pulsar-x2h", "name": "Pulsar X2H", "brand": "Pulsar"},
+    (0x3710, 0x1404): {"id": "pulsar-x2a", "name": "Pulsar X2A", "brand": "Pulsar"},
+    (0x3710, 0x3401): {"id": "pulsar-xlite-v4", "name": "Pulsar Xlite V4 (8K)", "brand": "Pulsar"},
+    (0x3710, 0x3406): {"id": "pulsar-x2-v3", "name": "Pulsar X2 V3 / eS", "brand": "Pulsar"},
+    (0x3710, 0x3409): {"id": "pulsar-x3", "name": "Pulsar X3", "brand": "Pulsar"},
+    (0x3710, 0x5403): {"id": "pulsar-8k-dongle", "name": "Pulsar 8K Wireless Mouse", "brand": "Pulsar"},
+    (0x25A7, 0xFA7B): {"id": "pulsar-x2-v1", "name": "Pulsar X2 Wireless", "brand": "Pulsar"},
+    (0x25A7, 0xFA7C): {"id": "pulsar-x2-v1-d", "name": "Pulsar X2 Wireless", "brand": "Pulsar"},
+    # --- Zaopin / MCHOSE (Wraith Esports) ---
+    (0x3554, 0xF526): {"id": "zaopin-z2", "name": "Zaopin Z2 Wireless", "brand": "Zaopin"},
+    (0x3554, 0xF527): {"id": "zaopin-z2-8k", "name": "Zaopin Z2 / ZPW (4K/8K)", "brand": "Zaopin"},
+    (0x3837, 0x1014): {"id": "mchose-a5-v3", "name": "MCHOSE A5 / A7 Wireless", "brand": "MCHOSE"},
+    (0x3837, 0x1016): {"id": "mchose-v7", "name": "MCHOSE V7 / L7 Wireless", "brand": "MCHOSE"},
+    (0x3837, 0x1018): {"id": "mchose-g3", "name": "MCHOSE G3 / K7 Wireless", "brand": "MCHOSE"},
     # --- Attack Shark / Darmoshark / Lamzu / Wraith W1 SE ---
     (0x3554, 0xF58F): {"id": "attack-shark-x3", "name": "Attack Shark X3", "brand": "Attack Shark"},
     (0x1D57, 0xFA60): {"id": "attack-shark-x3-b", "name": "Attack Shark X3", "brand": "Attack Shark"},
@@ -288,6 +308,10 @@ class CompxMouse(BaseDevice):
         WILDCARD_MOUSE_VIDS = {
             0x373B: "ATK / VXE",
             0x3554: "Compx / Wraith",
+            0x36A7: "WLmouse",
+            0x3710: "Pulsar",
+            0x3837: "MCHOSE",
+            0x3367: "Endgame Gear",
         }
 
         for key, ifaces in by_pair.items():
@@ -314,9 +338,25 @@ class CompxMouse(BaseDevice):
 
             if vid in WILDCARD_MOUSE_VIDS:
                 has_mouse_usage = any(x["usage_page"] == 0x0001 and x["usage"] == 0x0002 for x in ifaces)
+                has_keyboard_usage = any(x["usage_page"] == 0x0001 and x["usage"] == 0x0006 for x in ifaces)
+                raw_name = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
+                raw_mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
+                combined_low = f"{raw_mfr} {raw_name}".lower()
+
+                # Never misclassify ATK/Compx headsets or keyboards (which share VID 0x373B / 0x3554
+                # and often expose a secondary virtual pointer HID interface for macros/media) as a mouse!
+                NON_MOUSE_KWS = (
+                    "headset", "headphone", "audio", "neptune", "mercury", "siren",
+                    "mic", "earphone", "keyboard", "kb", "mad6", "mad68", "mad60",
+                    "atk68", "atk75", "rs7", "edge60", "w75", "gamepad", "controller",
+                )
+                MOUSE_HINT_KWS = ("mouse", "dongle", "receiver", "wireless", "8k", "4k", "pro", "ultra", "max", "mini", "air", "se")
+                if any(kw in combined_low for kw in NON_MOUSE_KWS):
+                    continue
+                if has_keyboard_usage and not any(kw in combined_low for kw in MOUSE_HINT_KWS):
+                    continue
+
                 if has_mouse_usage:
-                    raw_name = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
-                    raw_mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
                     clean_name = raw_name.strip() or f"{WILDCARD_MOUSE_VIDS[vid]} Mouse ({pid:04X})"
                     brand = raw_mfr.strip() or WILDCARD_MOUSE_VIDS[vid]
                     low = clean_name.lower()

@@ -26,12 +26,26 @@ GAMEPAD_MODELS: dict[tuple[int, int], dict[str, str]] = {
     (0x045E, 0x0B13): {"id": "xbox-series-bt", "name": "Xbox Wireless Controller (BT)", "brand": "Microsoft", "kind": "xinput"},
     (0x045E, 0x02EA): {"id": "xbox-one", "name": "Xbox One Controller", "brand": "Microsoft", "kind": "xinput"},
     (0x045E, 0x028E): {"id": "xbox-360", "name": "Xbox 360 / XInput Gamepad", "brand": "Microsoft", "kind": "xinput"},
+    # --- Wraith Esports & Turkey-Popular Gamepads ---
+    (0x413D, 0x2104): {"id": "bbw-rainbow2", "name": "BigBig Won Blitz 2 / Rainbow 2 Pro", "brand": "BigBig Won", "kind": "xinput"},
+    (0x413D, 0x2106): {"id": "bbw-dongle", "name": "BigBig Won Wireless Gamepad", "brand": "BigBig Won", "kind": "xinput"},
+    (0x4131, 0x3519): {"id": "bbw-gale", "name": "BigBig Won Gale Hall", "brand": "BigBig Won", "kind": "xinput"},
+    (0xE2B7, 0x122C): {"id": "bbw-storm", "name": "BigBig Won Mojhon Storm", "brand": "BigBig Won", "kind": "xinput"},
+    (0x20BC, 0x5001): {"id": "fantech-shooter3", "name": "Fantech Shooter III (WGP13S)", "brand": "Fantech", "kind": "xinput"},
+    (0x0F0D, 0x0162): {"id": "fantech-eos", "name": "Fantech EOS Pro / Switch Pad", "brand": "Fantech", "kind": "xinput"},
+    (0x057E, 0x2009): {"id": "switch-pro-gulikit", "name": "Nintendo Switch Pro / GuliKit Controller", "brand": "Nintendo / GuliKit", "kind": "xinput"},
+    (0x0079, 0x181C): {"id": "easysmx-pusat", "name": "EasySMX / Monster Pusat Gamepad", "brand": "EasySMX / Pusat", "kind": "xinput"},
+    (0x2F24, 0x0091): {"id": "pusat-clutch", "name": "Monster Pusat Clutch Gamepad", "brand": "Monster Pusat", "kind": "xinput"},
 }
 
 GAMEPAD_BRAND_VIDS: dict[int, tuple[str, str]] = {
     0x37D7: ("Flydigi", "flydigi"),
     0x2DC8: ("8BitDo", "8bitdo"),
     0x3537: ("GameSir", "gamesir"),
+    0x413D: ("BigBig Won", "bigbigwon"),
+    0x4131: ("BigBig Won", "bigbigwon"),
+    0x20BC: ("Fantech", "fantech"),
+    0x0079: ("EasySMX / Monster Pusat", "xinput"),
 }
 
 # Win32 XInput structures

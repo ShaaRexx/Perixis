@@ -74,6 +74,7 @@ from core.updater import (
     download_and_launch_updater,
     update_session,
 )
+from devices.asus_mouse import AsusRogMouse
 from devices.compx_mouse import CompxMouse
 from devices.gamepad_family import UniversalGamepad
 from devices.generic_keyboard import GamepowerKeyboard
@@ -171,7 +172,7 @@ class GearHubAPI:
                         "percent": st.get("battery_percent"),
                         "charging": bool(st.get("charging")),
                     }
-                elif isinstance(dev, (UniversalHeadset, LogitechGMouse, CompxMouse, UniversalGamepad)):
+                elif isinstance(dev, (UniversalHeadset, LogitechGMouse, CompxMouse, AsusRogMouse, UniversalGamepad)):
                     st = dev.get_state()
                     if isinstance(st.get("battery"), dict):
                         result[dev_id] = st["battery"]
@@ -234,7 +235,7 @@ class GearHubAPI:
                         {"label": "Ses", "value": f"{aud.get('output_volume', 0)}%"},
                         {"label": "Sidetone", "value": f"{st.get('sidetone', 0)}%"},
                     ]
-                elif isinstance(dev, (LogitechGMouse, CompxMouse)):
+                elif isinstance(dev, (LogitechGMouse, CompxMouse, AsusRogMouse)):
                     st = dev.get_state()
                     item["battery"] = st.get("battery", item["battery"])
                     hz = st.get("polling_hz", 1000)
@@ -781,27 +782,28 @@ class GearHubAPI:
 
     def family_mouse_set(self, device_id: str, kind: str, value: Any) -> dict[str, Any]:
         dev = self.manager.get(device_id)
-        if not isinstance(dev, (LogitechGMouse, CompxMouse)):
+        if not isinstance(dev, (LogitechGMouse, CompxMouse, AsusRogMouse)):
             return {"ok": False}
+        adv = isinstance(dev, (CompxMouse, AsusRogMouse))
         if kind == "dpi":
             return dev.set_dpi(int(value))
-        if kind == "dpi_slot" and isinstance(dev, CompxMouse) and isinstance(value, dict):
+        if kind == "dpi_slot" and adv and isinstance(value, dict):
             return dev.set_dpi_slot(int(value["slot"]), int(value["dpi"]))
-        if kind == "switch_slot" and isinstance(dev, CompxMouse):
+        if kind == "switch_slot" and adv:
             return dev.switch_dpi_slot(int(value))
         if kind == "polling":
             return dev.set_polling_rate(int(value))
-        if kind == "lod" and isinstance(dev, CompxMouse):
+        if kind == "lod" and adv:
             return dev.set_lod(float(value))
-        if kind == "debounce" and isinstance(dev, CompxMouse):
+        if kind == "debounce" and adv:
             return dev.set_debounce(int(value))
-        if kind == "motion_sync" and isinstance(dev, CompxMouse):
+        if kind == "motion_sync" and adv:
             return dev.set_motion_sync(bool(value))
-        if kind == "ripple" and isinstance(dev, CompxMouse):
+        if kind == "ripple" and adv:
             return dev.set_ripple(bool(value))
-        if kind == "angle_snap" and isinstance(dev, CompxMouse):
+        if kind == "angle_snap" and adv:
             return dev.set_angle_snap(bool(value))
-        if kind == "sleep" and isinstance(dev, CompxMouse):
+        if kind == "sleep" and adv:
             return dev.set_sleep_timer(int(value))
         if kind == "speed":
             return dev.set_pointer_speed(int(value))

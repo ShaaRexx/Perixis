@@ -19,6 +19,7 @@ from core.updater import (
     _safe_extract_zip,
     is_setup_installation,
 )
+from devices.asus_mouse import ASUS_INTERNAL_EXCLUDED_PIDS, ASUS_MICE
 from devices.compx_mouse import COMPX_MICE
 from devices.gamepad_family import GAMEPAD_BRAND_VIDS, GAMEPAD_MODELS
 from devices.headset_family import HEADSET_MODELS
@@ -109,13 +110,17 @@ class TestPerixisCore(unittest.TestCase):
         self.assertGreaterEqual(len(cat["devices"]), 5)
 
     def test_device_registries_populated(self):
-        self.assertGreaterEqual(len(HEADSET_MODELS), 15)
+        self.assertGreaterEqual(len(HEADSET_MODELS), 30)
         self.assertGreaterEqual(len(LOGITECH_MICE), 5)
-        self.assertGreaterEqual(len(COMPX_MICE), 10)
-        self.assertGreaterEqual(len(GAMEPAD_MODELS), 5)
+        self.assertGreaterEqual(len(COMPX_MICE), 30)
+        self.assertGreaterEqual(len(ASUS_MICE), 20)
+        self.assertIn(0x19B6, ASUS_INTERNAL_EXCLUDED_PIDS)
+        self.assertGreaterEqual(len(GAMEPAD_MODELS), 14)
         self.assertIn(0x37D7, GAMEPAD_BRAND_VIDS)  # Flydigi
         self.assertIn(0x2DC8, GAMEPAD_BRAND_VIDS)  # 8BitDo
         self.assertIn(0x3537, GAMEPAD_BRAND_VIDS)  # GameSir
+        self.assertIn(0x413D, GAMEPAD_BRAND_VIDS)  # BigBig Won
+        self.assertIn(0x20BC, GAMEPAD_BRAND_VIDS)  # Fantech
 
     def test_macro_vk_map_basics(self):
         for key in ("CTRL", "SHIFT", "ALT", "SPACE", "ENTER", "C", "V", "F1", "F12"):

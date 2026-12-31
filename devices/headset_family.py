@@ -1,7 +1,10 @@
-"""Universal wireless gaming headset adapter (SteelSeries, HyperX, Corsair, Razer).
+"""Universal wireless gaming headset adapter:
+SteelSeries, HyperX, Corsair, Razer, Wraith Esports (ATK Neptune N9 / N9 V2,
+ATK Mercury M1, MCHOSE V9/S9, VXE Siren V1, Wraith EVA), and ASUS ROG / TUF.
 
-Implements open-source HID battery & sidetone protocols (derived from HeadsetControl)
-alongside Windows CoreAudio speaker/microphone volume & mute.
+Implements open-source HID battery & sidetone protocols (derived from HeadsetControl,
+Wireless-Device-Battery-Monitor / open-battery, and G-Helper) alongside Windows
+CoreAudio speaker/microphone volume & mute.
 """
 from __future__ import annotations
 
@@ -44,11 +47,57 @@ HEADSET_MODELS: dict[tuple[int, int], dict[str, Any]] = {
     (0x1532, 0x0555): {"id": "rz-blackshark-v2p-23", "name": "Razer BlackShark V2 Pro (2023)", "brand": "Razer", "family": "razer_headset"},
     (0x1532, 0x0532): {"id": "rz-barracuda-x", "name": "Razer Barracuda X", "brand": "Razer", "family": "razer_headset"},
     (0x1532, 0x054A): {"id": "rz-barracuda-x-22", "name": "Razer Barracuda X (2022)", "brand": "Razer", "family": "razer_headset"},
+    # --- Wraith Esports Wireless Headsets (ATK, MCHOSE, VXE) ---
+    (0x291D, 0x385D): {"id": "mchose-v9-pro", "name": "MCHOSE V9 / V9 Pro Wireless", "brand": "MCHOSE", "family": "blk_5565"},
+    (0x3837, 0x600A): {"id": "mchose-v9-turbo", "name": "MCHOSE V9 Turbo+ Wireless", "brand": "MCHOSE", "family": "blk_5565"},
+    (0x3837, 0x6011): {"id": "mchose-v9-pro2", "name": "MCHOSE V9 Pro 2 Wireless", "brand": "MCHOSE", "family": "blk_5565"},
+    (0x10D6, 0x0016): {"id": "vxe-siren-v1", "name": "VXE Siren V1 Wireless", "brand": "VXE", "family": "blk_5565"},
+    # --- ASUS ROG & TUF Gaming Headsets (VID 0x0B05) ---
+    (0x0B05, 0x191F): {"id": "asus-strix-go-24", "name": "ASUS ROG Strix Go 2.4", "brand": "ASUS ROG", "family": "asus_headset"},
+    (0x0B05, 0x1A2A): {"id": "asus-delta-s-w", "name": "ASUS ROG Delta S Wireless", "brand": "ASUS ROG", "family": "asus_headset"},
+    (0x0B05, 0x1B14): {"id": "asus-delta-2", "name": "ASUS ROG Delta II Wireless", "brand": "ASUS ROG", "family": "asus_headset"},
+    (0x0B05, 0x1B26): {"id": "asus-rog-pelta", "name": "ASUS ROG Pelta Wireless", "brand": "ASUS ROG", "family": "asus_headset"},
+    (0x0B05, 0x19FB): {"id": "asus-fusion-2", "name": "ASUS ROG Fusion II 500", "brand": "ASUS ROG", "family": "asus_headset"},
+    (0x0B05, 0x18F7): {"id": "asus-theta-71", "name": "ASUS ROG Theta 7.1", "brand": "ASUS ROG", "family": "asus_headset"},
+    (0x0B05, 0x1A4C): {"id": "asus-cetra-tws", "name": "ASUS ROG Cetra True Wireless", "brand": "ASUS ROG", "family": "asus_headset"},
+    (0x0B05, 0x19B1): {"id": "asus-tuf-h1-w", "name": "ASUS TUF Gaming H1 Wireless", "brand": "ASUS TUF", "family": "asus_headset"},
+    (0x0B05, 0x1953): {"id": "asus-tuf-h3-w", "name": "ASUS TUF Gaming H3 Wireless", "brand": "ASUS TUF", "family": "asus_headset"},
 }
+
+# Wildcard headset detection keywords for Wraith / ATK / MCHOSE / VXE / ASUS ROG/TUF wireless headsets
+_WRAITH_HEADSET_KWS = (
+    "neptune",
+    "atk n9",
+    "n9 pro",
+    "n9 ultra",
+    "n9 v2",
+    "atk mercury",
+    "mercury m1",
+    "mercury i",
+    "mchose v9",
+    "mchose s9",
+    "vxe v1",
+    "siren v1",
+    "wraith eva",
+    "wraith sense",
+)
+
+_ASUS_HEADSET_KWS = (
+    "rog delta",
+    "rog strix go",
+    "rog pelta",
+    "rog fusion",
+    "rog theta",
+    "rog cetra",
+    "tuf gaming h1",
+    "tuf gaming h3",
+    "tuf h1",
+    "tuf h3",
+)
 
 
 class UniversalHeadset(BaseDevice):
-    """Multi-brand wireless gaming headset controller (SteelSeries, HyperX, Corsair, Razer)."""
+    """Multi-brand wireless gaming headset controller."""
 
     def __init__(
         self,
@@ -67,7 +116,7 @@ class UniversalHeadset(BaseDevice):
         self._last_sidetone = 0
         self._last_inactive_min = 15
         self._last_mic_led = 2
-        self.audio = AudioManager(meta["brand"])
+        self.audio = AudioManager(meta.get("audio_hint") or meta["brand"])
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -101,34 +150,71 @@ class UniversalHeadset(BaseDevice):
                 self._dev = None
                 return None
 
+    def _feature_xfer(self, packet: list[int], read_len: int = 64) -> list[int] | None:
+        with self._lock:
+            try:
+                dev = self._ensure_open()
+                dev.send_feature_report(packet)
+                resp = dev.get_feature_report(packet[0], read_len)
+                return list(resp) if resp else None
+            except Exception:
+                self._dev = None
+                return None
+
     def get_battery(self) -> dict[str, Any]:
         """Query headset battery % using family-specific HID report."""
         if self.family == "steelseries_nova":
-            # Nova 7 / 7+ / 5: [0x00, 0xB0] -> resp[2]=level(0..4), resp[3]=charging(1)
             resp = self._xfer(([0x00, 0xB0] + [0] * 63)[:65])
             if resp and len(resp) >= 4 and resp[1] > 0:
                 pct = max(0, min(100, resp[2] * 25))
                 return {"available": True, "percent": pct, "charging": resp[3] == 1}
         elif self.family == "steelseries_arctis":
-            # Arctis 1/7/9: [0x06, 0x18] -> resp[2]=percent(0..100)
             resp = self._xfer(([0x06, 0x18] + [0] * 30)[:32])
             if resp and len(resp) >= 3 and 0 < resp[2] <= 100:
                 return {"available": True, "percent": resp[2], "charging": False}
         elif self.family == "corsair_void":
-            # Corsair Void/HS70/HS80: [0xC9, 0x64] -> resp[2]=level, bit 7=charging
             resp = self._xfer(([0xC9, 0x64] + [0] * 62)[:64])
             if resp and len(resp) >= 5 and resp[0] == 0x64:
                 charging = bool(resp[2] & 0x80)
                 pct = min(100, resp[2] & 0x7F)
                 return {"available": pct > 0 or charging, "percent": pct, "charging": charging}
         elif self.family in ("hyperx_flight", "hyperx_alpha"):
-            # HyperX Cloud Flight / Alpha Wireless battery query
             cmd = [0x21, 0xFF, 0x05] if self.family == "hyperx_flight" else [0x21, 0xBB, 0x0B]
             resp = self._xfer((cmd + [0] * 61)[:64])
             if resp and len(resp) >= 5:
                 pct = min(100, resp[3] if self.family == "hyperx_alpha" else resp[4])
                 if pct > 0:
                     return {"available": True, "percent": pct, "charging": False}
+        elif self.family == "blk_5565":
+            # BLK / ATK Neptune N9 / MCHOSE V9 / VXE Siren V1 protocol (FF90:0001 / FF10:0001)
+            # Query: 55 65 01 -> Response: 55 65 <level> <state> (state 3=charging, 4=full, 26=standby)
+            for pkt in (([0x00, 0x55, 0x65, 0x01] + [0] * 61)[:65], ([0x55, 0x65, 0x01] + [0] * 61)[:64]):
+                resp = self._xfer(pkt, read_len=64, timeout_ms=280) or self._feature_xfer(pkt, read_len=64)
+                if not resp or len(resp) < 4:
+                    continue
+                # Response may include leading report ID 0x00 or start directly with 0x55 0x65
+                off = 1 if (len(resp) >= 5 and resp[0] == 0x00 and resp[1] == 0x55) else 0
+                if len(resp) >= off + 4 and resp[off] == 0x55 and resp[off + 1] == 0x65:
+                    level = resp[off + 2]
+                    state = resp[off + 3]
+                    if state == 26:  # headset asleep/disconnected from dongle
+                        return {"available": False, "percent": None, "charging": False}
+                    charging = state == 3
+                    if state == 4:
+                        level = 100
+                    if 0 < level <= 100:
+                        return {"available": True, "percent": level, "charging": charging}
+        elif self.family == "asus_headset":
+            # ASUS ROG / TUF wireless headset HID battery query (Delta S / Delta II / Pelta / Strix Go / TUF H1/H3)
+            for cmd in ([0x00, 0x51, 0x05], [0x00, 0x12, 0x07]):
+                resp = self._xfer((cmd + [0] * 62)[:65], read_len=64, timeout_ms=280)
+                if resp and len(resp) >= 5:
+                    # Common ASUS ROG response: [..., status, percent]
+                    for idx in (4, 3, 2):
+                        val = resp[idx]
+                        if 1 <= val <= 100:
+                            charging = resp[3] == 1 if idx == 4 else False
+                            return {"available": True, "percent": val, "charging": charging}
 
         return {"available": False, "percent": None, "charging": False}
 
@@ -138,7 +224,7 @@ class UniversalHeadset(BaseDevice):
         self._last_sidetone = clamped
 
         if self.family == "steelseries_nova":
-            step = round((clamped / 100.0) * 3)  # 0..3
+            step = round((clamped / 100.0) * 3)
             self._xfer(([0x00, 0x39, step] + [0] * 62)[:65])
             return {"ok": True, "sidetone": clamped}
         if self.family == "steelseries_arctis":
@@ -148,6 +234,10 @@ class UniversalHeadset(BaseDevice):
         if self.family == "corsair_void":
             val = round(200 + (clamped / 100.0) * 55) if clamped > 0 else 0
             self._xfer(([0xFF, 0x0B, 0x00, 0xFF, 0x04, 0x0E, 0xFF, 0x05, 0x01, 0x04, 0x00, val] + [0] * 52)[:64])
+            return {"ok": True, "sidetone": clamped}
+        if self.family == "asus_headset":
+            val = round((clamped / 100.0) * 100)
+            self._xfer(([0x00, 0x51, 0x36, 0x01 if clamped > 0 else 0x00, val] + [0] * 60)[:65])
             return {"ok": True, "sidetone": clamped}
 
         return {"ok": True, "sidetone": clamped}
@@ -202,11 +292,65 @@ class UniversalHeadset(BaseDevice):
     def detect_all(cls) -> list[UniversalHeadset]:
         found: list[UniversalHeadset] = []
         seen: set[tuple[int, int]] = set()
+        by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
         for d in hid.enumerate():
-            key = (d["vendor_id"], d["product_id"])
-            if key in HEADSET_MODELS and key not in seen:
-                # Prefer vendor-defined HID interface (UsagePage >= 0xFF00)
-                if d["usage_page"] >= 0xFF00 or d["interface_number"] in (3, 4, 5):
-                    seen.add(key)
-                    found.append(cls(d["path"], key[0], key[1], HEADSET_MODELS[key]))
+            by_pair.setdefault((d["vendor_id"], d["product_id"]), []).append(d)
+
+        for key, ifaces in by_pair.items():
+            if key in seen:
+                continue
+            vid, pid = key
+            # Prefer FF90 / FF10 / vendor-defined HID page (>= 0xFF00), fallback to audio interface 3/4/5
+            vendor_iface = (
+                next((x for x in ifaces if x["usage_page"] in (0xFF90, 0xFF10, 0xFF82)), None)
+                or next((x for x in ifaces if x["usage_page"] >= 0xFF00), None)
+                or next((x for x in ifaces if x["interface_number"] in (3, 4, 5)), None)
+            )
+            if vendor_iface is None:
+                continue
+
+            if key in HEADSET_MODELS:
+                seen.add(key)
+                found.append(cls(vendor_iface["path"], vid, pid, HEADSET_MODELS[key]))
+                continue
+
+            prod = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
+            mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
+            combined = f"{mfr} {prod}".lower()
+
+            # Wildcard 1: Wraith / ATK Neptune N9 / N9 V2 / Mercury / MCHOSE V9 / VXE Siren V1
+            is_wraith_hs = any(kw in combined for kw in _WRAITH_HEADSET_KWS) or (
+                ("atk" in combined or "mchose" in combined or "vxe" in combined or "wraith" in combined)
+                and any(w in combined for w in ("headset", "headphone", "audio", "n9", "v9", "s9", "eva"))
+            )
+            if is_wraith_hs:
+                brand = "ATK" if "atk" in combined or "neptune" in combined or "mercury" in combined else (
+                    "MCHOSE" if "mchose" in combined else ("VXE" if "vxe" in combined or "siren" in combined else "Wraith")
+                )
+                clean_name = prod.strip() or f"{brand} Wireless Headset"
+                meta = {
+                    "id": f"hs-{vid:04x}-{pid:04x}",
+                    "name": clean_name,
+                    "brand": brand,
+                    "family": "blk_5565",
+                    "audio_hint": prod.strip() or brand,
+                }
+                seen.add(key)
+                found.append(cls(vendor_iface["path"], vid, pid, meta))
+                continue
+
+            # Wildcard 2: ASUS ROG / TUF external headsets on VID 0x0B05 (never internal laptop HIDI2C)
+            if vid == 0x0B05 and "hidi2c" not in combined and any(kw in combined for kw in _ASUS_HEADSET_KWS):
+                brand = "ASUS TUF" if "tuf" in combined else "ASUS ROG"
+                clean_name = prod.strip() or f"{brand} Headset"
+                meta = {
+                    "id": f"asus-hs-{pid:04x}",
+                    "name": clean_name,
+                    "brand": brand,
+                    "family": "asus_headset",
+                    "audio_hint": prod.strip() or brand,
+                }
+                seen.add(key)
+                found.append(cls(vendor_iface["path"], vid, pid, meta))
+
         return found

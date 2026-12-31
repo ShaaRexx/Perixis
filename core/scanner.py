@@ -11,6 +11,7 @@ import hid
 from core.catalog_updater import load_effective_catalog
 from core.config_manager import ConfigManager
 from core.device_base import BaseDevice
+from devices.asus_mouse import AsusRogMouse
 from devices.compx_mouse import CompxMouse
 from devices.gamepad_family import UniversalGamepad
 from devices.generic_keyboard import GamepowerKeyboard
@@ -193,8 +194,28 @@ KNOWN_BRAND_KEYWORDS: list[tuple[str, str]] = [
     ("harpe ace", "ASUS ROG"),
     ("gladius", "ASUS ROG"),
     ("keris", "ASUS ROG"),
+    ("chakram", "ASUS ROG"),
+    ("spatha", "ASUS ROG"),
+    ("strix impact", "ASUS ROG"),
+    ("strix flare", "ASUS ROG"),
+    ("strix scope", "ASUS ROG"),
+    ("strix go", "ASUS ROG"),
+    ("rog delta", "ASUS ROG"),
+    ("rog pelta", "ASUS ROG"),
+    ("rog fusion", "ASUS ROG"),
+    ("rog theta", "ASUS ROG"),
     ("azoth", "ASUS ROG"),
     ("falchion", "ASUS ROG"),
+    ("neptune", "ATK"),
+    ("mercury", "ATK"),
+    ("siren", "VXE"),
+    ("bigbig won", "BigBig Won"),
+    ("zd gaming", "ZD Gaming"),
+    ("steelseries", "SteelSeries"),
+    ("hyperx", "HyperX"),
+    ("corsair", "Corsair"),
+    ("razer", "Razer"),
+    ("logitech", "Logitech"),
     ("zowie", "ZOWIE / BenQ"),
     ("benq", "ZOWIE / BenQ"),
     ("elgato", "Elgato"),
@@ -256,9 +277,18 @@ KNOWN_ECOSYSTEM_VIDS: dict[int, str] = {
     0x373B: "ATK / Madlions",
     0x3554: "Wraith / Compx",
     0x2E3C: "Wraith",
+    0x36A7: "WLmouse",
     0x3710: "Pulsar",
+    0x3837: "MCHOSE",
+    0x291D: "MCHOSE",
+    0x10D6: "VXE",
     0x3367: "Endgame Gear",
     0x352D: "DrunkDeer",
+    0x31E3: "Wooting",
+    0x3434: "Keychron",
+    0x3151: "Akko / MonsGeek",
+    0x413D: "BigBig Won",
+    0x4131: "BigBig Won",
     0x040B: "Havit",
     0x0D8C: "C-Media USB Audio",
     0x0B05: "ASUS ROG / TUF",
@@ -267,6 +297,16 @@ KNOWN_ECOSYSTEM_VIDS: dict[int, str] = {
     0x1E7D: "ROCCAT",
     0x10F5: "Turtle Beach",
     0x320F: "Evision / Gaming KB",
+}
+
+# Common OEM USB controller VIDs used by external driverless gaming keyboards in Turkey
+# (Monster Pusat, Rampage, Gamepower, James Donkey, GameBooster, Fantech, Redragon, Aula, Ajazz)
+EXTERNAL_KB_OEM_VIDS: dict[int, str] = {
+    0x258A: "Gaming Keyboard (Sino Wealth)",
+    0x04D9: "Gaming Keyboard (Holtek)",
+    0x0C45: "Gaming Keyboard (Sonix)",
+    0x1A2C: "Gaming Keyboard",
+    0x1C4F: "Gaming Keyboard",
 }
 
 
@@ -300,8 +340,8 @@ class DeviceManager:
             except Exception as exc:
                 print(f"[DeviceManager] Error detecting {adapter_cls.__name__}: {exc}")
 
-        # 1b. Multi-brand protocol families (SteelSeries/HyperX/Corsair/Razer headsets, Logitech G mice, Compx/WebHID mice, Gamepads)
-        for family_cls in (UniversalHeadset, LogitechGMouse, CompxMouse, UniversalGamepad):
+        # 1b. Multi-brand protocol families (Headsets, Logitech G / Compx / ASUS ROG mice, Gamepads)
+        for family_cls in (UniversalHeadset, LogitechGMouse, CompxMouse, AsusRogMouse, UniversalGamepad):
             try:
                 for dev in family_cls.detect_all():
                     info = dev.get_info()
@@ -378,6 +418,11 @@ class DeviceManager:
                 if vid == 0x0B05 and ("aura" in combined or "motherboard" in combined or "led controller" in combined):
                     continue
                 matched_brand = KNOWN_ECOSYSTEM_VIDS[vid]
+            if matched_brand is None and vid in EXTERNAL_KB_OEM_VIDS:
+                # Recognize external driverless USB gaming keyboards (Monster Pusat, Rampage, GameBooster, etc.)
+                usages_oem = {(x["usage_page"], x["usage"]) for x in ifaces}
+                if (0x0001, 0x0006) in usages_oem:
+                    matched_brand = EXTERNAL_KB_OEM_VIDS[vid]
             if matched_brand is None:
                 continue
 
