@@ -391,6 +391,7 @@ class TestP0(unittest.TestCase):
         from main import GearHubAPI
         api = GearHubAPI.__new__(GearHubAPI)
         api.on_quit_app = MagicMock()
+        api.config = ConfigManager(self.root / "config.json")
         digest = "a" * 64
         release = {"tag_name": "v99.0.0", "assets": [
             {"name": "Perixis-Setup.exe", "browser_download_url": self.url}
@@ -409,6 +410,7 @@ class TestP0(unittest.TestCase):
             start.assert_not_called()
             self.assertTrue(api.start_app_update(self.url, None, "99.0.0", digest)["ok"])
             start.assert_called_once()
+            self.assertTrue((self.root / "backups/before-update.perixis").is_file())
 
     def test_zip_windows_aliases_links_and_expansion(self):
         link = zipfile.ZipInfo("link")
@@ -792,6 +794,86 @@ class TestP1(unittest.TestCase):
         self.assertIsNone(self.api._get_g733())
         with self.assertRaises(ValueError):
             LogitechG733(b"", 0x0AC4)
+
+    def test_battery_history_observed_time_estimation_and_gaps(self):
+        from core.battery_history import BatteryHistory
+        path = self.root / "battery_history.json"
+        history = BatteryHistory(path)
+        def sample(t, p, charging=False):
+            row = dict(id="hs", name="Headset", available=True, percent=p, charging=charging)
+            result = history.record([row], t)
+            return row["remaining_min"], result
+        for minute in range(30):
+            self.assertIsNone(sample(minute * 60, 80 - minute // 6)[0])
+        self.assertEqual(sample(1800, 75)[0], 450)
+        history.record([], 1820)
+        sample(2600, 60)
+        self.assertEqual(history.summary()[0]["seconds"], 1800)
+        self.assertIsNone(sample(2660, 99, True)[0])
+        self.assertEqual(sample(2720, 100)[1], ["hs"])
+        self.assertEqual(sample(2780, 100)[1], [])
+        history.flush()
+        after = BatteryHistory(path).summary()[0]
+        self.assertFalse(after["available"])
+        self.assertEqual(after["seconds"], 60)
+        self.assertEqual(after["points"][-1][1], 100)
+
+    def test_per_device_notifications_do_not_add_hid_reads(self):
+        dev = self.headset("steelseries_arctis")
+        dev.get_battery = MagicMock(side_effect=[dict(available=True, percent=p, charging=c)
+            for p, c in [(18, False), (17, False), (99, True), (100, False), (100, False)]])
+        notify = MagicMock()
+        monitor = BackgroundMonitor(self.manager, self.config, self.engine, on_notify=notify)
+        self.api.monitor = monitor
+        with patch("core.battery_history.time.time", side_effect=[1000, 1020, 1040, 1060, 1080]):
+            monitor._poll_battery_once()
+            self.assertTrue(self.api.set_battery_rule("steelseries_arctis", 20, True)["ok"])
+            self.assertFalse(self.api.set_battery_rule("steelseries_arctis", 110, True)["ok"])
+            for _ in range(4):
+                monitor._poll_battery_once()
+        self.assertEqual(dev.get_battery.call_count, 5)
+        self.assertEqual(notify.call_count, 2)
+
+    def test_backup_round_trip_and_recovery_copy(self):
+        from core import backup
+        path = self.root / "settings.perixis"
+        self.config.hide_device_pair(1, 2, name="Test", native=False)
+        self.config.set_headset_setting("hs", "eq", [1] * 10)
+        self.config.set_app_setting("battery_rules", {"hs": {"threshold": 10, "full": True}})
+        self.config.set_app_setting("theme", "light")
+        original = self.config.get_all()
+        backup.export_settings(self.config, path)
+        self.config.set_app_setting("theme", "dark")
+        before = self.config.get_all()
+        backup.restore_settings(self.config, backup.read_settings(path))
+        self.assertEqual(self.config.get_all(), original)
+        recovery = backup.read_settings(self.root / "backups/before-restore.perixis")
+        self.assertFalse(recovery["app"]["start_with_windows"])
+        recovery["app"]["start_with_windows"] = before["app"]["start_with_windows"]
+        self.assertEqual(recovery, before)
+        self.assertEqual(json.loads(self.config.path.read_bytes()), original)
+
+    def test_backup_invalid_cancel_and_disk_error_leave_settings_untouched(self):
+        from core import backup
+        path = self.root / "settings.perixis"
+        self.config.save()
+        before = self.config.path.read_bytes()
+        window = MagicMock()
+        window.create_file_dialog.return_value = (str(path),)
+        with patch("main.webview.windows", [window]):
+            self.assertTrue(self.api.backup_settings()["ok"])
+            window.create_confirmation_dialog.return_value = False
+            self.assertTrue(self.api.backup_settings(True)["cancelled"])
+            window.create_confirmation_dialog.return_value = True
+            with patch("core.backup.write_json_atomic", side_effect=OSError()):
+                self.assertFalse(self.api.backup_settings(True)["ok"])
+            data = json.loads(path.read_bytes())
+            data["settings"]["macros"][0]["steps"] = [{"type": "invalid"}]
+            path.write_text(json.dumps(data))
+            self.assertFalse(self.api.backup_settings(True)["ok"])
+            path.write_bytes(b"x" * (backup.LIMIT + 1))
+            self.assertFalse(self.api.backup_settings(True)["ok"])
+        self.assertEqual(self.config.path.read_bytes(), before)
 
     def test_profile_audio_sessions_restore_independent_levels(self):
         from core import audio_manager as audio

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 from core.catalog_updater import APP_VERSION
+from core.battery_history import BatteryHistory
 from devices.brands.asus.mouse import AsusRogMouse
 from devices.protocols.compx import CompxMouse
 from devices.categories.gamepad import UniversalGamepad
@@ -33,6 +34,9 @@ class DeviceViews:
                 try:
                     if hasattr(dev, "get_battery"):
                         result[dev_id] = dev.get_battery()
+                        if isinstance(self.monitor.history, BatteryHistory):
+                            result[dev_id] = {**result[dev_id], "remaining_min":
+                                              self.monitor.history.remaining(dev_id, result[dev_id])}
                 except Exception:
                     continue
             return result
@@ -164,6 +168,9 @@ class DeviceViews:
                 state = dev.get_state()
             except Exception as exc:
                 return {"ok": False, "error": str(exc), "id": device_id}
+            if isinstance(state.get("battery"), dict) and isinstance(self.monitor.history, BatteryHistory):
+                state["battery"] = {**state["battery"], "remaining_min":
+                                    self.monitor.history.remaining(device_id, state["battery"])}
             if device_id == "logitech-g733":
                 saved = self.config.get_all()["g733"]
                 state["sync_zones"] = bool(saved.get("sync_zones", False))

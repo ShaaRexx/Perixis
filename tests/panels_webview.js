@@ -29,6 +29,11 @@
   for (const [lang,theme] of [["tr","dark"],["en","light"]]) {
     applyLanguageToStaticDom(lang);
     applyThemeToDom(theme,"neutral");
+    await openSettingsView();
+    assert(panel.querySelectorAll(".history-bars span").length === 2, "Missing battery samples");
+    assert(panel.querySelector("#backup-export") && panel.querySelector("#backup-import"), "Backup controls");
+    assert(panel.scrollWidth <= panel.clientWidth + 1, "Settings overflow");
+    assert(panel.querySelector(".history-device").innerText.includes("45"), "Battery duration");
     openProfileEditor({id:"test",name:"Profile",disabled_controls:["eq","rgb"],
                        app_volumes:{"Music.exe":20,"Chat.exe":80},output_volume:70});
     assert(panel.querySelectorAll(".ed-eq-slider:disabled").length === 10, "Disabled EQ");

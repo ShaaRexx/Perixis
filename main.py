@@ -39,6 +39,7 @@ import webview
 from PIL import Image, ImageDraw
 
 from core.app_scanner import list_installed_apps
+from core import backup
 from core.audio_manager import (
     _AUDIO_STA,
     AudioEndpointWatcher,
@@ -160,6 +161,71 @@ class GearHubAPI(DeviceViews, DeviceControls):
                         hdev._last_inactive_min = int(hs["inactive_min"])
 
     # --- Settings & Automation ---
+    def backup_settings(self, restore: bool = False):
+        """Only a native file picker can supply a backup path."""
+        try:
+            window = webview.windows[0]
+            dialogs = getattr(webview, "FileDialog", None)
+            directory = self.config.path.parent / "backups"
+            paths = window.create_file_dialog(
+                getattr(dialogs, "OPEN", 10) if restore else getattr(dialogs, "SAVE", 30),
+                directory=str(directory) if restore and directory.exists() else "",
+                save_filename="" if restore else f"Perixis-{APP_VERSION}.perixis",
+                file_types=("Perixis (*.perixis)",))
+            if not paths:
+                return {"ok": False, "cancelled": True}
+            path = Path(paths[0])
+            if not restore:
+                if not path.suffix:
+                    path = path.with_suffix(".perixis")
+                    if path.exists():
+                        return {"ok": False}
+                if path.suffix.lower() != ".perixis":
+                    return {"ok": False}
+                backup.export_settings(self.config, path)
+                return {"ok": True}
+            data = backup.read_settings(path)
+            english = self.config.get_all()["app"]["language"] == "en"
+            message = ("Replace your settings, including macros and shortcuts? Only restore trusted backups. "
+                       "A copy of your current settings will be saved." if english else
+                       "Makrolar ve kısayollar dahil mevcut ayarların değiştirilsin mi? Yalnızca güvendiğin "
+                       "yedekleri yükle. Şu anki ayarlarının bir kopyası saklanacak.")
+            if not window.create_confirmation_dialog("Perixis", message):
+                return {"ok": False, "cancelled": True}
+            with self.manager.device_lock:
+                self.profiles.end_temporary()
+                backup.restore_settings(self.config, data)
+        except Exception:
+            return {"ok": False}
+        try:
+            self.scan_devices()
+            if self.macro_engine:
+                self.macro_engine.reload()
+            if self.on_tray_battery_toggle:
+                self.on_tray_battery_toggle(data["app"]["tray_battery_icons"])
+            if self.hotkeys and self.hotkeys.reload():
+                return {"ok": True, "restart": True}
+        except Exception:
+            return {"ok": True, "restart": True}
+        return {"ok": True}
+
+    def battery_history(self):
+        return self.monitor.history.summary()
+
+    def set_battery_rule(self, device_id: str, threshold: int | None, full: bool):
+        if type(full) is not bool or (threshold is not None and
+                (type(threshold) is not int or threshold not in (0, 5, 10, 15, 20, 25, 30))):
+            return {"ok": False}
+        if not any(d["id"] == device_id for d in self.battery_history()):
+            return {"ok": False}
+        with self.manager.device_lock:
+            rules = self.config.get_all()["app"].get("battery_rules", {})
+            rule = {"full": full}
+            if threshold is not None:
+                rule["threshold"] = threshold
+            rules[device_id] = rule
+            return self.config.set_app_setting("battery_rules", rules)
+
     def get_settings(self) -> dict[str, Any]:
         return {**self.config.get_all(), "product_files": PRODUCT_FILES}
 
@@ -288,6 +354,10 @@ class GearHubAPI(DeviceViews, DeviceControls):
             ("sha256_setup", sha256_setup), ("sha256_zip", sha256_zip),
         )):
             return {"ok": False, "error": "GitHub / SHA-256"}
+        try:
+            backup.safety_copy(self.config, "update")
+        except Exception:
+            return {"ok": False, "error": "BACKUP_FAILED"}
         return update_session.start(
             setup_url=setup_url,
             zip_url=zip_url,
@@ -304,6 +374,10 @@ class GearHubAPI(DeviceViews, DeviceControls):
         return consume_just_updated_marker()
 
     def install_app_update(self, download_url: str) -> dict[str, Any]:
+        try:
+            backup.safety_copy(self.config, "update")
+        except Exception:
+            return {"ok": False, "error": "BACKUP_FAILED"}
         return download_and_launch_updater(download_url, self.on_quit_app)
 
     # --- Unified Profiles ---
@@ -563,7 +637,7 @@ def main() -> None:
         # Publish only after releasing device_lock. The view diffs against its
         # current values, including any newer reads from device/editor actions.
         snapshot = {
-            b["id"]: {key: b.get(key) for key in ("available", "percent", "charging", "voltage_mv")}
+            b["id"]: {key: b.get(key) for key in ("available", "percent", "charging", "voltage_mv", "remaining_min")}
             for b in batteries
         }
         script = f"window.onBatterySnapshot?.({json.dumps(snapshot)})"

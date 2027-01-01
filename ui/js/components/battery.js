@@ -8,7 +8,8 @@ function batteryLabel(b, fallback) {
 
 function patchBattery(id, bat) {
   const previous = cachedBatteries[id];
-  if (previous && ["available","percent","charging","voltage_mv"].every(k => previous[k] === bat[k])) return;
+  if (previous && !("remaining_min" in bat) && previous.percent === bat.percent && previous.charging === bat.charging) bat = {...bat, remaining_min:previous.remaining_min};
+  if (previous && ["available","percent","charging","voltage_mv","remaining_min"].every(k => previous[k] === bat[k])) return;
   cachedBatteries[id] = bat;
   const row = sidebarRows.get(id);
   if (row) updateRow(row, devices.find(d => d.id === id));
@@ -33,7 +34,7 @@ function patchBattery(id, bat) {
   if (id === "logitech-g733") {
     setText(document.getElementById("g733-bat-badge"), headsetBatteryLabel(bat));
     setText(document.getElementById("g733-bat-volt"), bat.voltage_mv ? `${bat.voltage_mv} mV` : t("standby"));
-    setText(document.getElementById("g733-estimate"), headsetEstimate(pct));
+    setText(document.getElementById("g733-estimate"), headsetEstimate(pct, bat));
   }
 }
 
@@ -41,8 +42,15 @@ function headsetBatteryLabel(b) {
   return b.available && b.percent != null ? `%${b.percent}${b.charging ? " · " + t("battery_charging") : ""}` : t("standby");
 }
 
-function headsetEstimate(pct) {
-  return pct == null ? t("standby") : t("battery_hours").replace("{hours}", Math.round(pct * 29 / 100));
+function batteryDuration(minutes) {
+  return Math.floor(minutes / 60) + t("history_h") + " " + (minutes % 60) + t("history_m");
+}
+
+function headsetEstimate(pct, bat = cachedBatteries["logitech-g733"]) {
+  if (pct == null) return t("standby");
+  if (bat?.charging) return t("battery_charging");
+  return bat?.remaining_min == null ? t("history_learning") :
+    t("history_remaining").replace("{duration}", batteryDuration(bat.remaining_min));
 }
 
 window.onBatterySnapshot = function(snapshot) {

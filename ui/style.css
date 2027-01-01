@@ -1834,3 +1834,22 @@ input[type="color"] {
 }
 
 .device-sub-row .has-battery { color: var(--success); font-weight: 600; }
+
+.history-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+}
+.history-device { min-width: 0; display: flex; flex-direction: column; gap: 9px; overflow-wrap: anywhere; }
+.history-device .pill-group { align-items: center; margin-top: auto; }
+.history-device select { max-width: 100%; }
+.history-bars {
+  display: flex;
+  align-items: end;
+  gap: 3px;
+  height: 60px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(transparent 49%, var(--border) 50%, transparent 51%);
+}
+.history-bars span { flex: 1; max-width: 16px; border-radius: 3px 3px 0 0; background: var(--accent); }
+.history-bars span.charging { background: #22c55e; }

@@ -12,6 +12,8 @@ async function openSettingsView() {
   const cfg = await window.pywebview.api.get_settings();
   const hotkeysInfo = await window.pywebview.api.get_hotkeys_info();
   const catInfo = await window.pywebview.api.get_catalog_info();
+  const history = await window.pywebview.api.battery_history();
+  if (activeView !== "__settings__") return;
   const appCfg = cfg.app || {};
   const threshold = Number(appCfg.low_battery_threshold ?? 15);
   const theme = appCfg.theme || currentTheme;
@@ -151,7 +153,44 @@ async function openSettingsView() {
         </div>
       </div>
     </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">${t("history_title")}</div></div>
+      <div class="muted">${t("history_hint")}</div>
+      <div class="history-grid">${renderBatteryHistory(history, appCfg.battery_rules || {})}</div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">${t("backup_title")}</div></div>
+      <div class="muted">${t("backup_hint")}</div>
+      <div class="pill-group">
+        <button class="btn-primary" id="backup-export">${t("backup_save")}</button>
+        <button class="btn-secondary" id="backup-import">${t("backup_restore")}</button>
+      </div>
+    </div>
   `;
+
+  wireBatteryHistory(panel, history);
+  const save = panel.querySelector("#backup-export");
+  const restore = panel.querySelector("#backup-import");
+  async function handleBackup(importing) {
+    save.disabled = restore.disabled = true;
+    try {
+      const result = await window.pywebview.api.backup_settings(importing);
+      if (result?.cancelled) return;
+      if (!result?.ok) return showToast(t(importing ? "backup_invalid" : "backup_failed"));
+      if (importing) {
+        await initThemeFromConfig();
+        await loadDevices();
+        if (activeView !== "__settings__") await openSettingsView();
+      }
+      showToast(t(result.restart ? "backup_restart" : importing ? "backup_restored" : "backup_saved"));
+    } catch (_) {
+      showToast(t("backup_failed"));
+    } finally {
+      save.disabled = restore.disabled = false;
+    }
+  }
+  save.onclick = () => handleBackup(false);
+  restore.onclick = () => handleBackup(true);
 
   // Wire Theme & Accent
   panel.querySelectorAll(".theme-mode-btn").forEach((btn) => {

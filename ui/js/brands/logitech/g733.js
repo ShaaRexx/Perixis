@@ -150,7 +150,7 @@ function renderG733Panel(panel, state, dev = {id:"logitech-g733", category:"head
         <div class="battery-bar-wrap">
           <div id="g733-bat-fill" class="battery-bar-fill" style="width: ${Number(batPct ?? 0)}%"></div>
         </div>
-        <div class="muted" id="g733-estimate">${escapeHtml(headsetEstimate(batPct))}</div>
+        <div class="muted" id="g733-estimate">${escapeHtml(headsetEstimate(batPct, bat))}</div>
       `
     })}
   `;

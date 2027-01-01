@@ -197,6 +197,19 @@ def demo(seconds, eager=False, low=True, exercise=False, panels=False, packaged=
         def get_settings(self):
             return {"app": {"language": "tr"}}
 
+        def get_hotkeys_info(self):
+            return []
+
+        def get_catalog_info(self):
+            return {"app_version": "preview"}
+
+        def battery_history(self):
+            return [dict(id="logitech-g733", name="G733", seconds=5400,
+                         points=[[1000, 90, True], [6400, 78, False]], available=True, remaining_min=585)]
+
+        def set_battery_rule(self, device_id, threshold, full):
+            return {"ok": True}
+
         def current_devices(self):
             return devices
 

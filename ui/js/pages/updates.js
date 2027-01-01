@@ -117,7 +117,7 @@ async function startHybridUpdateFlow() {
   if (!res || !res.ok) {
     if (btnInstall) btnInstall.disabled = false;
     if (btnCheck) btnCheck.disabled = false;
-    showToast(res?.error === "GitHub / SHA-256" ? t("update_unverified") : (res?.error || "Güncelleme başlatılamadı"));
+    showToast(res?.error === "BACKUP_FAILED" ? t("backup_failed") : res?.error === "GitHub / SHA-256" ? t("update_unverified") : (res?.error || "Güncelleme başlatılamadı"));
     return;
   }
   startUpdateProgressPolling();

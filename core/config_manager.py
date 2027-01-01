@@ -241,12 +241,26 @@ def set_windows_autostart(enabled: bool) -> bool:
     return get_windows_autostart()
 
 
+def write_json_atomic(path: Path, data: dict) -> None:
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8",
+                                         prefix=path.name + ".", delete=False) as stream:
+            tmp = Path(stream.name)
+            json.dump(data, stream, indent=2, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
 class ConfigManager:
     """Thread-safe JSON config store."""
 
     def __init__(self, path: Path = CONFIG_PATH):
         self.path = path
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.data: dict[str, Any] = self._load()
         # Sync autostart flag and self-heal path if Perixis.exe was moved to a new folder
         has_autostart = get_windows_autostart()
@@ -272,18 +286,7 @@ class ConfigManager:
 
     def save(self) -> None:
         with self._lock:
-            tmp = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=self.path.parent, mode="w", encoding="utf-8",
-                                                 prefix=self.path.name + ".", delete=False) as stream:
-                    tmp = Path(stream.name)
-                    json.dump(self.data, stream, indent=2, ensure_ascii=False)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(tmp, self.path)
-            finally:
-                if tmp is not None:
-                    tmp.unlink(missing_ok=True)
+            write_json_atomic(self.path, self.data)
 
     def get_all(self) -> dict[str, Any]:
         with self._lock:
@@ -348,7 +351,8 @@ class ConfigManager:
                 return p
         return None
 
-    def import_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def validate_profile(data: dict[str, Any]) -> None:
         """Validate a profile export before assigning a new identity or saving."""
         def require(valid):
             if not valid:
@@ -389,6 +393,9 @@ class ConfigManager:
         require(hz is None or (type(hz) is int and hz in (125, 250, 500, 1000, 2000, 4000, 8000)))
         require(w.get("dpi_slot") is None or bounded(w["dpi_slot"], 0, 3))
         require(type(data.get("keyboard", {}).get("win_key_lock", False)) is bool)
+
+    def import_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        self.validate_profile(data)
         profile = copy.deepcopy(data)
         profile.update(id=f"imported-{uuid.uuid4().hex}", builtin=False, name=data["name"].strip())
         return self.upsert_profile(profile)

@@ -9,6 +9,7 @@ from typing import Any, Callable
 import psutil
 
 from core.config_manager import ConfigManager
+from core.battery_history import BatteryHistory
 from core.profiles import ProfileEngine
 from core.scanner import DeviceManager
 from devices.brands.asus.mouse import AsusRogMouse
@@ -44,6 +45,7 @@ class BackgroundMonitor:
     ):
         self.manager = manager
         self.config = config
+        self.history = BatteryHistory(config.path.with_name("battery_history.json")) if isinstance(config, ConfigManager) else None
         self.profiles = profiles
         self.on_tray_update = on_tray_update
         self.on_notify = on_notify
@@ -76,6 +78,8 @@ class BackgroundMonitor:
         self._wake.set()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=1.2)
+        if self.history:
+            self.history.flush()
 
     def get_game_status(self) -> dict[str, Any]:
         return {
@@ -99,7 +103,9 @@ class BackgroundMonitor:
         reapply = None
         with self.manager.device_lock:
             app_cfg = self.config.get_all()["app"]
-            threshold = int(app_cfg.get("low_battery_threshold", 15))
+            default_threshold = int(app_cfg.get("low_battery_threshold", 15))
+            rules = app_cfg.get("battery_rules", {})
+            english = app_cfg.get("language") == "en"
             batteries: list[dict[str, Any]] = []
             tooltip_parts: list[str] = []
 
@@ -141,20 +147,26 @@ class BackgroundMonitor:
                     if avail:
                         suffix = " ⚡" if charging else ""
                         tooltip_parts.append(f"{short_name}: %{pct}{suffix}")
-                        # Low battery check per device
+                        threshold = rules.get(dev_id, {}).get("threshold", default_threshold)
                         if charging or pct > threshold + 5:
                             self._low_battery_notified.discard(dev_id)
-                        elif pct <= threshold and not charging and dev_id not in self._low_battery_notified:
+                        elif threshold and pct <= threshold and not charging and dev_id not in self._low_battery_notified:
                             self._low_battery_notified.add(dev_id)
                             if self.on_notify:
                                 self.on_notify(
-                                    f"{info.name} Düşük Pil",
-                                    f"Pil %{pct} seviyesine düştü. Şarja takmanız önerilir.",
+                                    f"{info.name} Low battery" if english else f"{info.name} Düşük Pil",
+                                    f"Battery is at {pct}%." if english else f"Pil %{pct} seviyesine düştü. Şarja takmanız önerilir.",
                                 )
 
                 except Exception:
                     continue
 
+        if self.history:
+            completed = _guard_poll(self.history.record, batteries) or []
+            for bat in batteries:
+                if (bat["id"] in completed and self.on_notify
+                        and rules.get(bat["id"], {}).get("full", False)):
+                    _guard_poll(self.on_notify, bat["name"], "Fully charged" if english else "Şarj tamamlandı")
         self.latest_batteries = batteries
 
         if self.on_tray_update:

@@ -64,11 +64,11 @@ jobs:
             dist/Perixis-Windows.zip
           body: |
             ### Yenilikler / What's new in ${{ github.ref_name }}
-            - Profillerde RGB, EQ, sidetone, fare ayarları ve Windows tuşu kilidini ayrı ayrı seçebilirsiniz.
-            - Varsayılan ses çıkışı ve çalışan uygulamalar için ses düzeyleri kaydedebilirsiniz.
-            - Otomatik profiller uygulama kapandığında değiştirdikleri ayarları geri yükler. Geri yükleme için önceki değeri okunamayan kontroller atlanır.
+            - Ayarlar ekranından pil geçmişini ve ölçülen tüketimle hesaplanan tahmini kalan süreyi izleyin.
+            - Cihaza özel düşük pil eşikleri ve isteğe bağlı şarj tamamlandı bildirimleri ayarlayın.
+            - Profiller, makrolar, kısayollar ve cihaz tercihleri için .perixis yedekleri oluşturun. Uygulama içinden sonraki güncelleme ve geri yükleme öncesi yerel bir kopya saklanır.
 
-            Choose which headset, mouse and keyboard controls a profile changes. Set default output and app volumes. Automatic profiles restore the previous settings when the linked application closes and skip controls without a recoverable value.
+            View battery history and observed usage estimates in Settings, choose per-device alerts and back up or restore settings with .perixis files. Battery history and Windows startup registration stay on the current PC.
 
             ### Kurulum / Installation
             - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).
