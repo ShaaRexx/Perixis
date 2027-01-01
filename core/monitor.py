@@ -61,7 +61,6 @@ class BackgroundMonitor:
 
         # Auto game profile tracking
         self._auto_switched_profile: str | None = None
-        self._previous_profile_id: str | None = None
         self._detected_game_exe: str | None = None
         self._detected_game_pid: int | None = None
 
@@ -183,6 +182,7 @@ class BackgroundMonitor:
     def _check_games(self) -> None:
         cfg = self.config.get_all()
         if not cfg["app"].get("auto_game_profiles", True):
+            self._end_game()
             return
 
         trigger_map: dict[str, dict[str, Any]] = {}
@@ -194,12 +194,18 @@ class BackgroundMonitor:
                     trigger_map[exe.lower()] = p
 
         if not trigger_map:
+            self._end_game()
             return
 
         # Fast path: if a game is already running, check ONLY its PID (zero process-table scan in-game!)
         if self._detected_game_pid is not None:
-            if psutil.pid_exists(self._detected_game_pid):
-                return
+            current = trigger_map.get((self._detected_game_exe or "").lower())
+            if current and current["id"] == self._auto_switched_profile:
+                try:
+                    if psutil.Process(self._detected_game_pid).name().lower() == self._detected_game_exe.lower():
+                        return
+                except psutil.Error:
+                    pass
             self._detected_game_pid = None
 
         matched_profile: dict[str, Any] | None = None
@@ -219,31 +225,28 @@ class BackgroundMonitor:
         if matched_profile is not None:
             pid = matched_profile["id"]
             if self._auto_switched_profile != pid:
-                if self._auto_switched_profile is None:
-                    self._previous_profile_id = cfg["app"].get("active_profile_id", "default")
-                if self.profiles.apply_profile(pid).get("ok") is False:
+                if self.profiles.apply_profile(pid, temporary=True).get("ok") is False:
+                    self._end_game()
                     return
                 self._auto_switched_profile = pid
                 self._detected_game_exe = matched_exe
                 if self.on_notify and cfg["app"].get("osd_notifications", False):
+                    english = cfg["app"].get("language") == "en"
                     self.on_notify(
-                        f"Oyun Algılandı: {matched_exe}",
-                        f"'{matched_profile['name']}' profili otomatik uygulandı.",
+                        f"App detected: {matched_exe}" if english else f"Uygulama algılandı: {matched_exe}",
+                        f"Applied {matched_profile['name']}." if english else f"{matched_profile['name']} profili uygulandı.",
                     )
             self._detected_game_pid = matched_pid
         else:
-            if self._auto_switched_profile is not None:
-                restore_id = self._previous_profile_id or "default"
-                if self.profiles.apply_profile(restore_id).get("ok") is False:
-                    return
-                self._auto_switched_profile = None
-                self._detected_game_exe = None
-                self._detected_game_pid = None
-                self._previous_profile_id = None
-                if self.on_notify and cfg["app"].get("osd_notifications", False):
-                    restored = self.config.get_profile(restore_id)
-                    rname = restored["name"] if restored else "Varsayılan"
-                    self.on_notify("Oyun Kapatıldı", f"'{rname}' profiline geri dönüldü.")
+            self._end_game()
+
+    def _end_game(self):
+        if self._auto_switched_profile is not None:
+            failed = self.profiles.end_temporary()
+            if failed:
+                logging.warning("Could not restore profile controls: %s", failed)
+        self._auto_switched_profile = self._detected_game_exe = None
+        self._detected_game_pid = None
 
     def devices_changed(self) -> None:
         self._wake.set()

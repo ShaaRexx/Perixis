@@ -64,11 +64,11 @@ jobs:
             dist/Perixis-Windows.zip
           body: |
             ### Yenilikler / What's new in ${{ github.ref_name }}
-            - Windows bağlantı bildirimleriyle cihaz listesi otomatik güncellenir. Diğer ekipmanların açık panelleri ve pil önbellekleri korunur.
-            - Gizlenen cihazlar güncellemelerde ve yeniden taramada gizli kalır. Cihaz Keşfi ekranından tek tek geri getirilebilir.
-            - Desteklenen kulaklıklar yeniden bağlandığında otomatik uygulama açıksa kayıtlı ayarlar geri yüklenir.
+            - Profillerde RGB, EQ, sidetone, fare ayarları ve Windows tuşu kilidini ayrı ayrı seçebilirsiniz.
+            - Varsayılan ses çıkışı ve çalışan uygulamalar için ses düzeyleri kaydedebilirsiniz.
+            - Otomatik profiller uygulama kapandığında değiştirdikleri ayarları geri yükler. Geri yükleme için önceki değeri okunamayan kontroller atlanır.
 
-            Perixis now responds to Windows device events while keeping unaffected controls and battery caches intact. Hidden devices stay hidden across updates and rescans. Restore individual devices in Device Discovery. Supported headsets can reapply saved controls on reconnect.
+            Choose which headset, mouse and keyboard controls a profile changes. Set default output and app volumes. Automatic profiles restore the previous settings when the linked application closes and skip controls without a recoverable value.
 
             ### Kurulum / Installation
             - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).

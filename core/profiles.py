@@ -1,12 +1,15 @@
 """Unified profile engine that applies settings across all connected peripherals at once."""
 from __future__ import annotations
 
+from functools import partial
 import re
 import time
 from typing import Any
 
-from core.config_manager import ConfigManager
+from core.config_manager import ConfigManager, valid_profile_options
+from core import audio_manager
 from core.scanner import DeviceManager
+from core.profile_restore import ProfileRestore
 from devices.brands.asus.mouse import AsusRogMouse
 from devices.protocols.compx import CompxMouse
 from devices.generic.keyboard import GLOBAL_WIN_BLOCKER, WinKeyBlocker
@@ -29,34 +32,78 @@ class ProfileEngine:
         self.config = config
         self.global_win_blocker = global_win_blocker or GLOBAL_WIN_BLOCKER
 
-    def apply_profile(self, profile_id: str) -> dict[str, Any]:
+        self.temporary_id: str | None = None
+        self._restore: ProfileRestore | None = None
+
+    def end_temporary(self) -> list[str]:
+        with self.manager.device_lock:
+            restore, self._restore = self._restore, None
+            self.temporary_id = None
+            return restore.restore() if restore else []
+
+    def apply_profile(self, profile_id: str, *, temporary=False) -> dict[str, Any]:
         with self.manager.device_lock:
             profile = self.config.get_profile(profile_id)
             if not profile:
                 error = f"Profil bulunamadı: {profile_id}"
                 return {"ok": False, "error": error, "applied": [], "skipped": [], "errors": [error]}
 
+            if not valid_profile_options(profile):
+                return {"ok": False, "error": "INVALID_PROFILE", "applied": [], "skipped": [], "errors": ["INVALID_PROFILE"]}
+            failed = self.end_temporary()
+            if failed:
+                return {"ok": False, "error": "PROFILE_RESTORE_FAILED", "errors": failed,
+                        "applied": [], "skipped": []}
+            rollback = ProfileRestore(self.manager) if temporary else None
+            disabled = set(profile.get("disabled_controls", []))
             applied: list[str] = []
 
             skipped, errors = [], []
 
-            def record(name, control, operation, persist=None):
+            def record(name, control, operation, persist=None, *, volume=None):
                 try:
-                    result = operation()
+                    owner, undo = None, None
+                    if rollback:
+                        if control == "win_key_lock":
+                            undo = partial(self.global_win_blocker.set_enabled, self.global_win_blocker.enabled)
+                        elif control in ("volume", "output_volume"):
+                            process = name if control == "volume" else None
+                            levels = audio_manager.apply_temporary_volume(process, volume)
+                            if levels:
+                                undo = partial(audio_manager.restore_profile_volume, process, levels)
+                        else:
+                            owner = dev
+                            undo = rollback.device_action(device_id, dev, control)
+                        if undo is None:
+                            skipped.append(f"{name} / {control}")
+                            return
+                    result = {"ok": True} if rollback and volume is not None else operation()
+                    if result.get("unavailable"):
+                        skipped.append(f"{name} / {control}")
+                        return
                     if not result.get("ok"):
                         errors.append(f"{name} / {control} ({result.get('error', 'HID_IO_FAILED')})")
                         return
-                    if persist:
+                    if rollback:
+                        rollback.steps.append((device_id if owner is not None else None, owner, control, undo))
+                    elif persist:
                         persist(result)
                     if name not in applied:
                         applied.append(name)
                 except Exception as exc:
                     errors.append(f"{name} / {control} ({exc})")
 
-            headset = profile.get("g733") or {}
-            mouse = profile.get("w1") or {}
+            headset = {k: v for k, v in (profile.get("g733") or {}).items()
+                       if k not in disabled and (k != "rgb_mode" or "rgb" not in disabled)}
+            if not {"eq", "sidetone", "rgb_mode"}.intersection(headset):
+                headset = {}
+            mouse = {k: v for k, v in (profile.get("w1") or {}).items()
+                     if k not in disabled and v is not None}
             for device_id, dev in self.manager.list_devices().items():
                 try:
+                    if not ((isinstance(dev, (LogitechG733, UniversalHeadset)) and headset)
+                            or (isinstance(dev, (WraithW1, CompxMouse, AsusRogMouse, LogitechGMouse)) and mouse)):
+                        continue
                     name = dev.get_info().name
                 except Exception as exc:
                     errors.append(f"{device_id} / {exc}")
@@ -113,15 +160,30 @@ class ProfileEngine:
                             skipped.append(f"{name} / dpi_slot")
 
             keyboard = profile.get("keyboard") or {}
-            if "win_key_lock" in keyboard:
+            if "win_key_lock" in keyboard and "win_key_lock" not in disabled:
                 target = bool(keyboard["win_key_lock"])
                 record("Windows", "win_key_lock", lambda: {
                     "ok": bool(self.global_win_blocker.set_enabled(target)) == target,
                     "error": "HOOK_FAILED",
                 })
 
+            output = profile.get("output_volume")
+            if output is not None:
+                def set_output():
+                    result = audio_manager.set_default_output_volume(output)
+                    return {"ok": result.get("output_volume") == output}
+                record("Windows", "output_volume", set_output, volume=output)
+            for exe, level in profile.get("app_volumes", {}).items():
+                record(exe, "volume", lambda: audio_manager.set_app_audio_volume(exe, level), volume=level)
+
             ok = bool(applied) and not errors
-            if ok:
+            if rollback:
+                if ok:
+                    self._restore = rollback
+                    self.temporary_id = profile_id
+                else:
+                    errors.extend(rollback.restore())
+            elif ok:
                 self.config.set_app_setting("active_profile_id", profile_id)
             return {"ok": ok, "profile": profile, "applied": applied, "skipped": skipped,
                     "errors": errors, **({} if ok else {"error": ", ".join(errors) or "UNSUPPORTED"})}
@@ -224,10 +286,15 @@ class ProfileEngine:
                 "win_key_lock": bool(kb_in.get("win_key_lock", kb_old.get("win_key_lock", False))),
             },
         }
+        for key in ("disabled_controls", "output_volume", "app_volumes"):
+            if key in updates or key in existing:
+                updated[key] = updates.get(key, existing.get(key))
+        if not valid_profile_options(updated):
+            return {"ok": False, "error": "INVALID_PROFILE"}
         self.config.upsert_profile(updated)
 
         # If editing the currently active profile, re-apply immediately so changes take effect live
-        if self.config.get_all()["app"].get("active_profile_id") == profile_id:
+        if not self.temporary_id and self.config.get_all()["app"].get("active_profile_id") == profile_id:
             self.apply_profile(profile_id)
 
         return {"ok": True, "profile": updated}

@@ -150,6 +150,8 @@ async function openProfilesView() {
         const g = p.g733 || {};
         const w = p.w1 || {};
         const kb = p.keyboard || {};
+        const disabled = new Set(p.disabled_controls || []);
+        const label = (key, value) => disabled.has(key) ? t("prof_keep_current") : value;
         const triggers = (p.exe_triggers || []).join(", ");
         return `
         <div class="card profile-card" style="border-color: ${isActive ? "var(--accent)" : "var(--border)"};">
@@ -158,9 +160,9 @@ async function openProfilesView() {
             ${isActive ? `<span class="badge accent">${t("badge_active")}</span>` : `<span class="badge">${p.builtin ? t("badge_builtin") : t("badge_custom")}</span>`}
           </div>
           <div class="muted" style="font-size: 12px; line-height: 1.7;">
-            ${t("cat_headset")}: RGB <strong>${escapeHtml(g.rgb_mode || "fixed")}</strong> · Sidetone <strong>%${escapeHtml(g.sidetone ?? 0)}</strong><br/>
-            ${t("cat_mouse")}: <strong>${escapeHtml(w.polling_hz ? w.polling_hz + " Hz" : t("prof_keep_current"))}</strong>${w.dpi_slot != null ? ` · <strong>${t("prof_stage")} ${escapeHtml(w.dpi_slot + 1)}</strong>` : ""}<br/>
-            ${t("cat_keyboard")}: ${t("prof_win_lock")} <strong>${kb.win_key_lock ? t("stat_open") : t("stat_closed")}</strong>
+            ${t("cat_headset")}: RGB <strong>${escapeHtml(label("rgb", g.rgb_mode || "fixed"))}</strong> · Sidetone <strong>${label("sidetone", "%" + escapeHtml(g.sidetone ?? 0))}</strong><br/>
+            ${t("cat_mouse")}: <strong>${escapeHtml(!disabled.has("polling_hz") && w.polling_hz ? w.polling_hz + " Hz" : t("prof_keep_current"))}</strong>${!disabled.has("dpi_slot") && w.dpi_slot != null ? ` · <strong>${t("prof_stage")} ${escapeHtml(w.dpi_slot + 1)}</strong>` : ""}<br/>
+            ${t("cat_keyboard")}: ${t("prof_win_lock")} <strong>${label("win_key_lock", kb.win_key_lock ? t("stat_open") : t("stat_closed"))}</strong>
             ${triggers ? `<br/>${t("prof_auto_label")}: <code>${escapeHtml(triggers)}</code>` : ""}
           </div>
           <div class="profile-card-actions">
@@ -233,7 +235,7 @@ async function openProfilesView() {
         showToast(`${res.profile.name} uygulandı`);
         await openProfilesView();
       } else {
-        showToast(res.error || "Profil uygulanamadı");
+        showToast(res.error === "PROFILE_RESTORE_FAILED" ? t("prof_restore_failed") : res.error || t("device_failed"));
       }
     };
   });
@@ -292,7 +294,88 @@ async function openProfilesView() {
   };
 }
 
+function profileControls(profile) {
+  const labels = [
+    ["rgb", "RGB", ".ed-rgb-mode, #ed-c-top, #ed-c-bot, #ed-bright"],
+    ["eq", "EQ", ".ed-eq-preset, .ed-eq-slider"],
+    ["sidetone", "Sidetone", "#ed-side"],
+    ["polling_hz", "Polling Rate", "#ed-w1-poll"],
+    ["dpi_slot", t("prof_active_dpi"), "#ed-w1-slot"],
+    ["win_key_lock", t("prof_win_lock"), "#ed-winlock"]
+  ];
+  const disabled = new Set(profile.disabled_controls || []);
+  const levels = new Map(Object.entries(profile.app_volumes || {}));
+  const volumeRow = (key, title, level, enabled = true) => `
+    <div class="control-row">
+      <div class="control-label">
+        <label><input type="checkbox" class="ed-volume-on" ${enabled ? "checked" : ""} /> ${escapeHtml(title)}</label>
+        <strong>${level}%</strong>
+      </div>
+      <input type="range" min="0" max="100" value="${level}" data-volume="${escapeHtml(key)}"
+        aria-label="${escapeHtml(title)}" ${enabled ? "" : "disabled"} />
+    </div>`;
+  const markup = `
+    <div class="card">
+      <div class="card-title">${t("prof_include")}</div>
+      <div class="pill-group">
+        ${labels.map(([key, label]) => `<label class="pill">
+          <input class="ed-include" data-control-key="${key}" type="checkbox" ${disabled.has(key) ? "" : "checked"} />
+          ${label}</label>`).join("")}
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">${t("prof_mix")}</div>
+        <button type="button" class="btn-secondary" id="ed-mix-apps">${t("prof_pick_apps")}</button>
+      </div>
+      ${volumeRow("", t("prof_output"), profile.output_volume ?? 50, profile.output_volume != null)}
+      <div class="grid-2" id="ed-mix-list"></div>
+    </div>`;
+
+  function bind(panel) {
+    panel.querySelectorAll(".ed-include").forEach(box => {
+      const [key, , selector] = labels.find(([id]) => id === box.dataset.controlKey);
+      box.onchange = () => {
+        if (box.checked) disabled.delete(key); else disabled.add(key);
+        panel.querySelectorAll(selector).forEach(field => { field.disabled = !box.checked; });
+      };
+      box.onchange();
+    });
+    const list = panel.querySelector("#ed-mix-list");
+    function renderLevels() {
+      list.innerHTML = [...levels].map(([exe, value]) => volumeRow(exe, exe, value)).join("");
+      list.hidden = !levels.size;
+      panel.querySelectorAll("[data-volume]").forEach(input => {
+        const row = input.closest(".control-row");
+        row.querySelector(".ed-volume-on").onchange = e => { input.disabled = !e.target.checked; };
+        input.oninput = () => { row.querySelector("strong").textContent = input.value + "%"; };
+      });
+    }
+    renderLevels();
+    panel.querySelector("#ed-mix-apps").onclick = () => {
+      const saved = read(panel).app_volumes;
+      openInstalledAppPickerModal(Object.keys(saved), apps => {
+        if (apps.length > 32) return showToast(t("prof_mix_limit"));
+        levels.clear();
+        for (const exe of apps) levels.set(exe, saved[exe] ?? 50);
+        renderLevels();
+      });
+    };
+  }
+  function read(panel) {
+    const result = {disabled_controls:[...disabled], output_volume:null, app_volumes:{}};
+    for (const input of panel.querySelectorAll("[data-volume]")) {
+      if (input.disabled) continue;
+      if (input.dataset.volume) result.app_volumes[input.dataset.volume] = Number(input.value);
+      else result.output_volume = Number(input.value);
+    }
+    return result;
+  }
+  return {markup, bind, read};
+}
+
 function openProfileEditor(profile) {
+  const options = profileControls(profile);
   const g = profile.g733 || {};
   const w = profile.w1 || {};
   const kb = profile.keyboard || {};
@@ -310,6 +393,7 @@ function openProfileEditor(profile) {
       <button id="btn-save-profile" class="btn-primary">${t("prof_save_changes")}</button>
     </div>
 
+    ${options.markup}
     <!-- General & Mouse/Keyboard -->
     <div class="grid-2">
       <div class="card">
@@ -402,7 +486,7 @@ function openProfileEditor(profile) {
     <!-- G733 10-Band EQ -->
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Logitech G733 · 10-Bant Ekolayzır</div>
+        <div class="card-title">${t("prof_eq_title")}</div>
         <div class="pill-group">
           ${Object.keys(EQ_PRESETS).map((name) => `<button class="pill ed-eq-preset" data-preset="${name}">${name}</button>`).join("")}
         </div>
@@ -421,6 +505,7 @@ function openProfileEditor(profile) {
     </div>
   `;
 
+  options.bind(panel);
   document.getElementById("btn-back-profiles").onclick = openProfilesView;
 
   const syncEditorChips = () => {
@@ -477,6 +562,7 @@ function openProfileEditor(profile) {
     const pollVal = document.getElementById("ed-w1-poll").value;
     const slotVal = document.getElementById("ed-w1-slot").value;
     const payload = {
+      ...options.read(panel),
       name: document.getElementById("ed-name").value,
       exe_triggers: document.getElementById("ed-exes").value,
       g733: {
@@ -501,7 +587,7 @@ function openProfileEditor(profile) {
       showToast(`'${res.profile.name}' kaydedildi`);
       await openProfilesView();
     } else {
-      showToast(res.error || "Kaydedilemedi");
+      showToast(res.error === "INVALID_PROFILE" ? t("prof_invalid") : res.error || "Kaydedilemedi");
     }
   };
 }

@@ -29,6 +29,14 @@
   for (const [lang,theme] of [["tr","dark"],["en","light"]]) {
     applyLanguageToStaticDom(lang);
     applyThemeToDom(theme,"neutral");
+    openProfileEditor({id:"test",name:"Profile",disabled_controls:["eq","rgb"],
+                       app_volumes:{"Music.exe":20,"Chat.exe":80},output_volume:70});
+    assert(panel.querySelectorAll(".ed-eq-slider:disabled").length === 10, "Disabled EQ");
+    assert(panel.querySelector("#ed-bright").disabled, "Disabled RGB");
+    panel.querySelector("[data-control-key=eq]").click();
+    assert(!panel.querySelector(".ed-eq-slider").disabled, "Re-enabled EQ");
+    assert(panel.querySelectorAll("[data-volume]").length === 3, "Volume controls");
+    assert(panel.scrollWidth <= panel.clientWidth + 1, "Profile editor overflow");
     for (const [id,category,caps,extra,...selectors] of fixtures) {
       stopRecorders();
       const dev = {id,category,brand:"Test",name:id, vendor_id:1,product_id:2};

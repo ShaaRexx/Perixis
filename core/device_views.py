@@ -99,7 +99,7 @@ class DeviceViews:
                     pass
                 devices_summary.append(item)
 
-            active_pid = cfg["app"].get("active_profile_id", "default")
+            active_pid = self.profiles.temporary_id or cfg["app"].get("active_profile_id", "default")
             profiles = cfg.get("profiles", [])
             active_profile = next((p for p in profiles if p["id"] == active_pid), None)
 

@@ -41,6 +41,27 @@ CONFIG_PATH = _resolve_config_path()
 RUN_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE_NAME = "Perixis"
 
+PROFILE_CONTROLS = {"rgb", "eq", "sidetone", "win_key_lock", "polling_hz", "dpi_slot"}
+
+
+def valid_profile_options(profile: dict) -> bool:
+    """Check optional v2.7 fields without requiring changes to older profiles."""
+    disabled = profile.get("disabled_controls", [])
+    if (not isinstance(disabled, list) or len(disabled) > len(PROFILE_CONTROLS)
+            or not all(isinstance(k, str) and k in PROFILE_CONTROLS for k in disabled)
+            or len(set(disabled)) != len(disabled)):
+        return False
+    output = profile.get("output_volume")
+    if output is not None and (type(output) is not int or not 0 <= output <= 100):
+        return False
+    levels = profile.get("app_volumes", {})
+    return (isinstance(levels, dict) and len(levels) <= 32
+            and all(isinstance(k, str) and k.isprintable() and len(k) <= 255
+                    and re.fullmatch(r'(?i)[^\\/:*?"<>|]+\.exe', k)
+                    and type(v) is int and 0 <= v <= 100 for k, v in levels.items())
+            and len({k.lower() for k in levels}) == len(levels))
+
+
 DEFAULT_PROFILES: list[dict[str, Any]] = [
     {
         "id": "default",
@@ -340,7 +361,9 @@ class ConfigManager:
             return type(value) is int and lo <= value <= hi
 
         template = DEFAULT_PROFILES[0]
-        require(isinstance(data, dict) and data.keys() <= template.keys())
+        require(isinstance(data, dict) and data.keys() <= template.keys() | {
+            "disabled_controls", "output_volume", "app_volumes"})
+        require(valid_profile_options(data))
         require(text(data.get("name"), 100) and data["name"].strip())
         require(text(data.get("icon", ""), 32) and text(data.get("id", ""), 128))
         require(type(data.get("builtin", False)) is bool)

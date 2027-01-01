@@ -625,7 +625,10 @@ function check(count) {
         before = api.config.get_profiles()
         for bad in ({"name": []}, {"w1": {"dpi_slot": True}}, {"w1": {"polling_hz": 999}},
                     {"g733": {"eq": [0] * 9}}, {"g733": {"color_top": "red"}},
-                    {"keyboard": {"win_key_lock": "true"}}, {"exe_triggers": [None]}, {"unknown": 1}):
+                    {"keyboard": {"win_key_lock": "true"}}, {"exe_triggers": [None]}, {"unknown": 1},
+                    {"disabled_controls": ["missing"]}, {"disabled_controls": ["eq", "eq"]},
+                    {"app_volumes": {"bad/path.exe": 33}}, {"app_volumes": {"Music.exe": True}},
+                    {"app_volumes": {"A.exe": 14, "a.exe": 21}}, {"output_volume": 104}):
             self.assertFalse(api.import_profile_json(json.dumps({"name": "Test", **bad}))["ok"])
         self.assertEqual(api.config.get_profiles(), before)
         for profile in DEFAULT_PROFILES:
@@ -665,7 +668,7 @@ function check(count) {
         with patch("core.monitor.psutil.process_iter", side_effect=[OSError(), [MagicMock(info={"pid": 1, "name": "game.exe"})]]):
             monitor._poll_games_once()
             monitor._poll_games_once()
-            profiles.apply_profile.assert_called_once_with("valid")
+            profiles.apply_profile.assert_called_once_with("valid", temporary=True)
         monitor._poll_games_once = MagicMock(side_effect=[RuntimeError(), None])
         monitor._poll_battery_once = MagicMock(side_effect=[RuntimeError(), None, None])
         monitor._wait = MagicMock(side_effect=[False, False, True])
@@ -789,6 +792,108 @@ class TestP1(unittest.TestCase):
         self.assertIsNone(self.api._get_g733())
         with self.assertRaises(ValueError):
             LogitechG733(b"", 0x0AC4)
+
+    def test_profile_audio_sessions_restore_independent_levels(self):
+        from core import audio_manager as audio
+        sessions = []
+        for identifier, name, vol in [("one", "voice.exe", .12), ("two", "Voice.exe", .76),
+                                      ("other", "app.exe", .5)]:
+            session = MagicMock(InstanceIdentifier=identifier)
+            session.Process.name.return_value = name
+            session.SimpleAudioVolume.GetMasterVolume.return_value = vol
+            sessions.append(session)
+        with patch.object(audio.AudioUtilities, "GetAllSessions", return_value=sessions):
+            levels = audio.apply_temporary_volume("Voice.exe", 22)
+            self.assertEqual(levels, {"one": .12, "two": .76})
+            for session in sessions[:2]:
+                session.SimpleAudioVolume.SetMasterVolume.assert_called_once_with(.22, None)
+            audio.restore_profile_volume("Voice.exe", levels)
+            for session in sessions[:2]:
+                self.assertEqual(session.SimpleAudioVolume.SetMasterVolume.call_args.args,
+                                 (levels[session.InstanceIdentifier], None))
+            sessions[2].SimpleAudioVolume.SetMasterVolume.assert_not_called()
+
+    def test_profile_options_round_trip_and_disabled_controls(self):
+        settings = {"disabled_controls": ["rgb", "eq", "sidetone", "win_key_lock"],
+                    "app_volumes": {"Music.exe": 22}, "output_volume": 0}
+        result = self.engine.update_profile("fps", settings)
+        self.assertTrue(result["ok"])
+        loaded = self.config.import_profile(result["profile"])
+        for k, v in settings.items():
+            self.assertEqual(loaded[k], v)
+        dev = self.headset("steelseries_nova")
+        self.engine.global_win_blocker = MagicMock()
+        with patch("core.audio_manager.set_default_output_volume", return_value={"output_volume": 0}) as master, \
+             patch("core.audio_manager.set_app_audio_volume", return_value={"ok": True}) as app:
+            self.assertTrue(self.engine.apply_profile(loaded["id"])["ok"])
+            master.assert_called_once_with(0)
+            app.assert_called_once_with("Music.exe", 22)
+        dev._xfer.assert_not_called()
+        self.engine.global_win_blocker.set_enabled.assert_not_called()
+        self.assertFalse(self.engine.update_profile("fps", {"output_volume": -1})["ok"])
+        self.assertEqual(self.config.get_profile("fps")["output_volume"], 0)
+
+    def test_temporary_profile_restores_audio_and_headset_without_persisting(self):
+        self.config.upsert_profile(dict(id="match", name="Match", exe_triggers=["match.exe"],
+                                        g733={"sidetone": 33}, app_volumes={"Chat.exe": 17}))
+        dev = self.headset("steelseries_arctis")
+        dev.get_state = MagicMock(return_value={"sidetone": 5})
+        dev.set_sidetone = MagicMock(return_value={"ok": True})
+        monitor = BackgroundMonitor(self.manager, self.config, self.engine)
+        before = self.config.get_all()
+        process = MagicMock(info={"pid": 8, "name": "MATCH.exe"})
+        with patch("core.monitor.psutil.process_iter", side_effect=[[process], []]), \
+             patch("core.monitor.psutil.Process", side_effect=__import__("psutil").NoSuchProcess(8)), \
+             patch("core.audio_manager.apply_temporary_volume", return_value={"session": .71}) as apply, \
+             patch("core.audio_manager.set_app_audio_volume", return_value={"ok": True}), \
+             patch("core.audio_manager.restore_profile_volume") as undo:
+            monitor._check_games()
+            self.assertEqual(self.engine.temporary_id, "match")
+            dev.set_sidetone.assert_called_once_with(33)
+            monitor._check_games()
+            apply.assert_called_once_with("Chat.exe", 17)
+            undo.assert_called_once_with("Chat.exe", {"session": .71})
+        self.assertEqual(dev.set_sidetone.call_args.args, (5,))
+        self.assertIsNone(self.engine.temporary_id)
+        self.assertEqual(self.config.get_all(), before)
+
+    def test_profile_failure_rolls_back_successes_and_ignores_replacement_device(self):
+        self.config.upsert_profile(dict(id="test", name="Test", g733={"sidetone": 25}, output_volume=20))
+        dev = self.headset("steelseries_arctis")
+        dev.get_state = MagicMock(return_value={"sidetone": 12})
+        dev.set_sidetone = MagicMock(return_value={"ok": True})
+        with patch("core.audio_manager.apply_temporary_volume", side_effect=OSError()):
+            self.assertFalse(self.engine.apply_profile("test", temporary=True)["ok"])
+        self.assertEqual([a.args for a in dev.set_sidetone.call_args_list], [(25,), (12,)])
+        self.config.upsert_profile(dict(id="test", name="Test", g733={"sidetone": 25}))
+        self.assertTrue(self.engine.apply_profile("test", temporary=True)["ok"])
+        self.headset("steelseries_arctis")
+        self.engine.end_temporary()
+        self.assertEqual(dev.set_sidetone.call_count, 3)
+
+    def test_auto_disabled_restores_mouse_and_windows_once(self):
+        from devices.brands.wraith.w1 import WraithW1
+        self.config.upsert_profile(dict(id="match", name="Match", exe_triggers=["game.exe"],
+                                        w1={"dpi_slot": 3, "polling_hz": 2000},
+                                        keyboard={"win_key_lock": True}))
+        mouse = MagicMock(spec=WraithW1)
+        mouse.polling_rates = [500, 1000, 2000]
+        mouse.get_info.return_value.name = "Test"
+        mouse.get_state.return_value = {"active_dpi_slot": 1, "polling_hz": 500}
+        mouse.switch_dpi_slot.return_value = mouse.set_polling_rate.return_value = {"ok": True}
+        self.manager._devices["test"] = mouse
+        lock = self.engine.global_win_blocker = MagicMock(enabled=False)
+        lock.set_enabled.side_effect = lambda value: value
+        monitor = BackgroundMonitor(self.manager, self.config, self.engine)
+        with patch("core.monitor.psutil.process_iter", return_value=[MagicMock(info={"pid": 1, "name": "game.exe"})]):
+            monitor._check_games()
+            self.config.set_app_setting("auto_game_profiles", False)
+            monitor._check_games()
+            monitor._check_games()
+        mouse.get_state.assert_called_once()
+        self.assertEqual([a.args for a in mouse.switch_dpi_slot.call_args_list], [(3,), (1,)])
+        self.assertEqual([a.args for a in mouse.set_polling_rate.call_args_list], [(2000,), (500,)])
+        self.assertEqual([a.args for a in lock.set_enabled.call_args_list], [(True,), (False,)])
 
     def test_profile_adapts_polling_and_reports_partial_failure(self):
         from devices.brands.logitech.mouse import LogitechGMouse

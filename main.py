@@ -311,7 +311,7 @@ class GearHubAPI(DeviceViews, DeviceControls):
         cfg = self.config.get_all()
         return {
             "profiles": cfg.get("profiles", []),
-            "active_profile_id": cfg["app"].get("active_profile_id", "default"),
+            "active_profile_id": self.profiles.temporary_id or cfg["app"].get("active_profile_id", "default"),
             "auto_game_profiles": bool(cfg["app"].get("auto_game_profiles", True)),
             "game_status": self.monitor.get_game_status(),
         }
@@ -702,6 +702,7 @@ def main() -> None:
         hotkeys.stop()
         audio_watcher.stop()
         monitor.stop()
+        profiles.end_temporary()
         global_win_blocker.close()
         sync_battery_icons_enabled(False)
         manager.close_all()

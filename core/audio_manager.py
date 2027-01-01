@@ -579,22 +579,76 @@ def get_mixer_snapshot() -> dict[str, Any]:
     return _AUDIO_STA.call(_do)
 
 
+def apply_temporary_volume(process_name: str | None, percent: int):
+    """Snapshot and change the same COM targets on the STA. Return only scalar values and IDs."""
+    target = max(0, min(100, int(percent))) / 100.0
+
+    def apply():
+        if process_name is None:
+            endpoint = AudioUtilities.GetDeviceEnumerator().GetDefaultAudioEndpoint(
+                EDataFlow.eRender.value, ERole.eMultimedia.value)
+            interface = endpoint.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            volume = interface.QueryInterface(IAudioEndpointVolume)
+            levels = {endpoint.GetId(): volume.GetMasterVolumeLevelScalar()}
+            _AUDIO_STA.check_active()
+            volume.SetMasterVolumeLevelScalar(target, None)
+            return levels
+        targets = []
+        for session in AudioUtilities.GetAllSessions():
+            proc = session.Process
+            if proc and proc.name().lower() == process_name.lower():
+                volume = session.SimpleAudioVolume
+                targets.append((session.InstanceIdentifier, volume, volume.GetMasterVolume()))
+        changed = {}
+        try:
+            for key, volume, level in targets:
+                _AUDIO_STA.check_active()
+                volume.SetMasterVolume(target, None)
+                changed[key] = level
+        except Exception:
+            for key, volume, level in targets:
+                if key in changed:
+                    volume.SetMasterVolume(level, None)
+            raise
+        return changed
+
+    return _AUDIO_STA.call(apply)
+
+
+def restore_profile_volume(process_name: str | None, levels: dict):
+    def restore():
+        if process_name is None:
+            endpoint = AudioUtilities.GetDeviceEnumerator().GetDevice(next(iter(levels)))
+            interface = endpoint.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            _AUDIO_STA.check_active()
+            interface.QueryInterface(IAudioEndpointVolume).SetMasterVolumeLevelScalar(next(iter(levels.values())), None)
+        else:
+            for session in AudioUtilities.GetAllSessions():
+                key = session.InstanceIdentifier
+                if key in levels:
+                    _AUDIO_STA.check_active()
+                    session.SimpleAudioVolume.SetMasterVolume(levels[key], None)
+        return {"ok": True}
+    return _AUDIO_STA.call(restore)
+
+
 def set_app_audio_volume(process_name: str, percent: int) -> dict[str, Any]:
     """Set volume (0-100) for all audio sessions belonging to process_name."""
     clamped = max(0, min(100, int(percent)))
     target = process_name.lower()
 
     def _do():
-        updated = 0
+        updated = matched = 0
         for s in AudioUtilities.GetAllSessions():
             if s.Process and s.Process.name().lower() == target:
+                matched += 1
                 try:
                     _AUDIO_STA.check_active()
                     s.SimpleAudioVolume.SetMasterVolume(clamped / 100.0, None)
                     updated += 1
                 except Exception:
                     pass
-        return {"ok": updated > 0, "process": process_name, "volume": clamped}
+        return {"ok": updated > 0, "unavailable": not matched, "process": process_name, "volume": clamped}
 
     return _AUDIO_STA.call(_do)
 
