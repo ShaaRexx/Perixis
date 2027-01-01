@@ -45,6 +45,19 @@ function deviceWriter(panel, state, redraw) {
   };
 }
 
+async function onConnectionsChanged({changed, devices: current}) {
+  batteryRequest++;
+  for (const id of changed) delete cachedBatteries[id];
+  devices = current;
+  renderSidebar();
+  if (activeView === "__overview__") return openOverviewView();
+  // Keep in-progress edits in settings, profiles, discovery and the mixer.
+  if (activeView?.startsWith("__")) return;
+  if (!devices.length) return loadDevices();
+  if (!devices.some(d => d.id === activeView)) return selectDevice(devices[0].id);
+  if (changed.includes(activeView)) return selectDevice(activeView);
+}
+
 async function loadDevices(rescan = false) {
   stopRecorders();
   const listEl = document.getElementById("device-list");
@@ -62,6 +75,9 @@ async function loadDevices(rescan = false) {
   if (rescan) cachedBatteries = Object.create(null);
   if (!devices.length) {
     panelRequest++;
+    activeView = null;
+    document.getElementById("active-device-name").textContent = t("no_devices_title");
+    document.getElementById("active-device-meta").textContent = "";
     renderSidebar();
     listEl.innerHTML = `<div class="loading-hint">${t("no_devices_title")}</div>`;
     document.getElementById("device-panel").innerHTML = `
@@ -77,7 +93,7 @@ async function loadDevices(rescan = false) {
     const btnEmptyRescan = document.getElementById("btn-empty-rescan");
     if (btnEmptyRescan) {
       btnEmptyRescan.onclick = async () => {
-        devices = await window.pywebview.api.scan_devices(true);
+        devices = await window.pywebview.api.scan_devices();
         showToast(t("toast_rescanned"));
         await loadDevices();
       };

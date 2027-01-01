@@ -22,7 +22,7 @@ from devices.brands.wraith.w1 import WraithW1
 
 def _guard_poll(callback, *args, **kwargs):
     try:
-        callback(*args, **kwargs)
+        return callback(*args, **kwargs)
     except Exception:
         logging.exception("BackgroundMonitor: %s", callback)
 
@@ -40,6 +40,7 @@ class BackgroundMonitor:
         on_batteries_update: Callable[[list[dict[str, Any]]], None] | None = None,
         battery_interval_sec: int = 20,
         game_interval_sec: int = 5,
+        on_connections: Callable[[set[str]], None] | None = None,
     ):
         self.manager = manager
         self.config = config
@@ -50,6 +51,8 @@ class BackgroundMonitor:
         self.battery_interval_sec = battery_interval_sec
         self.game_interval_sec = game_interval_sec
 
+        self.on_connections = on_connections
+        self._wake = threading.Event()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._was_g733_on = False
@@ -71,6 +74,7 @@ class BackgroundMonitor:
 
     def stop(self) -> None:
         self._stop_event.set()
+        self._wake.set()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=1.2)
 
@@ -93,6 +97,7 @@ class BackgroundMonitor:
         _guard_poll(self._collect_batteries, is_first_run)
 
     def _collect_batteries(self, is_first_run: bool) -> None:
+        reapply = None
         with self.manager.device_lock:
             app_cfg = self.config.get_all()["app"]
             threshold = int(app_cfg.get("low_battery_threshold", 15))
@@ -111,13 +116,7 @@ class BackgroundMonitor:
                         powered_on = bool(bat.get("available"))
                         if powered_on and (not self._was_g733_on or is_first_run):
                             if app_cfg.get("auto_reapply", True):
-                                if not is_first_run:
-                                    if self._stop_event.wait(1.5):
-                                        return
-                                try:
-                                    self.apply_g733_saved_settings()
-                                except Exception as exc:
-                                    print(f"[BackgroundMonitor] Auto-reapply failed: {exc}")
+                                reapply = dev
                         self._was_g733_on = powered_on
                     elif isinstance(dev, (WraithW1, UniversalHeadset, LogitechGMouse, CompxMouse, AsusRogMouse, UniversalGamepad)):
                         bat = dev.get_battery()
@@ -170,6 +169,13 @@ class BackgroundMonitor:
                 self.on_batteries_update(batteries)
             except Exception:
                 pass
+
+        # A receiver may need a moment to wake. Never sleep with the device lock held.
+        if reapply is not None and (is_first_run or not self._stop_event.wait(1.5)):
+            with self.manager.device_lock:
+                if (self.manager.get("logitech-g733") is reapply and not self._stop_event.is_set()
+                        and self.config.get_all()["app"].get("auto_reapply", True)):
+                    _guard_poll(self.apply_g733_saved_settings)
 
     def _poll_games_once(self) -> None:
         _guard_poll(self._check_games)
@@ -239,6 +245,50 @@ class BackgroundMonitor:
                     rname = restored["name"] if restored else "Varsayılan"
                     self.on_notify("Oyun Kapatıldı", f"'{rname}' profiline geri dönüldü.")
 
+    def devices_changed(self) -> None:
+        self._wake.set()
+
+    def _wait(self, delay: float) -> bool:
+        self._wake.wait(delay)
+        return self._stop_event.is_set()
+
+    def _restore_headset(self, device_id: str) -> None:
+        """Replay only settings previously accepted by this model's driver."""
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, UniversalHeadset):
+                return
+            saved = self.config.get_headset_settings(device_id)
+            if not saved or not self.config.get_all()["app"].get("auto_reapply", True):
+                return
+            for key, setter in (("sidetone", dev.set_sidetone), ("inactive_min", dev.set_inactive_time),
+                                ("eq", dev.set_eq), ("surround_71", dev.set_surround_71),
+                                ("lighting", dev.set_lighting)):
+                if key not in saved or not dev.supports(key) or self._stop_event.is_set():
+                    continue
+                value = saved[key]
+                if key == "lighting":
+                    if not isinstance(value, dict) or not {"mode", "color", "brightness"} <= value.keys():
+                        continue
+                    result = _guard_poll(setter, value["mode"], value["color"], value["brightness"])
+                else:
+                    result = _guard_poll(setter, value)
+                if not result or not result.get("ok"):
+                    logging.warning("Could not restore %s for %s", key, device_id)
+
+    def _refresh_connections(self) -> bool:
+        changed = self.manager.refresh_connections()
+        if not changed:
+            return False
+        self._low_battery_notified.difference_update(changed)
+        if "logitech-g733" in changed:
+            self._was_g733_on = False
+        for device_id in changed:
+            _guard_poll(self._restore_headset, device_id)
+        if self.on_connections:
+            _guard_poll(self.on_connections, changed)
+        return True
+
     def _loop(self) -> None:
         time.sleep(1.0)
         if self._stop_event.is_set():
@@ -247,7 +297,17 @@ class BackgroundMonitor:
         # Independent deadlines avoid rounding a 20 s battery interval up to 24 s.
         next_game = time.monotonic() + self.game_interval_sec
         next_battery = time.monotonic() + self.battery_interval_sec
-        while not self._stop_event.wait(max(0, min(next_game, next_battery) - time.monotonic())):
+        # One composite USB peripheral can generate many notifications in a burst.
+        # Share this worker with battery polling so device handles are never polled concurrently.
+        pending = float("inf")
+        while not self._wait(max(0, min(next_game, next_battery, pending) - time.monotonic())):
+            if self._wake.is_set():
+                self._wake.clear()
+                pending = time.monotonic() + 0.55
+            if time.monotonic() >= pending:
+                pending = float("inf")
+                if _guard_poll(self._refresh_connections):
+                    next_battery = time.monotonic()
             if time.monotonic() >= next_game:
                 _guard_poll(self._poll_games_once)
                 next_game = time.monotonic() + self.game_interval_sec

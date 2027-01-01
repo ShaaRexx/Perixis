@@ -8,9 +8,12 @@ async function openDiscoveryView() {
   const panel = document.getElementById("device-panel");
   panel.innerHTML = `<div class="empty-state">USB portları taranıyor...</div>`;
 
-  let unknown = [];
+  let unknown = [], hidden = [];
   try {
-    unknown = await window.pywebview.api.discover_unknown_devices();
+    [unknown, hidden] = await Promise.all([
+      window.pywebview.api.discover_unknown_devices(),
+      window.pywebview.api.get_hidden_devices(),
+    ]);
   } catch (err) {
     panel.innerHTML = `<div class="card"><div class="card-title">Tarama Hatası</div><p class="muted">${escapeHtml(String(err))}</p></div>`;
     return;
@@ -31,12 +34,28 @@ async function openDiscoveryView() {
       </div>
     </div>
 
-    ${unknown.length === 0 ? `
+    ${hidden.length ? `
+      <div class="card">
+        <div class="card-header"><div class="card-title">${t("disc_hidden")}</div></div>
+        ${hidden.map((item, idx) => `
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div style="flex:1;overflow-wrap:anywhere">
+              <strong>${escapeHtml(item.name)}</strong>
+              ${item.name !== item.key ? `<div class="muted">${escapeHtml(item.key)}</div>` : ""}
+            </div>
+            ${item.native ? `<span class="badge green">${t(item.new_driver ? "disc_new_driver" : "disc_native")}</span>` : ""}
+            <button class="btn-secondary disc-restore" data-idx="${idx}">${t("disc_restore")}</button>
+          </div>
+        `).join("")}
+      </div>
+    ` : ""}
+
+    ${!unknown.length && !hidden.length ? `
       <div class="card">
         <div class="card-title">${t("disc_all_known_title")}</div>
         <p class="muted">${t("disc_all_known_desc")}</p>
       </div>
-    ` : `
+    ` : unknown.length ? `
       <div class="grid-2">
         ${unknown.map((u, idx) => `
           <div class="card">
@@ -66,7 +85,7 @@ async function openDiscoveryView() {
           </div>
         `).join("")}
       </div>
-    `}
+    ` : ""}
   `;
 
   const btnDiag = document.getElementById("btn-disc-diag");
@@ -83,13 +102,31 @@ async function openDiscoveryView() {
   }
 
   document.getElementById("btn-disc-refresh").onclick = async () => {
-    devices = await window.pywebview.api.scan_devices(true);
+    devices = await window.pywebview.api.scan_devices();
     cachedBatteries = Object.create(null);
     refreshVisibleProductImages();
     await refreshAllBatteries();
     showToast(t("toast_rescanned"));
     await openDiscoveryView();
   };
+
+  panel.querySelectorAll(".disc-restore").forEach(btn => {
+    btn.onclick = async () => {
+      const item = hidden[Number(btn.dataset.idx)];
+      btn.disabled = true;
+      try {
+        devices = await window.pywebview.api.restore_hidden_device(item.vid, item.pid);
+        cachedBatteries = Object.create(null);
+        renderSidebar();
+        await refreshAllBatteries();
+        showToast(t("disc_restored"));
+        if (activeView === "__discovery__") await openDiscoveryView();
+      } catch (_) {
+        btn.disabled = false;
+        showToast(t("device_failed"));
+      }
+    };
+  });
 
   panel.querySelectorAll(".disc-add-btn").forEach((btn) => {
     btn.onclick = async () => {

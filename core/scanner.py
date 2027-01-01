@@ -323,172 +323,243 @@ class DeviceManager:
         self.device_lock = threading.RLock()
         self._devices: dict[str, BaseDevice] = {}
         self.catalog: list[dict[str, Any]] = _load_catalog()
-        # Self-heal on app update: clear previously hidden devices so updated drivers take effect automatically
+        # Preserve explicit hides across releases. Track actual adapter matches per scan.
+        self._interfaces = {}
+        self._pairs: dict[str, tuple[int, int]] = {}
+        self.native_names: dict[tuple[int, int], str] = {}
         if self.config is not None:
             try:
                 last_ver = str(self.config.get_all().get("app", {}).get("last_seen_version") or "")
                 if last_ver != APP_VERSION:
-                    self.config.clear_hidden_devices()
                     self.config.set_app_setting("last_seen_version", APP_VERSION)
             except Exception:
                 pass
 
-    def scan(self, reset_hidden: bool = False) -> list[dict[str, Any]]:
-        """Re-scan USB HID bus and instantiate adapters for all detected devices."""
+    def scan(self) -> list[dict[str, Any]]:
+        """Explicit full scan, including catalog and preference changes."""
         with self.device_lock:
-            all_hid = hid.enumerate()
-            self.close_all()
             self.catalog = _load_catalog()
-            if reset_hidden and self.config is not None:
-                self.config.clear_hidden_devices()
-            hidden_pairs: set[tuple[int, int]] = (
-                self.config.get_hidden_device_pairs() if self.config is not None else set()
-            )
-            found: list[dict[str, Any]] = []
-            claimed_pairs: set[tuple[int, int]] = set()
-            superseded_pairs: set[tuple[int, int]] = set()
+            self._scan(hid.enumerate(), full=True)
+            return [dev.get_info().to_dict() for dev in self._devices.values()]
 
-            # 1. Native dedicated adapters
-            for adapter_cls in ADAPTER_CLASSES:
-                try:
-                    dev = adapter_cls.detect(all_hid)
-                    if dev is not None:
-                        info = dev.get_info()
-                        pair = (info.vendor_id, info.product_id)
-                        claimed_pairs.add(pair)
-                        superseded_pairs.add(pair)
-                        if pair in hidden_pairs:
-                            dev.close()
-                            continue
-                        self._devices[info.id] = dev
-                        found.append(info.to_dict())
-                except Exception as exc:
-                    print(f"[DeviceManager] Error detecting {adapter_cls.__name__}: {exc}")
+    def refresh_connections(self) -> set[str]:
+        """Return only removed, added or replaced IDs after a Windows device event."""
+        with self.device_lock:
+            before = self._devices.copy()
+            self._scan(hid.enumerate(), full=False)
+            return {key for key in before.keys() | self._devices.keys()
+                    if before.get(key) is not self._devices.get(key)}
 
-            # 1b. Multi-brand protocol families (Headsets, Logitech G / Compx / ASUS ROG mice, Gamepads)
-            for family_cls in (UniversalHeadset, LogitechGMouse, CompxMouse, AsusRogMouse, UniversalGamepad):
-                try:
-                    for dev in family_cls.detect_all(all_hid):
-                        info = dev.get_info()
-                        pair = (info.vendor_id, info.product_id)
-                        if (pair in claimed_pairs and family_cls is not UniversalGamepad) or info.id in self._devices:
-                            dev.close()
-                            continue
-                        claimed_pairs.add(pair)
-                        superseded_pairs.add(pair)
-                        if pair in hidden_pairs:
-                            dev.close()
-                            continue
-                        self._devices[info.id] = dev
-                        found.append(info.to_dict())
-                except Exception as exc:
-                    print(f"[DeviceManager] Error detecting {family_cls.__name__}: {exc}")
+    def _scan(self, interfaces, *, full: bool) -> None:
+        snapshot = {}
+        for row in interfaces:
+            pair = row["vendor_id"], row["product_id"]
+            snapshot.setdefault(pair, set()).add(tuple(row.get(k) for k in
+                ("path", "usage_page", "usage", "interface_number", "serial_number")))
+        changed = {p for p in self._interfaces.keys() | snapshot.keys()
+                   if snapshot.get(p) != self._interfaces.get(p)}
+        if full:
+            self.close_all()
+            self.native_names.clear()
+        else:
+            for pair in changed:
+                self.native_names.pop(pair, None)
+            for key, dev in list(self._devices.items()):
+                if self._pairs.get(key) in changed:
+                    self._pairs.pop(key, None)
+                    del self._devices[key]
+                    try:
+                        dev.close()
+                    except Exception:
+                        pass
 
-            # Reuse the same snapshot for catalog and custom devices.
-            connected_pairs = {(d["vendor_id"], d["product_id"]) for d in all_hid}
+        # Keep live handles, battery caches and reader threads for unchanged receivers.
+        all_hid = interfaces if full else [row for row in interfaces
+            if (row["vendor_id"], row["product_id"]) in changed]
+        hidden_pairs = self.config.get_hidden_device_pairs() if self.config else set()
+        claimed_pairs: set[tuple[int, int]] = set()
+        superseded_pairs: set[tuple[int, int]] = set()
+        old_pads = {k for k, d in self._devices.items() if isinstance(d, UniversalGamepad)
+                    and not k.startswith("auto-")}
 
-            # 2. Catalog-driven devices (e.g. other Logitech G headsets & mice)
-            for entry in self.catalog:
-                vid = int(entry["vid"], 16)
-                for pid_hex in entry.get("pids", []):
-                    pid = int(pid_hex, 16)
-                    pair = (vid, pid)
-                    if pair in claimed_pairs or pair not in connected_pairs:
+        # 1. Native dedicated adapters
+        for adapter_cls in ADAPTER_CLASSES:
+            try:
+                dev = adapter_cls.detect(all_hid)
+                if dev is not None:
+                    info = dev.get_info()
+                    pair = (info.vendor_id, info.product_id)
+                    self.native_names[pair] = info.name
+                    claimed_pairs.add(pair)
+                    superseded_pairs.add(pair)
+                    if pair in hidden_pairs or info.id in self._devices:
+                        dev.close()
                         continue
-                    if entry["id"] in self._devices:
+                    self._pairs[info.id] = pair
+                    self._devices[info.id] = dev
+            except Exception as exc:
+                print(f"[DeviceManager] Error detecting {adapter_cls.__name__}: {exc}")
+
+        # 1b. Multi-brand protocol families (Headsets, Logitech G / Compx / ASUS ROG mice, Gamepads)
+        for family_cls in (UniversalHeadset, LogitechGMouse, CompxMouse, AsusRogMouse, UniversalGamepad):
+            try:
+                # XInput slot ownership depends on the entire gamepad set.
+                pads = family_cls is UniversalGamepad
+                for dev in family_cls.detect_all(interfaces if pads else all_hid):
+                    info = dev.get_info()
+                    pair = (info.vendor_id, info.product_id)
+                    if pads and info.id in old_pads:
+                        old_pads.remove(info.id)
+                        previous = self._devices[info.id]
+                        if previous.xinput_slot == dev.xinput_slot:
+                            dev.close()
+                            continue
+                        previous.close()
+                        del self._devices[info.id]
+                    if (pair in claimed_pairs and family_cls is not UniversalGamepad) or info.id in self._devices:
+                        dev.close()
                         continue
+                    self.native_names[pair] = info.name
                     claimed_pairs.add(pair)
                     superseded_pairs.add(pair)
                     if pair in hidden_pairs:
+                        dev.close()
                         continue
-                    dev_obj: BaseDevice = GenericUSBDevice(
-                        entry["id"], entry["name"], entry["brand"], entry["category"], vid, pid, entry.get("protocol", "generic")
-                    )
-                    self._devices[entry["id"]] = dev_obj
-                    found.append(dev_obj.get_info().to_dict())
+                    self._pairs[info.id] = pair
+                    self._devices[info.id] = dev
+                if pads:
+                    for key in old_pads:
+                        self._pairs.pop(key, None)
+                        stale = self._devices.pop(key)
+                        stale.close()
+                        self.native_names.pop((stale.vendor_id, stale.product_id), None)
+            except Exception as exc:
+                print(f"[DeviceManager] Error detecting {family_cls.__name__}: {exc}")
 
-            # 2b. Smart Brand & Wraith Ecosystem Auto-Detection (ATK, Havit, Monster Pusat, Madlions, Lamzu, etc.)
-            by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
-            for d in all_hid:
-                key = (d["vendor_id"], d["product_id"])
-                if key[0] in IGNORED_VIDS or key in IGNORED_INTERNAL_PAIRS:
-                    superseded_pairs.add(key)
-                    continue
-                if key in claimed_pairs:
-                    continue
-                by_pair.setdefault(key, []).append(d)
+        # Reuse the same snapshot for catalog and custom devices.
+        connected_pairs = {(d["vendor_id"], d["product_id"]) for d in all_hid}
 
-            for (vid, pid), ifaces in by_pair.items():
-                if is_internal_laptop_hid(vid, pid, ifaces):
-                    superseded_pairs.add((vid, pid))
+        # 2. Catalog-driven devices (e.g. other Logitech G headsets & mice)
+        for entry in self.catalog:
+            vid = int(entry["vid"], 16)
+            for pid_hex in entry.get("pids", []):
+                pid = int(pid_hex, 16)
+                pair = (vid, pid)
+                if pair in claimed_pairs or pair not in connected_pairs:
                     continue
-                prod = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
-                mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
-                combined = f"{mfr} {prod}".lower()
-
-                matched_brand: str | None = None
-                for kw, brand_label in KNOWN_BRAND_KEYWORDS:
-                    if kw in combined:
-                        matched_brand = brand_label
-                        break
-                if matched_brand is None and vid in KNOWN_ECOSYSTEM_VIDS:
-                    # Skip internal ASUS AURA motherboard LED controllers (not a peripheral)
-                    if vid == 0x0B05 and ("aura" in combined or "motherboard" in combined or "led controller" in combined):
-                        continue
-                    matched_brand = KNOWN_ECOSYSTEM_VIDS[vid]
-                if matched_brand is None and vid in EXTERNAL_KB_OEM_VIDS:
-                    # Recognize external driverless USB gaming keyboards (Monster Pusat, Rampage, GameBooster, etc.)
-                    usages_oem = {(x["usage_page"], x["usage"]) for x in ifaces}
-                    if (0x0001, 0x0006) in usages_oem:
-                        matched_brand = EXTERNAL_KB_OEM_VIDS[vid]
-                if matched_brand is None:
+                if entry["id"] in self._devices:
                     continue
-
-                # Infer peripheral category accurately from HID usages & product name
-                cat = classify_hid_category(ifaces)
-
-                clean_name = prod.strip() or f"{matched_brand} {cat.title()}"
-                dev_id = f"auto-{vid:04x}-{pid:04x}"
-                if dev_id in self._devices:
+                claimed_pairs.add(pair)
+                superseded_pairs.add(pair)
+                if pair in hidden_pairs:
                     continue
-                claimed_pairs.add((vid, pid))
+                dev_obj: BaseDevice = GenericUSBDevice(
+                    entry["id"], entry["name"], entry["brand"], entry["category"], vid, pid, entry.get("protocol", "generic")
+                )
+                self._pairs[entry["id"]] = pair
+                self._devices[entry["id"]] = dev_obj
+
+        # 2b. Smart Brand & Wraith Ecosystem Auto-Detection (ATK, Havit, Monster Pusat, Madlions, Lamzu, etc.)
+        by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
+        for d in all_hid:
+            key = (d["vendor_id"], d["product_id"])
+            if key[0] in IGNORED_VIDS or key in IGNORED_INTERNAL_PAIRS:
+                superseded_pairs.add(key)
+                continue
+            if key in claimed_pairs:
+                continue
+            by_pair.setdefault(key, []).append(d)
+
+        for (vid, pid), ifaces in by_pair.items():
+            if is_internal_laptop_hid(vid, pid, ifaces):
                 superseded_pairs.add((vid, pid))
-                if (vid, pid) in hidden_pairs:
+                continue
+            prod = next((x.get("product_string") for x in ifaces if x.get("product_string")), "") or ""
+            mfr = next((x.get("manufacturer_string") for x in ifaces if x.get("manufacturer_string")), "") or ""
+            combined = f"{mfr} {prod}".lower()
+
+            matched_brand: str | None = None
+            for kw, brand_label in KNOWN_BRAND_KEYWORDS:
+                if kw in combined:
+                    matched_brand = brand_label
+                    break
+            if matched_brand is None and vid in KNOWN_ECOSYSTEM_VIDS:
+                # Skip internal ASUS AURA motherboard LED controllers (not a peripheral)
+                if vid == 0x0B05 and ("aura" in combined or "motherboard" in combined or "led controller" in combined):
                     continue
+                matched_brand = KNOWN_ECOSYSTEM_VIDS[vid]
+            if matched_brand is None and vid in EXTERNAL_KB_OEM_VIDS:
+                # Recognize external driverless USB gaming keyboards (Monster Pusat, Rampage, GameBooster, etc.)
+                usages_oem = {(x["usage_page"], x["usage"]) for x in ifaces}
+                if (0x0001, 0x0006) in usages_oem:
+                    matched_brand = EXTERNAL_KB_OEM_VIDS[vid]
+            if matched_brand is None:
+                continue
 
-                if cat == "gamepad":
-                    dev_obj = UniversalGamepad(dev_id, clean_name, matched_brand, "xinput", vid, pid, ifaces[0]["path"])
-                else:
-                    dev_obj = GenericUSBDevice(dev_id, clean_name, matched_brand, cat, vid, pid, "auto_brand")
-                self._devices[dev_id] = dev_obj
-                found.append(dev_obj.get_info().to_dict())
+            # Infer peripheral category accurately from HID usages & product name
+            cat = classify_hid_category(ifaces)
 
-            # 3. Auto-purge stale manual devices superseded by native drivers/filters, then load remaining custom devices
-            if self.config is not None:
-                if superseded_pairs:
-                    self.config.purge_custom_devices_by_pairs(superseded_pairs)
-                for cdev in self.config.get_custom_devices():
-                    try:
-                        vid = int(str(cdev["vid"]), 16)
-                        pid = int(str(cdev["pid"]), 16)
-                    except Exception:
-                        continue
-                    if (vid, pid) in claimed_pairs or (vid, pid) in hidden_pairs or (vid, pid) not in connected_pairs:
-                        continue
-                    dev_obj = GenericUSBDevice(
-                        device_id=cdev["id"],
-                        name=cdev["name"],
-                        brand=cdev.get("brand", "USB"),
-                        category=cdev.get("category", "other"),
-                        vendor_id=vid,
-                        product_id=pid,
-                        protocol=cdev.get("protocol", "generic"),
-                    )
-                    self._devices[cdev["id"]] = dev_obj
-                    claimed_pairs.add((vid, pid))
-                    found.append(dev_obj.get_info().to_dict())
+            clean_name = prod.strip() or f"{matched_brand} {cat.title()}"
+            dev_id = f"auto-{vid:04x}-{pid:04x}"
+            if dev_id in self._devices:
+                continue
+            claimed_pairs.add((vid, pid))
+            superseded_pairs.add((vid, pid))
+            if (vid, pid) in hidden_pairs:
+                continue
 
-            return found
+            if cat == "gamepad":
+                dev_obj = UniversalGamepad(dev_id, clean_name, matched_brand, "xinput", vid, pid, ifaces[0]["path"])
+            else:
+                dev_obj = GenericUSBDevice(dev_id, clean_name, matched_brand, cat, vid, pid, "auto_brand")
+            self._pairs[dev_id] = (vid, pid)
+            self._devices[dev_id] = dev_obj
+
+        # 3. Auto-purge stale manual devices superseded by native drivers/filters, then load remaining custom devices
+        if self.config is not None:
+            if superseded_pairs:
+                self.config.purge_custom_devices_by_pairs(superseded_pairs)
+            for cdev in self.config.get_custom_devices():
+                try:
+                    vid = int(str(cdev["vid"]), 16)
+                    pid = int(str(cdev["pid"]), 16)
+                except Exception:
+                    continue
+                if (vid, pid) in claimed_pairs or (vid, pid) in hidden_pairs or (vid, pid) not in connected_pairs:
+                    continue
+                dev_obj = GenericUSBDevice(
+                    device_id=cdev["id"],
+                    name=cdev["name"],
+                    brand=cdev.get("brand", "USB"),
+                    category=cdev.get("category", "other"),
+                    vendor_id=vid,
+                    product_id=pid,
+                    protocol=cdev.get("protocol", "generic"),
+                )
+                self._pairs[cdev["id"]] = (vid, pid)
+                self._devices[cdev["id"]] = dev_obj
+                claimed_pairs.add((vid, pid))
+
+        self._interfaces = snapshot
+
+    def hidden_devices(self) -> list[dict[str, Any]]:
+        """Use the latest scan, including devices hidden before driver support was recorded."""
+        with self.device_lock:
+            if self.config is None:
+                return []
+            details = self.config.get_all().get("hidden_details", {})
+            rows = []
+            for vid, pid in sorted(self.config.get_hidden_device_pairs()):
+                key = f"0x{vid:04X}:0x{pid:04X}"
+                saved = details.get(key, {})
+                native = self.native_names.get((vid, pid))
+                rows.append({
+                    "vid": vid, "pid": pid, "key": key,
+                    "name": native or saved.get("name") or key,
+                    "native": bool(native),
+                    "new_driver": bool(native) and saved.get("native") is False,
+                })
+            return rows
 
     def discover_unknown_devices(self) -> list[dict[str, Any]]:
         """List connected USB HID peripherals not yet claimed by Perixis."""
@@ -497,6 +568,8 @@ class DeviceManager:
                 (d.get_info().vendor_id, d.get_info().product_id)
                 for d in self._devices.values()
             }
+            if self.config is not None:
+                known_pairs.update(self.config.get_hidden_device_pairs())
             # Also ignore Logitech G HUB virtual keyboard (046D:C232)
             known_pairs.add((0x046D, 0xC232))
 
@@ -562,3 +635,5 @@ class DeviceManager:
                 except Exception:
                     pass
             self._devices.clear()
+            self._pairs.clear()
+            self._interfaces.clear()

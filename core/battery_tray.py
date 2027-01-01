@@ -36,9 +36,20 @@ def _make_win32_guid(stable_key: str):
 class GuidTrayIcon(pystray.Icon):
     """pystray.Icon subclass with a stable per-icon Win32 GUID (independent taskbar pinning)."""
 
-    def __init__(self, name: str, *args, guid_key: str | None = None, **kwargs):
+    def __init__(self, name: str, *args, guid_key: str | None = None,
+                 on_devices_changed: Callable[[], None] | None = None, **kwargs):
         super().__init__(name, *args, **kwargs)
         self._win32_guid = _make_win32_guid(guid_key or name)
+
+        # Only the main top-level tray window listens for WM_DEVICECHANGE.
+        # The window procedure must never block on a HID read.
+        if on_devices_changed and hasattr(self, "_message_handlers"):
+            def device_event(event, _data):
+                if event in (0x0007, 0x8000, 0x8004):  # nodes changed, arrival, removal
+                    on_devices_changed()
+                return 1
+
+            self._message_handlers[0x0219] = device_event
 
     def _message(self, code, flags, **kwargs):
         if _pystray_win32 is not None and self._win32_guid is not None:

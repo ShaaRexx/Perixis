@@ -134,10 +134,10 @@ class GearHubAPI(DeviceViews, DeviceControls):
         self.global_win_blocker = profiles.global_win_blocker
         self._hydrate_g733_from_config()
 
-    def _hydrate_g733_from_config(self) -> None:
+    def _hydrate_g733_from_config(self, changed: set[str] | None = None) -> None:
         with self.manager.device_lock:
             dev = self._get_g733()
-            if dev:
+            if dev and (changed is None or "logitech-g733" in changed):
                 saved = self.config.get_all()["g733"]
                 for zone in (0, 1):
                     z = saved["rgb"].get(str(zone))
@@ -146,7 +146,7 @@ class GearHubAPI(DeviceViews, DeviceControls):
                 dev._last_sidetone = int(saved.get("sidetone", 0))
             # Hydrate persisted EQ / Lighting / 7.1 settings for all UniversalHeadset devices
             for dev_id, hdev in self.manager.list_devices().items():
-                if isinstance(hdev, UniversalHeadset):
+                if isinstance(hdev, UniversalHeadset) and (changed is None or dev_id in changed):
                     hs = self.config.get_headset_settings(dev_id)
                     if isinstance(hs.get("eq"), list) and len(hs["eq"]) == 10:
                         hdev._eq_gains = [max(-12, min(12, int(v))) for v in hs["eq"]]
@@ -344,6 +344,16 @@ class GearHubAPI(DeviceViews, DeviceControls):
         return {"ok": ok}
 
     # --- Unknown Device Discovery, Manual Add & Developer Probe ---
+    def get_hidden_devices(self) -> list[dict[str, Any]]:
+        return self.manager.hidden_devices()
+
+    def restore_hidden_device(self, vid: int, pid: int) -> list[dict[str, Any]]:
+        with self.manager.device_lock:
+            if (vid, pid) in self.config.get_hidden_device_pairs():
+                self.config.unhide_device_pair(vid, pid)
+                return self.scan_devices()
+            return self.current_devices()
+
     def discover_unknown_devices(self) -> list[dict[str, Any]]:
         return self.manager.discover_unknown_devices()
 
@@ -383,7 +393,7 @@ class GearHubAPI(DeviceViews, DeviceControls):
         return self.remove_or_hide_device(device_id)
 
     def remove_or_hide_device(self, device_id: str) -> dict[str, Any]:
-        """Remove a manually added device or hide an auto-detected device until next full rescan."""
+        """Remove a manually added device or hide an auto-detected device until explicitly restored."""
         with self.manager.device_lock:
             removed_manual = self.config.remove_custom_device(device_id)
             dev = self.manager.get(device_id)
@@ -391,11 +401,12 @@ class GearHubAPI(DeviceViews, DeviceControls):
             if dev is not None and not removed_manual:
                 try:
                     info = dev.get_info()
-                    self.config.hide_device_pair(info.vendor_id, info.product_id)
+                    pair = (info.vendor_id, info.product_id)
+                    self.config.hide_device_pair(*pair, name=info.name, native=pair in self.manager.native_names)
                     hid_auto = True
                 except Exception:
                     pass
-            found = self.manager.scan(reset_hidden=False)
+            found = self.manager.scan()
             self._hydrate_g733_from_config()
             return {"ok": bool(removed_manual or hid_auto), "devices": found}
 
@@ -592,6 +603,15 @@ def main() -> None:
                     pass
                 del battery_icons[stale_id]
 
+    def on_connections(changed: set[str]) -> None:
+        if quitting["value"]:
+            return
+        api._hydrate_g733_from_config(changed)
+        if window.events.loaded.is_set():
+            payload = json.dumps({"changed": sorted(changed), "devices": api.current_devices()})
+            window.run_js(f"window.onConnectionsChanged?.({payload})")
+        flyout.publish("window.refreshFlyout?.()")
+
     monitor = BackgroundMonitor(
         manager=manager,
         config=config,
@@ -599,6 +619,7 @@ def main() -> None:
         on_tray_update=update_tray_tooltip,
         on_notify=send_tray_notification,
         on_batteries_update=on_batteries_update,
+        on_connections=on_connections,
         battery_interval_sec=20,
         game_interval_sec=8,
     )
@@ -730,7 +751,8 @@ def main() -> None:
             pystray.MenuItem(lambda _: "Quit" if _is_en() else "Çıkış", quit_app),
         ]
         menu = pystray.Menu(*menu_items)
-        icon = GuidTrayIcon("Perixis", _create_tray_icon_image(), "Perixis", menu, guid_key="Perixis-Main")
+        icon = GuidTrayIcon("Perixis", _create_tray_icon_image(), "Perixis", menu, guid_key="Perixis-Main",
+                            on_devices_changed=monitor.devices_changed)
         tray_icon_holder["icon"] = icon
         icon.run()
 

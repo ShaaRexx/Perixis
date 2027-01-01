@@ -26,12 +26,17 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Run automated tests before building
-        run: python -m unittest discover -s tests -v
+        run: |
+          python scripts/build_catalog.py --check
+          if ($LASTEXITCODE) { exit 1 }
+          python -m unittest discover -s tests -v
 
       - name: Build Perixis.exe, Perixis-Setup.exe & Perixis-Windows.zip
         shell: pwsh
         run: |
           $ver = "${{ github.ref_name }}".TrimStart("v")
+          $actual = python -c "from core.catalog_updater import APP_VERSION; print(APP_VERSION)"
+          if ($actual -ne $ver) { throw "Tag does not match APP_VERSION" }
           python -c "from PIL import Image; img=Image.open('ui/assets/perixis_logo.png').convert('RGBA'); img.save('ui/assets/perixis.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
           python -m PyInstaller --noconfirm --clean --onedir --windowed --name Perixis --icon "ui/assets/perixis.ico" --add-data "ui;ui" --add-data "devices/catalog.json;devices" --collect-all webview --collect-all clr_loader --collect-all pythonnet --collect-binaries hid --collect-all pycaw --collect-all comtypes --hidden-import pystray._win32 --hidden-import comtypes.stream main.py
           Set-Content -Path "dist\Perixis\Perixis.exe.config" -Value '<?xml version="1.0" encoding="utf-8"?><configuration><runtime><loadFromRemoteSources enabled="true" /></runtime></configuration>' -Encoding UTF8
@@ -47,6 +52,10 @@ jobs:
           "SETUP_SHA256=$setupHash" >> $env:GITHUB_ENV
           "ZIP_SHA256=$zipHash" >> $env:GITHUB_ENV
 
+      - name: Verify clean install and upgrade from the previous release
+        shell: pwsh
+        run: ./scripts/test_installer.ps1 -Version ($env:GITHUB_REF_NAME.TrimStart("v"))
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -55,11 +64,11 @@ jobs:
             dist/Perixis-Windows.zip
           body: |
             ### Yenilikler / What's new in ${{ github.ref_name }}
-            - Fare, klavye, kulaklık ve oyun kumandası panelleri cihazın desteklediği özelliklere ve pencere genişliğine uyum sağlıyor.
-            - Pil değiştiğinde açık kontroller ve klavye odağı korunuyor. Cihaz panelleri ve makro editörü ihtiyaç duyulduğunda yükleniyor.
-            - Arka planda bellek kullanımı, cihaz durumu sorguları ve güncelleme kontrolleri iyileştirildi.
+            - Windows bağlantı bildirimleriyle cihaz listesi otomatik güncellenir. Diğer ekipmanların açık panelleri ve pil önbellekleri korunur.
+            - Gizlenen cihazlar güncellemelerde ve yeniden taramada gizli kalır. Cihaz Keşfi ekranından tek tek geri getirilebilir.
+            - Desteklenen kulaklıklar yeniden bağlandığında otomatik uygulama açıksa kayıtlı ayarlar geri yüklenir.
 
-            Device panels adapt to supported controls and window width. Battery updates preserve focus. Device modules and the macro editor load on demand, with improvements to background memory management, device polling and update checks.
+            Perixis now responds to Windows device events while keeping unaffected controls and battery caches intact. Hidden devices stay hidden across updates and rescans. Restore individual devices in Device Discovery. Supported headsets can reapply saved controls on reconnect.
 
             ### Kurulum / Installation
             - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).

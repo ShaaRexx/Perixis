@@ -181,6 +181,17 @@ const resolve = (dev, state) => ctx.devicePanelEntry(dev, state).render();
   assert.equal(get("device-panel").querySelector("[data-battery-label]").textContent,"%42");
   assert.equal(get("device-panel").querySelector(".battery-bar-fill").style.width,"42%");
 
+  const unchanged = run("devices[0]");
+  const peripheral = {id:"new-kb",name:"Keyboard",category:"keyboard"};
+  await ctx.onConnectionsChanged({changed:[peripheral.id], devices:[unchanged, peripheral]});
+  assert.equal(list.children[0], a);
+  assert.equal(list.children.length, 2);
+  assert.equal(run("activeView"), "eva");
+  assert.equal(status.textContent, "%42");
+  await ctx.onConnectionsChanged({changed:[peripheral.id], devices:[unchanged]});
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0], a);
+
   let overviews = 0;
   api.get_overview_state = () => {overviews++; return {devices_summary:[]};};
   api.set_master_mic_mute = async muted => ({mic_muted:muted});

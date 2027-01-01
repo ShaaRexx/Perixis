@@ -20,7 +20,8 @@ class DeviceViews:
 
     def scan_devices(self, reset_hidden: bool = False) -> list[dict[str, Any]]:
         with self.manager.device_lock:
-            found = self.manager.scan(reset_hidden=bool(reset_hidden))
+            # Older WebViews pass True on refresh. A scan must never revoke user hides.
+            found = self.manager.scan()
             self._hydrate_g733_from_config()
             return found
 

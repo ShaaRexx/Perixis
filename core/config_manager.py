@@ -461,12 +461,14 @@ class ConfigManager:
                 continue
         return out
 
-    def hide_device_pair(self, vid: int, pid: int) -> None:
+    def hide_device_pair(self, vid: int, pid: int, *, name: str = "", native: bool | None = None) -> None:
         key = f"0x{int(vid):04X}:0x{int(pid):04X}"
         with self._lock:
             items = self.data.setdefault("hidden_devices", [])
             if all(str(x).upper() != key.upper() for x in items):
                 items.append(key)
+                if name or native is not None:
+                    self.data.setdefault("hidden_details", {})[key] = {"name": name, "native": native}
         self.save()
 
     def unhide_device_pair(self, vid: int, pid: int) -> None:
@@ -476,6 +478,7 @@ class ConfigManager:
             before = len(items)
             self.data["hidden_devices"] = [x for x in items if str(x).upper() != key_up]
             changed = len(self.data["hidden_devices"]) < before
+            self.data.get("hidden_details", {}).pop(f"0x{vid:04X}:0x{pid:04X}", None)
         if changed:
             self.save()
 
@@ -483,6 +486,7 @@ class ConfigManager:
         with self._lock:
             had = bool(self.data.get("hidden_devices"))
             self.data["hidden_devices"] = []
+            self.data.pop("hidden_details", None)
         if had:
             self.save()
 

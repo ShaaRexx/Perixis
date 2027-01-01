@@ -28,7 +28,9 @@ const sidebarRows = new Map();
 function updateRow(row, dev) {
   const bat = cachedBatteries[dev.id];
   const fallback = dev.id === "wraith-w1" ? "8K Wireless" : categoryLabel(dev.category);
-  setText(row.status, batteryLabel(bat, fallback));
+  // A silent radio is not evidence that its USB receiver was unplugged.
+  const waiting = bat && !bat.available && ["logitech-g733", "wraith-w1"].includes(dev.id);
+  setText(row.status, batteryLabel(bat, waiting ? t("receiver_waiting") : fallback));
   row.status.classList.toggle("has-battery", !!bat?.available && bat.percent != null);
 }
 

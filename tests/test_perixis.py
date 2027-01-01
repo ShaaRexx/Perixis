@@ -181,10 +181,10 @@ class TestPerixisCore(unittest.TestCase):
             cfg.hide_device_pair(0x373B, 0x1043)
             self.assertIn((0x373B, 0x1043), cfg.get_hidden_device_pairs())
 
-            # 3. Version upgrade triggers automatic self-heal (clears hidden devices & updates last_seen_version)
+            # 3. Upgrades retain legacy hides without assuming previous driver support
             cfg.set_app_setting("last_seen_version", "2.2.1")
             dm = DeviceManager(config=cfg)
-            self.assertEqual(cfg.get_hidden_device_pairs(), set())
+            self.assertEqual(cfg.get_hidden_device_pairs(), {(0x373B, 0x1043)})
             self.assertEqual(cfg.get_all()["app"]["last_seen_version"], APP_VERSION)
             dm.close_all()
 
@@ -668,7 +668,7 @@ function check(count) {
             profiles.apply_profile.assert_called_once_with("valid")
         monitor._poll_games_once = MagicMock(side_effect=[RuntimeError(), None])
         monitor._poll_battery_once = MagicMock(side_effect=[RuntimeError(), None, None])
-        monitor._stop_event.wait = MagicMock(side_effect=[False, False, True])
+        monitor._wait = MagicMock(side_effect=[False, False, True])
         with patch("core.monitor.time.sleep"), self.assertLogs(level="ERROR"):
             monitor._loop()
         self.assertEqual(monitor._poll_games_once.call_count, 2)
@@ -1017,7 +1017,7 @@ class TestP1(unittest.TestCase):
             now += delay
             return now > 40
 
-        monitor._stop_event.wait = wait
+        monitor._wait = wait
         monitor._poll_battery_once = lambda **kw: battery.append(now)
         monitor._poll_games_once = lambda: games.append(now)
         with patch("core.monitor.time.sleep"), patch("core.monitor.time.monotonic", side_effect=lambda: now):
@@ -1070,6 +1070,109 @@ class TestP1(unittest.TestCase):
         self.assertEqual(result["webview_private_commit_mib_avg"], 1)
         self.assertEqual(result["cpu_machine_pct"], 5)
 
+    def test_connection_delta_preserves_handles_and_hidden_preferences(self):
+        manager = DeviceManager(self.config)
+        kb = dict(vendor_id=0x258A, product_id=0x002A, path=b"kb", usage_page=1, usage=6, interface_number=0)
+        pad = dict(vendor_id=0x054C, product_id=0x0CE6, path=b"ps", usage_page=1, usage=5, interface_number=0)
+        with patch("hid.enumerate", return_value=[kb]) as scan, patch(
+                "devices.protocols.xinput.connected_slots", return_value=[]):
+            manager.scan()
+            original = manager.get("gamepower-kb")
+            self.assertIsNotNone(original)
+            scan.return_value = [kb, pad]
+            added = manager.refresh_connections()
+            self.assertEqual(len(added), 1)
+            self.assertIs(manager.get("gamepower-kb"), original)
+            scan.return_value = [pad, kb]
+            self.assertEqual(manager.refresh_connections(), set())
+            scan.return_value = [kb]
+            self.assertEqual(manager.refresh_connections(), added)
+            self.assertIs(manager.get("gamepower-kb"), original)
+            scan.return_value = [dict(kb, path=b"other-port")]
+            self.assertEqual(manager.refresh_connections(), {"gamepower-kb"})
+            self.assertIsNot(manager.get("gamepower-kb"), original)
+            scan.return_value = []
+            self.assertEqual(manager.refresh_connections(), {"gamepower-kb"})
+            self.config.hide_device_pair(0x258A, 0x002A)
+            scan.return_value = [kb]
+            self.assertEqual(manager.refresh_connections(), set())
+            self.assertEqual(scan.call_count, 7)
+
+    def test_connection_burst_only_refreshes_once_and_resets_reconnected_receiver(self):
+        from core.battery_tray import GuidTrayIcon
+        manager = MagicMock()
+        manager.refresh_connections.return_value = {"logitech-g733"}
+        publish = MagicMock()
+        monitor = BackgroundMonitor(manager, self.config, self.engine, on_connections=publish)
+        icon = GuidTrayIcon("PerixisTest", on_devices_changed=monitor.devices_changed)
+        handle = icon._message_handlers[0x0219]
+        handle(0x8001, 0)
+        self.assertFalse(monitor._wake.is_set())
+        for event in [7, 7, 0x8004, 0x8000]:
+            handle(event, 0)
+        manager.refresh_connections.assert_not_called()
+        monitor._was_g733_on = True
+        monitor._poll_battery_once = MagicMock()
+        clock = [0]
+        with patch("core.monitor.time.sleep"), patch("core.monitor.time.monotonic", side_effect=lambda: clock[0]):
+            def wait(delay):
+                if monitor._wake.is_set():
+                    return False
+                clock[0] += delay
+                return clock[0] >= 2
+            monitor._wait = wait
+            monitor._loop()
+        manager.refresh_connections.assert_called_once()
+        publish.assert_called_once_with({"logitech-g733"})
+        self.assertFalse(monitor._was_g733_on)
+        self.assertEqual(monitor._poll_battery_once.call_count, 2)
+
+    def test_reconnect_only_replays_saved_supported_controls_on_target(self):
+        monitor = BackgroundMonitor(self.manager, self.config, self.engine)
+        target = self.headset("steelseries_arctis")
+        other = self.headset("steelseries_nova")
+        target.set_sidetone = MagicMock(return_value={"ok": True})
+        target.set_eq = MagicMock()
+        other.set_sidetone = MagicMock()
+        self.config.set_headset_setting("steelseries_arctis", "sidetone", 21)
+        self.config.set_headset_setting("steelseries_arctis", "eq", [1] * 10)
+        self.config.set_headset_setting("steelseries_nova", "sidetone", 42)
+        self.config.set_app_setting("auto_reapply", False)
+        monitor._restore_headset("steelseries_arctis")
+        target.set_sidetone.assert_not_called()
+        self.config.set_app_setting("auto_reapply", True)
+        monitor._restore_headset("steelseries_arctis")
+        target.set_sidetone.assert_called_once_with(21)
+        target.set_eq.assert_not_called()
+        other.set_sidetone.assert_not_called()
+
+    def test_hidden_devices_survive_upgrade_and_restore_individually(self):
+        pair = (0x1234, 0x5678)
+        self.config.hide_device_pair(*pair, name="Old USB", native=False)
+        self.config.hide_device_pair(1, 2)
+        self.config.set_app_setting("last_seen_version", "2.5.0")
+        cfg = ConfigManager(self.config.path)
+        self.api.manager = manager = DeviceManager(config=cfg)
+        self.api.config = cfg
+        adapter = MagicMock()
+        dev = adapter.detect.return_value
+        info = dev.get_info.return_value
+        info.vendor_id, info.product_id, info.id, info.name = *pair, "new", "Native USB"
+        info.to_dict.return_value = {"id": "new"}
+        with patch("core.scanner.ADAPTER_CLASSES", [adapter]), patch("hid.enumerate", return_value=[]), \
+                patch("core.scanner.UniversalGamepad.detect_all", return_value=[]):
+            self.assertEqual(manager.scan(), [])
+            self.assertEqual(self.api.scan_devices(True), [])
+            legacy, upgraded = self.api.get_hidden_devices()
+            self.assertFalse(legacy["new_driver"])
+            self.assertTrue(upgraded["new_driver"])
+            self.assertEqual(upgraded["name"], "Native USB")
+            self.assertEqual(self.api.restore_hidden_device(*pair), [{"id": "new"}])
+            self.assertEqual(ConfigManager(cfg.path).get_hidden_device_pairs(), {(1, 2)})
+            self.assertTrue(self.api.remove_or_hide_device("new")["ok"])
+            self.assertFalse(self.api.get_hidden_devices()[1]["new_driver"])
+            self.assertEqual(manager.scan(), [])
+
     def test_startup_snapshot_skips_hid_even_when_empty(self):
         with patch("hid.enumerate") as scan:
             self.assertEqual(self.api.current_devices(), [])
@@ -1078,7 +1181,7 @@ class TestP1(unittest.TestCase):
             scan.assert_not_called()
         with patch.object(self.manager, "scan", return_value=[]) as scan:
             self.api.scan_devices(True)
-            scan.assert_called_once_with(reset_hidden=True)
+            scan.assert_called_once_with()
 
     def test_macro_hook_dispatch_and_unhook_on_shutdown(self):
         import ctypes

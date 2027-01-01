@@ -121,7 +121,7 @@ async function openOverviewView() {
     btnOvRescan.onclick = async () => {
       btnOvRescan.disabled = true;
       try {
-        devices = await window.pywebview.api.scan_devices(true);
+        devices = await window.pywebview.api.scan_devices();
         cachedBatteries = Object.create(null);
         refreshVisibleProductImages();
         await refreshAllBatteries();
