@@ -18,11 +18,11 @@ from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo, device_operation, drain_reports, require_write
-from devices.wraith_w1 import (
-    _get_windows_mouse_settings,
-    _set_windows_enhance_precision,
-    _set_windows_pointer_speed,
+from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, drain_reports, require_write
+from devices.generic.mouse import (
+    get_windows_mouse_settings,
+    set_windows_enhance_precision,
+    set_windows_pointer_speed,
 )
 
 ASUS_VID = 0x0B05
@@ -81,7 +81,6 @@ class AsusRogMouse(BaseDevice):
         self._known = (vendor_id, product_id) in ASUS_MICE
         self._lock = threading.Lock()
         self._dev: hid.device | None = None
-        self._battery_ts = float("-inf")
         self._dpi_ts = float("-inf")
         self._dpi_slots = [400, 800, 1600, 3200]
 
@@ -113,14 +112,9 @@ class AsusRogMouse(BaseDevice):
                 return None
 
     @device_operation
+    @cached_battery
     def get_battery(self) -> dict[str, Any]:
-        if time.monotonic() - self._battery_ts < 10:
-            return dict(self._last_battery)
-        battery = self._read_battery()
-        if battery["available"]:
-            self._last_battery = battery
-            self._battery_ts = time.monotonic()
-        return dict(battery)
+        return self._read_battery()
 
     def _read_battery(self) -> dict[str, Any]:
         """Query ASUS ROG wireless mouse battery (cmd 0x12 0x07)."""
@@ -184,13 +178,13 @@ class AsusRogMouse(BaseDevice):
 
     @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
-        _set_windows_pointer_speed(speed)
-        return {"ok": True, **_get_windows_mouse_settings()}
+        set_windows_pointer_speed(speed)
+        return {"ok": True, **get_windows_mouse_settings()}
 
     @device_operation
     def set_enhance_precision(self, enhance: bool) -> dict[str, Any]:
-        _set_windows_enhance_precision(enhance)
-        return {"ok": True, **_get_windows_mouse_settings()}
+        set_windows_enhance_precision(enhance)
+        return {"ok": True, **get_windows_mouse_settings()}
 
     def get_info(self) -> DeviceInfo:
         return DeviceInfo(
@@ -207,7 +201,7 @@ class AsusRogMouse(BaseDevice):
 
     @device_operation
     def get_state(self) -> dict[str, Any]:
-        win_cfg = _get_windows_mouse_settings()
+        win_cfg = get_windows_mouse_settings()
         return {
             "capabilities": self.get_info().capabilities,
             "id": self.meta["id"],

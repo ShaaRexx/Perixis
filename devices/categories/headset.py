@@ -14,7 +14,7 @@ from typing import Any
 import hid
 
 from core.audio_manager import AudioManager
-from core.device_base import BaseDevice, DeviceInfo, device_operation, drain_reports, require_write
+from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, drain_reports, require_write
 
 # Catalog of supported wireless headsets by (VID, PID)
 HEADSET_MODELS: dict[tuple[int, int], dict[str, Any]] = {
@@ -201,6 +201,7 @@ class UniversalHeadset(BaseDevice):
                 return None
 
     @device_operation
+    @cached_battery
     def get_battery(self) -> dict[str, Any]:
         """Query headset battery % using family-specific HID report."""
         if self.wired or self.family == "asus_fusion_300":

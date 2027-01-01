@@ -15,18 +15,17 @@ from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, drain_reports, require_write
-from devices.wraith_w1 import (
-    _get_windows_mouse_settings,
-    _set_windows_enhance_precision,
-    _set_windows_pointer_speed,
+from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, device_read
+from devices.protocols.hidpp import FEAT_UNIFIED_BATTERY, LOGITECH_VID, exchange, long_report
+from devices.generic.mouse import (
+    get_windows_mouse_settings,
+    set_windows_enhance_precision,
+    set_windows_pointer_speed,
 )
 
-LOGITECH_VID = 0x046D
 HIDPP_USAGE_PAGE = 0xFF00
 
 FEAT_BATTERY_STATUS = 0x1000
-FEAT_UNIFIED_BATTERY = 0x1004
 FEAT_ADJUSTABLE_DPI = 0x2201
 FEAT_REPORT_RATE = 0x8060
 FEAT_EXT_REPORT_RATE = 0x8061
@@ -71,22 +70,10 @@ class LogitechGMouse(BaseDevice):
             self._close_hid_locked()
 
     def _hidpp_req(self, feat_idx: int, func_id: int, params: list[int] | None = None) -> list[int] | None:
-        params = params or []
-        func_sw = ((func_id & 0x0F) << 4) | (self._sw_id & 0x0F)
-        pkt = ([0x11, self._dev_index, feat_idx & 0xFF, func_sw] + list(params) + [0] * 20)[:20]
+        packet = long_report(self._dev_index, feat_idx, func_id, self._sw_id, params)
         with self._lock:
             try:
-                dev = self._ensure_open()
-                drain_reports(dev, 64)
-                require_write(dev.write(pkt), len(pkt))
-                for _ in range(5):
-                    resp = dev.read(64, timeout_ms=300)
-                    if not resp:
-                        return None
-                    if len(resp) >= 6 and resp[0] == 0x11 and resp[2] == 0xFF:
-                        return None
-                    if len(resp) >= 4 and resp[0] == 0x11 and resp[1:4] == pkt[1:4]:
-                        return list(resp)
+                return exchange(self._ensure_open(), packet, attempts=5, timeout_ms=300)
             except Exception:
                 self._close_hid_locked()
             return None
@@ -104,6 +91,7 @@ class LogitechGMouse(BaseDevice):
         return None
 
     @device_operation
+    @cached_battery
     def get_battery(self) -> dict[str, Any]:
         ub_idx = self.get_feature_index(FEAT_UNIFIED_BATTERY)
         if ub_idx is not None:
@@ -160,11 +148,11 @@ class LogitechGMouse(BaseDevice):
 
     @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
-        return {"ok": True, "pointer_speed": _set_windows_pointer_speed(speed)}
+        return {"ok": True, "pointer_speed": set_windows_pointer_speed(speed)}
 
     @device_operation
     def set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
-        return {"ok": True, "enhance_precision": _set_windows_enhance_precision(enabled)}
+        return {"ok": True, "enhance_precision": set_windows_enhance_precision(enabled)}
 
     polling_rates = (125, 250, 500, 1000)
 
@@ -188,9 +176,7 @@ class LogitechGMouse(BaseDevice):
             extra={"family": "logitech_hidpp_mouse"},
         )
 
-    @device_operation
-    def get_state(self) -> dict[str, Any]:
-        win_cfg = _get_windows_mouse_settings()
+    def overview_stats(self) -> dict[str, Any]:
         caps = self.get_info().capabilities
         dpi = self.get_dpi() if "dpi" in caps else None
         hz = self.get_polling_rate() if "polling_rate" in caps else None
@@ -201,16 +187,18 @@ class LogitechGMouse(BaseDevice):
         if isinstance(hz, dict):
             failure, hz = hz, None
             caps.remove("polling_rate")
+        return {**failure, "capabilities": caps, "dpi": dpi, "polling_hz": hz}
+
+    @device_operation
+    def get_state(self) -> dict[str, Any]:
+        win_cfg = get_windows_mouse_settings()
         return {
-            **failure,
-            "capabilities": caps,
+            **self.overview_stats(),
             "id": self.meta["id"],
             "name": self.meta["name"],
             "family": "logitech_hidpp_mouse",
             "polling_rates": self.polling_rates,
             "battery": self.get_battery(),
-            "dpi": dpi,
-            "polling_hz": hz,
             "pointer_speed": win_cfg["pointer_speed"],
             "enhance_precision": win_cfg["enhance_precision"],
         }

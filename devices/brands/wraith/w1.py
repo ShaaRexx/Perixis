@@ -14,7 +14,6 @@ Supports:
 """
 from __future__ import annotations
 
-import ctypes
 import threading
 import time
 from typing import Any
@@ -22,6 +21,11 @@ from typing import Any
 import hid
 
 from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, require_write
+from devices.generic.mouse import (
+    get_windows_mouse_settings,
+    set_windows_enhance_precision,
+    set_windows_pointer_speed,
+)
 
 PIXART_VID = 0x093A
 WRAITH_W1_PIDS = (0x522C, 0x622C)  # Wireless 8K dongle, Wired
@@ -33,50 +37,6 @@ CODE_TO_POLLING = {v: k for k, v in POLLING_TO_CODE.items()}
 
 LOD_TO_CODE = {1: 0, 2: 1, 0.7: 2}
 CODE_TO_LOD = {0: 1, 1: 2, 2: 0.7}
-
-SPI_GETMOUSESPEED = 0x0070
-SPI_SETMOUSESPEED = 0x0071
-SPI_GETMOUSE = 0x0003
-SPI_SETMOUSE = 0x0004
-SPIF_UPDATEINIFILE = 0x01
-SPIF_SENDCHANGE = 0x02
-
-
-def _get_windows_mouse_settings() -> dict[str, Any]:
-    user32 = ctypes.windll.user32
-    speed = ctypes.c_int(10)
-    if not user32.SystemParametersInfoW(SPI_GETMOUSESPEED, 0, ctypes.byref(speed), 0):
-        raise OSError("SPI_FAILED")
-    params = (ctypes.c_int * 3)()
-    if not user32.SystemParametersInfoW(SPI_GETMOUSE, 0, ctypes.byref(params), 0):
-        raise OSError("SPI_FAILED")
-    return {
-        "pointer_speed": speed.value,
-        "enhance_precision": bool(params[2]),
-    }
-
-
-def _set_windows_pointer_speed(speed: int) -> int:
-    clamped = max(1, min(20, int(speed)))
-    if not ctypes.windll.user32.SystemParametersInfoW(
-        SPI_SETMOUSESPEED, 0, clamped, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
-    ):
-        raise OSError("SPI_FAILED")
-    return clamped
-
-
-def _set_windows_enhance_precision(enabled: bool) -> bool:
-    user32 = ctypes.windll.user32
-    params = (ctypes.c_int * 3)()
-    if not user32.SystemParametersInfoW(SPI_GETMOUSE, 0, ctypes.byref(params), 0):
-        raise OSError("SPI_FAILED")
-    params[2] = 1 if enabled else 0
-    if not user32.SystemParametersInfoW(
-        SPI_SETMOUSE, 0, ctypes.byref(params), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
-    ):
-        raise OSError("SPI_FAILED")
-    return bool(enabled)
-
 
 def _pad8(cmd: int, *args: int) -> list[int]:
     buf = [cmd & 0xFF] + [a & 0xFF for a in args]
@@ -375,12 +335,12 @@ class WraithW1(BaseDevice):
 
     @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
-        val = _set_windows_pointer_speed(speed)
+        val = set_windows_pointer_speed(speed)
         return {"ok": True, "pointer_speed": val}
 
     @device_operation
     def set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
-        val = _set_windows_enhance_precision(enabled)
+        val = set_windows_enhance_precision(enabled)
         return {"ok": True, "enhance_precision": val}
 
     @property
@@ -418,7 +378,7 @@ class WraithW1(BaseDevice):
             if isinstance(reading, dict):
                 return reading
 
-        win_cfg = _get_windows_mouse_settings()
+        win_cfg = get_windows_mouse_settings()
         result = {
             "capabilities": self.get_info().capabilities,
             "id": "wraith-w1",

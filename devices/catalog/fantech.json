@@ -1,0 +1,15 @@
+[
+  {
+    "order": 14,
+    "id": "fantech-atom-he68",
+    "name": "Fantech Atom HE68 Pro",
+    "brand": "Fantech",
+    "category": "keyboard",
+    "vid": "0x0C45",
+    "pids": [
+      "0x80CB",
+      "0xFEFE"
+    ],
+    "protocol": "fantech_he_kb"
+  }
+]

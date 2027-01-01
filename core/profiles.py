@@ -7,13 +7,13 @@ from typing import Any
 
 from core.config_manager import ConfigManager
 from core.scanner import DeviceManager
-from devices.asus_mouse import AsusRogMouse
-from devices.compx_mouse import CompxMouse
-from devices.generic_keyboard import GLOBAL_WIN_BLOCKER, WinKeyBlocker
-from devices.headset_family import UniversalHeadset
-from devices.logitech_g733 import LogitechG733
-from devices.logitech_mouse import LogitechGMouse
-from devices.wraith_w1 import WraithW1
+from devices.brands.asus.mouse import AsusRogMouse
+from devices.protocols.compx import CompxMouse
+from devices.generic.keyboard import GLOBAL_WIN_BLOCKER, WinKeyBlocker
+from devices.categories.headset import UniversalHeadset
+from devices.brands.logitech.g733 import LogitechG733
+from devices.brands.logitech.mouse import LogitechGMouse
+from devices.brands.wraith.w1 import WraithW1
 
 
 class ProfileEngine:

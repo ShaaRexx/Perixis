@@ -15,9 +15,9 @@ from typing import Any
 import hid
 
 from core.audio_manager import AudioManager
-from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, drain_reports, require_write
+from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, device_read
+from devices.protocols.hidpp import FEAT_UNIFIED_BATTERY, LOGITECH_VID, exchange, long_report
 
-LOGITECH_VID = 0x046D
 G733_PIDS = (0x0AB5, 0x0AFE, 0x0B1F)
 HIDPP_USAGE_PAGE = 0xFF43
 HIDPP_USAGE = 0x0202
@@ -25,7 +25,6 @@ HIDPP_USAGE = 0x0202
 # HID++ 2.0 Feature IDs
 FEAT_ROOT = 0x0000
 FEAT_FEATURE_SET = 0x0001
-FEAT_UNIFIED_BATTERY = 0x1004
 FEAT_ADC_MEASUREMENT = 0x1F20
 FEAT_COLOR_LED_EFFECTS = 0x8070
 FEAT_EQUALIZER = 0x8310
@@ -102,35 +101,12 @@ class LogitechG733(BaseDevice):
         timeout_ms: int = 600,
     ) -> list[int] | None:
         """Send a 20-byte HID++ 2.0 long report and wait for matching response."""
-        params = params or []
-        func_sw = ((function_id & 0x0F) << 4) | (self._sw_id & 0x0F)
-        packet = [0x11, 0xFF, feature_idx & 0xFF, func_sw] + list(params)
-        packet = (packet + [0x00] * 20)[:20]
-
+        packet = long_report(0xFF, feature_idx, function_id, self._sw_id, params)
         try:
-            return self._exchange(packet, timeout_ms)
+            with self._lock:
+                return exchange(self._ensure_open(), packet, attempts=6, timeout_ms=timeout_ms)
         except (OSError, ValueError):
             self.close()
-            return None
-
-    def _exchange(self, packet, timeout_ms):
-        with self._lock:
-            dev = self._ensure_open()
-            # Drain any stale input reports
-            drain_reports(dev, 64)
-
-            require_write(dev.write(packet), len(packet))
-
-            # Wait for matching response (up to 6 reads in case of unrelated notifications)
-            for _ in range(6):
-                resp = dev.read(64, timeout_ms=timeout_ms)
-                if not resp:
-                    return None
-                # HID++ error frame: [0x11, 0xFF, 0xFF, feature_idx, func_sw, error_code, ...]
-                if len(resp) >= 6 and resp[0] == 0x11 and resp[2] == 0xFF:
-                    return None
-                if len(resp) >= 4 and resp[0] == 0x11 and resp[1:4] == packet[1:4]:
-                    return list(resp)
             return None
 
     def get_feature_index(self, feature_id: int) -> int | None:
@@ -164,6 +140,7 @@ class LogitechG733(BaseDevice):
         return features
 
     @device_operation
+    @cached_battery
     def get_battery(self) -> dict[str, Any]:
         """Read battery percentage, millivolts, and charging state."""
         # Try ADC Measurement (0x1F20) — standard on G733

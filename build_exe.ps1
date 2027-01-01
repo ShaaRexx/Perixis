@@ -3,6 +3,9 @@
 
 $ErrorActionPreference = "Stop"
 
+.\.venv\Scripts\python.exe scripts\build_catalog.py --check
+if ($LASTEXITCODE -ne 0) { throw "Device catalog validation failed." }
+
 Write-Host "[1/3] Preparing Perixis icon from ui/assets/perixis_logo.png..." -ForegroundColor Cyan
 .\.venv\Scripts\python.exe -c @"
 from PIL import Image

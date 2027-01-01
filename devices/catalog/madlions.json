@@ -1,0 +1,14 @@
+[
+  {
+    "order": 13,
+    "id": "madlions-mad68",
+    "name": "Madlions MAD60 / MAD68 HE",
+    "brand": "Madlions / ATK",
+    "category": "keyboard",
+    "vid": "0x373B",
+    "pids": [
+      "0x3554"
+    ],
+    "protocol": "madlions_he_kb"
+  }
+]

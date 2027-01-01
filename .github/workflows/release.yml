@@ -54,6 +54,13 @@ jobs:
             dist/Perixis-Setup.exe
             dist/Perixis-Windows.zip
           body: |
+            ### Yenilikler / What's new in ${{ github.ref_name }}
+            - Fare, klavye, kulaklık ve oyun kumandası panelleri cihazın desteklediği özelliklere ve pencere genişliğine uyum sağlıyor.
+            - Pil değiştiğinde açık kontroller ve klavye odağı korunuyor. Cihaz panelleri ve makro editörü ihtiyaç duyulduğunda yükleniyor.
+            - Arka planda bellek kullanımı, cihaz durumu sorguları ve güncelleme kontrolleri iyileştirildi.
+
+            Device panels adapt to supported controls and window width. Battery updates preserve focus. Device modules and the macro editor load on demand, with improvements to background memory management, device polling and update checks.
+
             ### Kurulum / Installation
             - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).
             - **Taşınabilir (ZIP):** **Perixis-Windows.zip** dosyasını çıkarıp `Perixis.exe`'yi çalıştır.

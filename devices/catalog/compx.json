@@ -1,0 +1,14 @@
+[
+  {
+    "order": 21,
+    "id": "compx-24g-keyboard",
+    "name": "2.4G Wireless Klavye (Compx)",
+    "brand": "Compx / Wireless",
+    "category": "keyboard",
+    "vid": "0x3554",
+    "pids": [
+      "0xFA09"
+    ],
+    "protocol": "compx_wireless_kb"
+  }
+]

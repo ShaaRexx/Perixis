@@ -112,6 +112,14 @@ Tek parça `.exe` ve Release `.zip` paketi oluşturmak için:
 
 ---
 
+## Yeni bir cihaz eklerken
+
+- Ortak cihaz davranışları `devices/categories/`, Windows kontrolleri ve genel USB desteği `devices/generic/`, paylaşılan iletişim kodu `devices/protocols/` altında. Markaya veya modele özgü sürücüler `devices/brands/` altında yer alır.
+- Arayüzde önce `ui/js/categories/` içindeki ekranı ve `ui/js/components/` içindeki kontrolleri kullan. Model özel bir ekran gerektiriyorsa `ui/js/brands/` altına ekle ve `ui/js/core/panels.js` içinde tanımla. İlk açılışta gerekmeyen paneller için `ui/index.html` içinde `module-*` şablonu tanımla. Ürün görseli için `renderDeviceHero`, ayar kartları için `renderDeviceLayout` kullan.
+- Yeni kontrolün kimliğini `ui/js/layout/templates/` altındaki kategoriye ekle. `requires` sürücü özelliğini, `priority` küçükten büyüğe okuma sırasını, `preferredPosition` tercih edilen konumu belirtir. Panel aynı kimlikle HTML içeriğini ve çalışan olay işleyicisini sağlamalı. Sadece özellik adıyla düğme oluşturulmaz.
+- `XS` bir ayarı `group` ile mevcut karta ekler. `S` küçük kartları `stackUnder` ile başka bir kartın altına yerleştirebilir. `M` standart, `L` geniş, `Full` tam satırdır. Makro düzenleyicisi en sonda ve görünür alana yaklaşınca yüklenir. Örnekleri `node tests/layout.js` ile sınayabilirsin.
+- Katalog girdilerini `devices/catalog/` içindeki ilgili JSON dosyasında düzenle. Her girdinin benzersiz `order` değeri tarama sırasını belirler. `version.txt` değerini artırıp `python scripts/build_catalog.py` çalıştır. Uygulama ve güncelleyici üretilen `devices/catalog.json` dosyasını okur. `python scripts/build_catalog.py --check` dosyayı değiştirmeden denetler.
+
 ## Lisans
 
 [MIT Lisansı](LICENSE) ile paylaşılmaktadır — özgürce kullanabilir, inceleyebilir ve geliştirebilirsin.

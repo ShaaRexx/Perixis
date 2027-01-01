@@ -1,0 +1,27 @@
+[
+  {
+    "order": 10,
+    "id": "wraith-w1",
+    "name": "Wraith W1 Freestyle",
+    "brand": "Wraith / PixArt",
+    "category": "mouse",
+    "vid": "0x093A",
+    "pids": [
+      "0x522C",
+      "0x622C"
+    ],
+    "protocol": "wraith_w1"
+  },
+  {
+    "order": 12,
+    "id": "wraith-w75",
+    "name": "Wraith W75 (Hall Effect)",
+    "brand": "Wraith Esports",
+    "category": "keyboard",
+    "vid": "0x2E3C",
+    "pids": [
+      "0xC368"
+    ],
+    "protocol": "wraith_he_kb"
+  }
+]

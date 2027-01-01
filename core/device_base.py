@@ -1,6 +1,7 @@
 """Base abstractions for pluggable peripheral devices and capabilities."""
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from functools import wraps
@@ -25,6 +26,29 @@ def device_operation(fn):
             result.setdefault("error", "HID_IO_FAILED")
         return result
     return checked
+
+
+def cached_battery(fn):
+    """Share a successful reading for 10 s across all consumers of this adapter.
+
+    DeviceManager.device_lock serializes access. A rescan creates new adapters.
+    W1 already maintains its own live input report, so it needs no second cache.
+    """
+    @wraps(fn)
+    def read(self):
+        now = time.monotonic()
+        sample = getattr(self, "_battery_sample", None)
+        if sample and now - sample[0] < 10:
+            return dict(sample[1])
+        self._battery_sample = None
+        value = fn(self)
+        pct = value.get("percent")
+        if value.get("available") and value.get("ok", True):
+            if type(pct) not in (int, float) or not 0 <= pct <= 100:
+                return {**value, "available": False, "percent": None, "ok": False}
+            self._battery_sample = (now, dict(value))
+        return value
+    return read
 
 
 def device_read(fn):

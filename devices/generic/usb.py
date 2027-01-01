@@ -14,11 +14,11 @@ import hid
 
 from core.audio_manager import AudioManager
 from core.device_base import BaseDevice, DeviceInfo, device_operation
-from devices.generic_keyboard import GLOBAL_WIN_BLOCKER, send_media_key
-from devices.wraith_w1 import (
-    _get_windows_mouse_settings,
-    _set_windows_enhance_precision,
-    _set_windows_pointer_speed,
+from devices.generic.keyboard import GLOBAL_WIN_BLOCKER, send_media_key
+from devices.generic.mouse import (
+    get_windows_mouse_settings,
+    set_windows_enhance_precision,
+    set_windows_pointer_speed,
 )
 
 
@@ -172,7 +172,7 @@ class GenericUSBDevice(BaseDevice):
         if self.category == "headset" and self.audio:
             base["audio"] = self.audio.get_audio_state()
         elif self.category == "mouse":
-            win_cfg = _get_windows_mouse_settings()
+            win_cfg = get_windows_mouse_settings()
             base["pointer_speed"] = win_cfg["pointer_speed"]
             base["enhance_precision"] = win_cfg["enhance_precision"]
         elif self.category == "keyboard" and self.win_blocker:
@@ -183,13 +183,13 @@ class GenericUSBDevice(BaseDevice):
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
         if not self.supports("pointer_speed"):
             return {"ok": False, "error": "UNSUPPORTED"}
-        return {"ok": True, "pointer_speed": _set_windows_pointer_speed(speed)}
+        return {"ok": True, "pointer_speed": set_windows_pointer_speed(speed)}
 
     @device_operation
     def set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
         if not self.supports("enhance_precision"):
             return {"ok": False, "error": "UNSUPPORTED"}
-        return {"ok": True, "enhance_precision": _set_windows_enhance_precision(enabled)}
+        return {"ok": True, "enhance_precision": set_windows_enhance_precision(enabled)}
 
     @device_operation
     def set_win_key_lock(self, enabled: bool) -> dict[str, Any]:

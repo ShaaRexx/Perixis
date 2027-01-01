@@ -97,6 +97,14 @@ To build `Perixis.exe` & `Perixis-Windows.zip`:
 .\build_exe.ps1
 ```
 
+## Adding a device
+
+- Shared device behavior lives in `devices/categories/`, Windows controls and USB fallbacks in `devices/generic/`, and shared communication code in `devices/protocols/`. Keep vendor and model drivers in `devices/brands/`.
+- Start with a panel in `ui/js/categories/` and controls in `ui/js/components/`. If a model needs its own panel, add it under `ui/js/brands/` and register it in `ui/js/core/panels.js`. Declare deferred panels with a `module-*` template in `ui/index.html`. Use `renderDeviceHero` for product images and `renderDeviceLayout` for settings cards.
+- Declare each new control ID in its category under `ui/js/layout/templates/`. Set the driver capability with `requires`, ascending reading order with `priority` and the preferred slot with `preferredPosition`. Supply the matching card body and working event handler in the renderer. A capability alone creates no button.
+- `XS` attaches a setting to its `group`. An `S` card can specify `stackUnder`. Use `M` for normal cards, `L` for large panels, and `Full` for a whole row. The macro editor loads last when near the viewport. Run `node tests/layout.js` for example combinations.
+- Edit the relevant JSON file in `devices/catalog/`. Give each entry a unique `order` to preserve scan priority. Increment `version.txt` and run `python scripts/build_catalog.py`. The app and updater both use the generated `devices/catalog.json`. Run `python scripts/build_catalog.py --check` to verify it without writing.
+
 ## License
 
 Released under the [MIT License](LICENSE).

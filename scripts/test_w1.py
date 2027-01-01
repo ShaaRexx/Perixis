@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from devices.wraith_w1 import WraithW1
+from devices.brands.wraith.w1 import WraithW1
 
 
 def main():

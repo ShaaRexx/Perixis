@@ -12,15 +12,15 @@ import hid
 from core.catalog_updater import APP_VERSION, load_effective_catalog
 from core.config_manager import ConfigManager
 from core.device_base import BaseDevice
-from devices.asus_mouse import AsusRogMouse
-from devices.compx_mouse import CompxMouse
-from devices.gamepad_family import UniversalGamepad
-from devices.generic_keyboard import GamepowerKeyboard
-from devices.generic_usb import GenericUSBDevice, classify_hid_category, probe_usb_protocol
-from devices.headset_family import UniversalHeadset
-from devices.logitech_g733 import LogitechG733
-from devices.logitech_mouse import LogitechGMouse
-from devices.wraith_w1 import WraithW1
+from devices.brands.asus.mouse import AsusRogMouse
+from devices.protocols.compx import CompxMouse
+from devices.categories.gamepad import UniversalGamepad
+from devices.brands.gamepower.keyboard import GamepowerKeyboard
+from devices.generic.usb import GenericUSBDevice, classify_hid_category, probe_usb_protocol
+from devices.categories.headset import UniversalHeadset
+from devices.brands.logitech.g733 import LogitechG733
+from devices.brands.logitech.mouse import LogitechGMouse
+from devices.brands.wraith.w1 import WraithW1
 
 # Primary native device adapters
 ADAPTER_CLASSES: list[type[BaseDevice]] = [

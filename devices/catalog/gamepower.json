@@ -1,0 +1,14 @@
+[
+  {
+    "order": 11,
+    "id": "gamepower-kb",
+    "name": "Gamepower Klavye",
+    "brand": "Gamepower (Sino Wealth)",
+    "category": "keyboard",
+    "vid": "0x258A",
+    "pids": [
+      "0x002A"
+    ],
+    "protocol": "gamepower_kb"
+  }
+]

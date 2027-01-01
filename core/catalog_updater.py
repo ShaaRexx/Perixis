@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-APP_VERSION = "2.4.2"
+APP_VERSION = "2.5.0"
 
 
 def get_live_catalog_path() -> Path:

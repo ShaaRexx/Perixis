@@ -11,13 +11,13 @@ import psutil
 from core.config_manager import ConfigManager
 from core.profiles import ProfileEngine
 from core.scanner import DeviceManager
-from devices.asus_mouse import AsusRogMouse
-from devices.compx_mouse import CompxMouse
-from devices.gamepad_family import UniversalGamepad
-from devices.headset_family import UniversalHeadset
-from devices.logitech_g733 import LogitechG733
-from devices.logitech_mouse import LogitechGMouse
-from devices.wraith_w1 import WraithW1
+from devices.brands.asus.mouse import AsusRogMouse
+from devices.protocols.compx import CompxMouse
+from devices.categories.gamepad import UniversalGamepad
+from devices.categories.headset import UniversalHeadset
+from devices.brands.logitech.g733 import LogitechG733
+from devices.brands.logitech.mouse import LogitechGMouse
+from devices.brands.wraith.w1 import WraithW1
 
 
 def _guard_poll(callback, *args, **kwargs):
@@ -38,7 +38,7 @@ class BackgroundMonitor:
         on_tray_update: Callable[[str], None] | None = None,
         on_notify: Callable[[str, str], None] | None = None,
         on_batteries_update: Callable[[list[dict[str, Any]]], None] | None = None,
-        battery_interval_sec: int = 25,
+        battery_interval_sec: int = 20,
         game_interval_sec: int = 5,
     ):
         self.manager = manager
@@ -135,6 +135,7 @@ class BackgroundMonitor:
                             "available": avail,
                             "percent": pct if avail else None,
                             "charging": charging,
+                            "voltage_mv": bat.get("voltage_mv"),
                         }
                     )
 
@@ -243,11 +244,13 @@ class BackgroundMonitor:
         if self._stop_event.is_set():
             return
         _guard_poll(self._poll_battery_once, is_first_run=True)
-        last_bat_ts = time.monotonic()
-
-        while not self._stop_event.wait(self.game_interval_sec):
-            _guard_poll(self._poll_games_once)
-            now = time.monotonic()
-            if now - last_bat_ts >= self.battery_interval_sec:
+        # Independent deadlines avoid rounding a 20 s battery interval up to 24 s.
+        next_game = time.monotonic() + self.game_interval_sec
+        next_battery = time.monotonic() + self.battery_interval_sec
+        while not self._stop_event.wait(max(0, min(next_game, next_battery) - time.monotonic())):
+            if time.monotonic() >= next_game:
+                _guard_poll(self._poll_games_once)
+                next_game = time.monotonic() + self.game_interval_sec
+            if time.monotonic() >= next_battery:
                 _guard_poll(self._poll_battery_once, is_first_run=False)
-                last_bat_ts = now
+                next_battery = time.monotonic() + self.battery_interval_sec

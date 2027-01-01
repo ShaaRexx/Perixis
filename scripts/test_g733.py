@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from devices.logitech_g733 import LogitechG733
+from devices.brands.logitech.g733 import LogitechG733
 
 
 def main():

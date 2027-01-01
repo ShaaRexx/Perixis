@@ -18,11 +18,11 @@ from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, drain_reports, require_write
-from devices.wraith_w1 import (
-    _get_windows_mouse_settings,
-    _set_windows_enhance_precision,
-    _set_windows_pointer_speed,
+from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, device_read, drain_reports, require_write
+from devices.generic.mouse import (
+    get_windows_mouse_settings,
+    set_windows_enhance_precision,
+    set_windows_pointer_speed,
 )
 
 COMPX_MICE: dict[tuple[int, int], dict[str, Any]] = {
@@ -141,7 +141,6 @@ class CompxMouse(BaseDevice):
         self._last_polling: int | None = None
         self._active_stage = 0
         self._dpi_count = 4
-        self._battery_ts = float("-inf")
         self._dpi_ts = float("-inf")
         self._dpi_slots: list[int] = [400, 800, 1600, 3200]
         self._block_0000: list[int] | None = None
@@ -153,7 +152,6 @@ class CompxMouse(BaseDevice):
         self._motion_sync = True
         self._ripple = False
         self._angle_snap = False
-        self._last_battery: dict[str, Any] = {"available": False, "percent": None, "charging": False}
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -266,14 +264,9 @@ class CompxMouse(BaseDevice):
         return self._write_eeprom_block(addr, [v, (0x55 - v) & 0xFF])
 
     @device_operation
+    @cached_battery
     def get_battery(self) -> dict[str, Any]:
-        if time.monotonic() - self._battery_ts < 10:
-            return dict(self._last_battery)
-        battery = self._read_battery()
-        if battery["available"]:
-            self._last_battery = battery
-            self._battery_ts = time.monotonic()
-        return dict(battery)
+        return self._read_battery()
 
     def _read_battery(self) -> dict[str, Any]:
         resp = self._compx_xfer(0x04)
@@ -506,11 +499,11 @@ class CompxMouse(BaseDevice):
 
     @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
-        return {"ok": True, "pointer_speed": _set_windows_pointer_speed(speed)}
+        return {"ok": True, "pointer_speed": set_windows_pointer_speed(speed)}
 
     @device_operation
     def set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
-        return {"ok": True, "enhance_precision": _set_windows_enhance_precision(enabled)}
+        return {"ok": True, "enhance_precision": set_windows_enhance_precision(enabled)}
 
     def get_info(self) -> DeviceInfo:
         return DeviceInfo(
@@ -527,19 +520,26 @@ class CompxMouse(BaseDevice):
             extra={"hw_write_verified": self.hw_write_verified, "family": "compx_mouse"},
         )
 
-    @device_operation
-    def get_state(self) -> dict[str, Any]:
-        win_cfg = _get_windows_mouse_settings()
+    def overview_stats(self) -> dict[str, Any]:
         slots = self.read_dpi_slots() if self.hw_write_verified else []
         if isinstance(slots, dict):
-            return {**slots, "id": self.meta["id"], "family": "compx_mouse",
+            return slots
+        return {
+            "dpi": self._dpi_slots[self._active_stage]
+            if slots and 0 <= self._active_stage < len(self._dpi_slots) else None,
+            "polling_hz": self._last_polling if slots else None,
+            "dpi_slots": slots,
+        }
+
+    @device_operation
+    def get_state(self) -> dict[str, Any]:
+        win_cfg = get_windows_mouse_settings()
+        stats = self.overview_stats()
+        if "dpi_slots" not in stats:
+            return {**stats, "id": self.meta["id"], "family": "compx_mouse",
                     "capabilities": ["pointer_speed", "enhance_precision", "battery"],
                     "battery": self.get_battery(), **win_cfg}
-        active_dpi = (
-            self._dpi_slots[self._active_stage]
-            if slots and 0 <= self._active_stage < len(self._dpi_slots)
-            else None
-        )
+        slots = stats["dpi_slots"]
         return {
             "capabilities": self.get_info().capabilities,
             "id": self.meta["id"],
@@ -549,12 +549,10 @@ class CompxMouse(BaseDevice):
             "hw_write_verified": self.hw_write_verified,
             "hw_synced": bool(slots),
             "battery": self.get_battery(),
-            "dpi": active_dpi,
+            **stats,
             "max_dpi": 26000,
             "polling_rates": self.polling_rates if self.hw_write_verified else [],
             "active_dpi_slot": self._active_stage if slots else None,
-            "dpi_slots": slots,
-            "polling_hz": self._last_polling if slots else None,
             "lod_mm": self._lod_mm,
             "debounce_ms": self._debounce_ms,
             "motion_sync": self._motion_sync,

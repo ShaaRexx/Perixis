@@ -6,7 +6,7 @@
   <title>Perixis Hızlı Kontrol</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="style.css" />
   <style>
     body {
@@ -145,6 +145,17 @@
     let winLocked = false;
     let lang = "tr";
 
+    window.onBatterySnapshot = (snapshot) => {
+      document.querySelectorAll("[data-fly-battery]").forEach(el => {
+        const b = snapshot[el.dataset.flyBattery];
+        if (!b) return;
+        const label = b.available && b.percent != null
+          ? `%${b.percent}${b.charging ? " ⚡" : ""}`
+          : (lang === "en" ? "Connected" : "Bağlı");
+        if (el.textContent !== label) el.textContent = label;
+      });
+    };
+
     async function refreshFlyout() {
       try {
         const cfg = await window.pywebview.api.get_settings();
@@ -159,7 +170,7 @@
         document.getElementById("fly-open-main").textContent = isEn ? "Open Perixis" : "Perixis'i Aç";
         document.getElementById("fly-close").title = isEn ? "Close" : "Kapat";
 
-        const ov = await window.pywebview.api.get_overview_state();
+        const ov = await window.pywebview.api.get_overview_state(true);
         const devs = ov.devices_summary || [];
         const aud = ov.master_audio || {};
 
@@ -175,7 +186,7 @@
             return `
               <div class="fly-bat-card">
                 <span class="fly-bat-name">${escapeHtml(d.name)}</span>
-                <span class="fly-bat-val">${escapeHtml(val)}</span>
+                <span class="fly-bat-val" data-fly-battery="${escapeHtml(d.id)}">${escapeHtml(val)}</span>
               </div>
             `;
           }).join("");
@@ -242,7 +253,7 @@
       window.pywebview.api.hide_flyout();
     };
 
-    window.addEventListener("pywebviewready", refreshFlyout);
+    // The native tray calls refreshFlyout when the window opens.
     window.addEventListener("focus", refreshFlyout);
   </script>
 </body>

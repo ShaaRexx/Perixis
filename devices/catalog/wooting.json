@@ -1,0 +1,18 @@
+[
+  {
+    "order": 15,
+    "id": "wooting-he",
+    "name": "Wooting 60HE / 80HE / Two HE",
+    "brand": "Wooting",
+    "category": "keyboard",
+    "vid": "0x31E3",
+    "pids": [
+      "0x1310",
+      "0x1312",
+      "0x1320",
+      "0x1330",
+      "0x1340"
+    ],
+    "protocol": "wooting_he_kb"
+  }
+]

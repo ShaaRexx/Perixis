@@ -1,0 +1,26 @@
+[
+  {
+    "order": 20,
+    "id": "havit-fuxi-h3",
+    "name": "Havit Gamenote Fuxi-H3 Wireless",
+    "brand": "Havit",
+    "category": "headset",
+    "vid": "0x040B",
+    "pids": [
+      "0x0897"
+    ],
+    "protocol": "havit_wireless_headset"
+  },
+  {
+    "order": 22,
+    "id": "havit-h2002p",
+    "name": "Havit Gamenote H2002P RGB 7.1",
+    "brand": "Havit",
+    "category": "headset",
+    "vid": "0x0D8C",
+    "pids": [
+      "0x0012"
+    ],
+    "protocol": "cmedia_usb_headset"
+  }
+]

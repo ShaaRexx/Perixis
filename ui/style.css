@@ -780,6 +780,7 @@ body {
 }
 
 .panel-container {
+  container-type: inline-size;
   padding: 20px 32px 28px;
   overflow-y: auto;
   flex: 1;
@@ -803,10 +804,11 @@ body {
   border-radius: 16px;
   background: #06070a;
   box-shadow: var(--card-shadow);
-  min-height: clamp(240px, 34vh, 340px);
+  flex: none;
+  min-height: clamp(190px, 27vh, 276px);
   padding: 22px 28px;
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
   align-items: center;
   overflow: hidden;
   color: #f8fafc;
@@ -904,15 +906,15 @@ body {
 }
 
 .oled-hero-header {
-  position: absolute;
-  top: 22px;
-  left: 26px;
+  position: relative;
+  align-self: start;
+  overflow-wrap: anywhere;
   z-index: 3;
 }
 
 .oled-hero-title {
   font-family: var(--font-display);
-  font-size: 21px;
+  font-size: clamp(16px, 2.2cqw, 21px);
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -931,12 +933,12 @@ body {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: clamp(210px, 30vh, 300px);
+  height: clamp(164px, 24vh, 252px);
 }
 
 .oled-hero-img {
   height: 100%;
-  max-width: 520px;
+  max-width: 100%;
   width: auto;
   object-fit: contain;
   mix-blend-mode: lighten;
@@ -977,6 +979,7 @@ body {
 }
 
 /* Telemetry Strip */
+.telemetry-strip:not(:has(*)) { display: none; }
 .telemetry-strip {
   display: flex;
   flex-wrap: wrap;
@@ -1017,12 +1020,139 @@ body {
   gap: 14px;
 }
 
-.bento-3 {
+/* All equipment panels share the same reading and keyboard traversal order. */
+.device-grid {
   display: grid;
-  grid-template-columns: 1.32fr 1.08fr 0.85fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  align-items: stretch;
-  flex: 1;
+  flex: none;
+}
+
+.device-grid > .card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.device-grid > .card:only-child {
+  grid-column: 1 / -1;
+}
+
+.device-grid:not(:has(> .card)) { display: none; }
+
+.device-grid .card-header,
+.device-grid .control-label {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.device-grid .card-title {
+  text-transform: uppercase;
+  font-size: 13px;
+  letter-spacing: .045em;
+}
+
+.device-grid .card-header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.device-grid :focus-visible,
+.oled-hero :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@container (max-width: 720px) {
+  .device-grid { grid-template-columns: minmax(0, 1fr); }
+  .oled-hero { padding: 16px; }
+  .oled-hero .callout-pill { white-space: normal; }
+  .oled-hero .colorway-bar { bottom: 10px; left: 10px; }
+}
+
+/* Intrinsic card heights prevent a short card stretching to match a tall one.
+   Positions change by container width only; controls keep their DOM identity. */
+.device-grid > [data-control] {
+  align-self: start;
+}
+
+.device-grid > [data-size="S"] {
+  gap: 10px;
+  padding-block: 16px;
+}
+
+.device-grid [data-control="audio"] .control-row {
+  gap: 10px;
+}
+
+@container (width > 720px) {
+  /* 100% is the grid row, size is the card's natural height.
+     Allow stretch for gaps up to 64px, taper to zero over the next pixel. */
+  @supports (max-height: calc-size(max-content, size + 1px)) {
+    :is(.layout-pair-grid, .layout-trio-grid) > .card[data-control] {
+      align-self: stretch;
+      max-height: calc-size(max-content, size + clamp(0px, (size + 65px - 100%) * 64, 64px));
+    }
+
+    .device-grid > [data-control="sleep"] > .pill-group {
+      margin-block: auto;
+    }
+  }
+
+  .layout-pair-grid:has(> [data-size="L"]:last-child:not(:only-child)) {
+    grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  }
+
+  .layout-trio-grid > :last-child { grid-column: 1 / -1; }
+
+  /* Put a small status card under the main controls beside a tall panel. */
+  .layout-focus-grid {
+    grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+    grid-template-rows: 1fr auto;
+  }
+
+  .layout-focus-grid > .layout-primary {
+    align-self: stretch;
+    justify-content: space-between;
+  }
+
+  .layout-focus-grid > .layout-focus {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: stretch;
+  }
+
+  .layout-focus-grid > .layout-lower {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .layout-focus-grid > .layout-side { grid-column: 1 / -1; }
+  .layout-focus .eq-curve-wrap { flex: 1; min-height: 88px; margin-bottom: 0; }
+
+  /* The two lighting zones can use a full row together. */
+  :is(.layout-side, :only-child)[data-control="rgb"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .device-grid [data-control="rgb"] .card-header { grid-column: 1 / -1; }
+}
+
+@container (min-width: 1190px) {
+  .layout-trio-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .layout-trio-grid > :last-child { grid-column: auto; }
+
+  .layout-focus-grid:has(> .layout-side) {
+    grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr) minmax(0, 1fr);
+  }
+
+  .layout-focus-grid > .layout-side {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .layout-focus-grid > .layout-side[data-size="L"] { align-self: stretch; }
 }
 
 .card {
@@ -1274,6 +1404,10 @@ input[type="range"]:not(.eq-slider):not(.mixer-fader)::-webkit-slider-thumb:hove
   flex-shrink: 0;
 }
 .toggle input { opacity: 0; width: 0; height: 0; }
+.toggle input:focus-visible + .toggle-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 .toggle-track {
   position: absolute;
   inset: 0;
@@ -1698,3 +1832,5 @@ input[type="color"] {
     transition-duration: 0.01ms !important;
   }
 }
+
+.device-sub-row .has-battery { color: var(--success); font-weight: 600; }

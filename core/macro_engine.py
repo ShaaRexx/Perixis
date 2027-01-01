@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from core.config_manager import ConfigManager
-from devices.generic_keyboard import HOOKPROC
+from devices.generic.keyboard import HOOKPROC
 
 user32 = ctypes.windll.user32
 

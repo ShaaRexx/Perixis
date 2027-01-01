@@ -1,0 +1,60 @@
+"""XInput discovery, battery and vibration for verified controller slots."""
+import ctypes
+import time
+from typing import Any
+
+
+class XINPUT_VIBRATION(ctypes.Structure):
+    _fields_ = [("wLeftMotorSpeed", ctypes.c_ushort), ("wRightMotorSpeed", ctypes.c_ushort)]
+
+
+class XINPUT_BATTERY_INFORMATION(ctypes.Structure):
+    _fields_ = [("BatteryType", ctypes.c_ubyte), ("BatteryLevel", ctypes.c_ubyte)]
+
+
+def _load_xinput():
+    for dll in ("xinput1_4.dll", "xinput9_1_0.dll", "xinput1_3.dll"):
+        try:
+            return ctypes.WinDLL(dll)
+        except OSError:
+            continue
+    return None
+
+
+def connected_slots():
+    xi = _load_xinput()
+    if not xi or not hasattr(xi, "XInputGetState"):
+        return []
+    return [slot for slot in range(4) if xi.XInputGetState(slot, ctypes.create_string_buffer(16)) == 0]
+
+
+def get_battery(slot: int) -> dict[str, Any]:
+    xi = _load_xinput()
+    if xi is None or not hasattr(xi, "XInputGetBatteryInformation"):
+        return {"available": False, "percent": None, "charging": False}
+    info = XINPUT_BATTERY_INFORMATION()
+    res = xi.XInputGetBatteryInformation(slot, 0, ctypes.byref(info))
+    if res != 0:
+        return {"available": False, "percent": None, "charging": False}
+    # BatteryType: 0=disconnected, 1=wired, 2=alkaline, 3=nimh
+    if info.BatteryType in (2, 3):
+        lvl_map = {0: 10, 1: 35, 2: 70, 3: 100}
+        return {"available": True, "percent": lvl_map.get(info.BatteryLevel, 50), "charging": False}
+    return {"available": False, "percent": None, "charging": info.BatteryType == 1}
+
+
+def rumble_pulse(slot: int, left: int = 38000, right: int = 38000, duration_s: float = 0.45) -> bool:
+    xi = _load_xinput()
+    if xi is None or not hasattr(xi, "XInputSetState"):
+        return False
+
+    if slot not in connected_slots():
+        return False
+    vib = XINPUT_VIBRATION(left, right)
+    if xi.XInputSetState(slot, ctypes.byref(vib)) != 0:
+        return False
+    try:
+        time.sleep(duration_s)
+    finally:
+        stopped = xi.XInputSetState(slot, ctypes.byref(XINPUT_VIBRATION()))
+    return stopped == 0
