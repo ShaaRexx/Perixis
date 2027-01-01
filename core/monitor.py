@@ -10,6 +10,7 @@ import psutil
 
 from core.config_manager import ConfigManager
 from core.battery_history import BatteryHistory
+from core.display_power import DisplayPower
 from core.profiles import ProfileEngine
 from core.scanner import DeviceManager
 from devices.brands.asus.mouse import AsusRogMouse
@@ -55,6 +56,8 @@ class BackgroundMonitor:
 
         self.on_connections = on_connections
         self._wake = threading.Event()
+        self._usb_changed = threading.Event()
+        self.display = DisplayPower(self._wake.set)
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._was_g733_on = False
@@ -70,16 +73,20 @@ class BackgroundMonitor:
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
+        self.display.start()
         self._thread = threading.Thread(target=self._loop, name="PerixisMonitor", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        self.display.stop()
         self._stop_event.set()
         self._wake.set()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=1.2)
         if self.history:
             self.history.flush()
+        if isinstance(self.profiles, ProfileEngine):
+            self.profiles.lighting.display(False)
 
     def get_game_status(self) -> dict[str, Any]:
         return {
@@ -187,6 +194,8 @@ class BackgroundMonitor:
                 if (self.manager.get("logitech-g733") is reapply and not self._stop_event.is_set()
                         and self.config.get_all()["app"].get("auto_reapply", True)):
                     _guard_poll(self.apply_g733_saved_settings)
+                    if self.display.off and isinstance(self.profiles, ProfileEngine):
+                        _guard_poll(self.profiles.lighting.display, True)
 
     def _poll_games_once(self) -> None:
         _guard_poll(self._check_games)
@@ -261,6 +270,7 @@ class BackgroundMonitor:
         self._detected_game_pid = None
 
     def devices_changed(self) -> None:
+        self._usb_changed.set()
         self._wake.set()
 
     def _wait(self, delay: float) -> bool:
@@ -300,6 +310,8 @@ class BackgroundMonitor:
             self._was_g733_on = False
         for device_id in changed:
             _guard_poll(self._restore_headset, device_id)
+        if isinstance(self.profiles, ProfileEngine):
+            _guard_poll(self.profiles.lighting.reconnect, changed)
         if self.on_connections:
             _guard_poll(self.on_connections, changed)
         return True
@@ -308,7 +320,11 @@ class BackgroundMonitor:
         time.sleep(1.0)
         if self._stop_event.is_set():
             return
+        lights = self.profiles.lighting if isinstance(self.profiles, ProfileEngine) else None
+        if lights:
+            _guard_poll(lights.reconnect)
         _guard_poll(self._poll_battery_once, is_first_run=True)
+        was_off = False
         # Independent deadlines avoid rounding a 20 s battery interval up to 24 s.
         next_game = time.monotonic() + self.game_interval_sec
         next_battery = time.monotonic() + self.battery_interval_sec
@@ -318,10 +334,15 @@ class BackgroundMonitor:
         while not self._wait(max(0, min(next_game, next_battery, pending) - time.monotonic())):
             if self._wake.is_set():
                 self._wake.clear()
-                pending = time.monotonic() + 0.55
+                if self._usb_changed.is_set():
+                    self._usb_changed.clear()
+                    pending = time.monotonic() + 0.55
+            previous_profile = self.profiles.temporary_id if lights else None
+            refreshed = False
             if time.monotonic() >= pending:
                 pending = float("inf")
                 if _guard_poll(self._refresh_connections):
+                    refreshed = True
                     next_battery = time.monotonic()
             if time.monotonic() >= next_game:
                 _guard_poll(self._poll_games_once)
@@ -329,3 +350,8 @@ class BackgroundMonitor:
             if time.monotonic() >= next_battery:
                 _guard_poll(self._poll_battery_once, is_first_run=False)
                 next_battery = time.monotonic() + self.battery_interval_sec
+            if lights:
+                off = self.display.off
+                if off != was_off or (off and (refreshed or previous_profile != self.profiles.temporary_id)):
+                    _guard_poll(lights.display, off)
+                was_off = off

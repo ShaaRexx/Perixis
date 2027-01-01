@@ -64,11 +64,11 @@ jobs:
             dist/Perixis-Windows.zip
           body: |
             ### Yenilikler / What's new in ${{ github.ref_name }}
-            - Ayarlar ekranından pil geçmişini ve ölçülen tüketimle hesaplanan tahmini kalan süreyi izleyin.
-            - Cihaza özel düşük pil eşikleri ve isteğe bağlı şarj tamamlandı bildirimleri ayarlayın.
-            - Profiller, makrolar, kısayollar ve cihaz tercihleri için .perixis yedekleri oluşturun. Uygulama içinden sonraki güncelleme ve geri yükleme öncesi yerel bir kopya saklanır.
+            - Genel Bakış’ta uyumlu kulaklıklar ve Sony USB ışık çubukları için renk, parlaklık ve ortak efektleri eşitleyin.
+            - İsteğe bağlı olarak grubun profil rengini izlemesini ve ekran kapandığında ışıkların sönmesini sağlayın.
+            - Efektler cihaz üzerinde çalışır. Sony USB ve Corsair Void gruplarında sabit renk ve kapalı seçenekleri kullanılabilir.
 
-            View battery history and observed usage estimates in Settings, choose per-device alerts and back up or restore settings with .perixis files. Battery history and Windows startup registration stay on the current PC.
+            Sync supported headset lights and Sony USB light bars from Overview. Optionally follow profile colors or turn lights off with the display. The group offers only shared hardware effects. Sony USB and Corsair Void support static color and off.
 
             ### Kurulum / Installation
             - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).

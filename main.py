@@ -212,6 +212,14 @@ class GearHubAPI(DeviceViews, DeviceControls):
     def battery_history(self):
         return self.monitor.history.summary()
 
+    def apply_lighting(self, scene):
+        with self.manager.device_lock:
+            if self.profiles.temporary_id:
+                return {"ok": False, "temporary": True}
+            if not isinstance(scene, dict) or (scene.get("sleep") and not self.monitor.display.handle.value):
+                return {"ok": False}
+            return self.profiles.lighting.apply(scene)
+
     def set_battery_rule(self, device_id: str, threshold: int | None, full: bool):
         if type(full) is not bool or (threshold is not None and
                 (type(threshold) is not int or threshold not in (0, 5, 10, 15, 20, 25, 30))):
@@ -230,6 +238,8 @@ class GearHubAPI(DeviceViews, DeviceControls):
         return {**self.config.get_all(), "product_files": PRODUCT_FILES}
 
     def set_app_setting(self, key: str, value: Any) -> dict[str, Any]:
+        if key in ("lighting_sync", "lightbars"):
+            return {"ok": False}
         res = self.config.set_app_setting(key, value)
         if key == "hotkeys_enabled" and self.hotkeys:
             errors = self.hotkeys.reload()

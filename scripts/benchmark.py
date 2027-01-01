@@ -192,7 +192,12 @@ def demo(seconds, eager=False, low=True, exercise=False, panels=False, packaged=
     class Preview:
         def get_overview_state(self, compact=False):
             requested.set()
-            return {"devices_summary": devices}
+            return {"devices_summary": devices, "lighting": {"power": True, "targets": [
+                dict(id="h", name="G733", modes=["fixed", "off", "cycle", "breathing"]),
+                dict(id="p", name="DualSense", modes=["fixed", "off"])]}}
+
+        def apply_lighting(self, scene):
+            return {"ok": scene["ids"] == ["h", "p"] and scene["mode"] == "fixed" and scene["sleep"]}
 
         def get_settings(self):
             return {"app": {"language": "tr"}}

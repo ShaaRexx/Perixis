@@ -348,7 +348,11 @@ class DeviceControls:
             dev = self.manager.get(device_id)
             if not isinstance(dev, UniversalGamepad):
                 return {"ok": False, "error": "Gamepad bağlı değil"}
-            return dev.set_lightbar(color_hex)
+            result = dev.set_lightbar(color_hex)
+            if result.get("ok") and device_id in self.config.get_all()["app"].get("lightbars", {}):
+                from core.lighting import save_bar
+                save_bar(self.config, device_id, result["color"])
+            return result
 
     def gamepad_set_triggers(self, device_id: str, mode: str) -> dict[str, Any]:
         with self.manager.device_lock:

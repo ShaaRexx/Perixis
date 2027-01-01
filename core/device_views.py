@@ -108,6 +108,8 @@ class DeviceViews:
             active_profile = next((p for p in profiles if p["id"] == active_pid), None)
 
             return {
+                "lighting": None if compact else self.profiles.lighting.overview(
+                    cfg["app"], bool(self.monitor.display.handle.value)),
                 "devices_summary": devices_summary,
                 "master_audio": master_audio,
                 "win_key_lock": any_win_lock,

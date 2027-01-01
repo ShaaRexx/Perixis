@@ -29,6 +29,19 @@
   for (const [lang,theme] of [["tr","dark"],["en","light"]]) {
     applyLanguageToStaticDom(lang);
     applyThemeToDom(theme,"neutral");
+    await openOverviewView();
+    const sync = panel.querySelector("#lighting-sync");
+    const cycle = sync.querySelector('[data-effect="cycle"]');
+    const pad = sync.querySelector('[data-lamp="1"]');
+    assert(cycle.hidden && sync.scrollWidth <= sync.clientWidth + 1, "Lighting layout");
+    pad.click();
+    assert(!cycle.hidden, "Hardware effect hidden");
+    cycle.click();
+    pad.click();
+    assert(cycle.hidden && sync.querySelector('[data-effect="fixed"].active'), "Unsupported mode");
+    sync.querySelector("#sync-sleep").click();
+    await sync.querySelector(".btn-primary").onclick();
+    assert(sync.querySelector("[role=status]").textContent.trim() === t("sync_done"), "Apply lighting");
     await openSettingsView();
     assert(panel.querySelectorAll(".history-bars span").length === 2, "Missing battery samples");
     assert(panel.querySelector("#backup-export") && panel.querySelector("#backup-import"), "Backup controls");

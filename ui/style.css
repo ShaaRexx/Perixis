@@ -1853,3 +1853,11 @@ input[type="color"] {
 }
 .history-bars span { flex: 1; max-width: 16px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .history-bars span.charging { background: #22c55e; }
+
+#lighting-sync label { color: var(--text); font-size: 12px; }
+#lighting-sync input[type=checkbox] { accent-color: var(--accent); vertical-align: middle; }
+#lighting-sync .pill-group { align-items: center; }
+#lighting-sync [hidden] { display: none; }
+#lighting-sync [role=status] { overflow-wrap: anywhere; }
+#lighting-sync [type=color]:disabled { opacity: .35; }
+#lighting-sync .btn-primary { flex-shrink: 0; }

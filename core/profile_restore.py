@@ -26,6 +26,8 @@ class ProfileRestore:
             if rgb:
                 return partial(dev.set_rgb_zone, zone, rgb["mode"], rgb["color"],
                                rgb["brightness"], rgb["speed"])
+        if control == "lightbar" and state.get("lightbar"):
+            return partial(dev.set_lightbar, state["lightbar"])
         if control == "lighting" and state.get("lighting"):
             rgb = state["lighting"]
             return partial(dev.set_lighting, rgb["mode"], rgb["color"], rgb["brightness"])

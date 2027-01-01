@@ -795,6 +795,111 @@ class TestP1(unittest.TestCase):
         with self.assertRaises(ValueError):
             LogitechG733(b"", 0x0AC4)
 
+    def lighting_fixture(self):
+        from devices.categories.gamepad import UniversalGamepad
+        pad = UniversalGamepad("pad", "DualSense", "Sony", "dualsense", 1, 1, b"fake")
+        self.manager._devices["pad"] = pad
+        hid = self.enterContext(patch("devices.brands.sony.gamepad.hid.device")).return_value
+        hid.write.side_effect = len
+        hs = self.headset("asus_headset")
+        hs._xfer.return_value = b"ok"
+        scene = dict(ids=["pad", "asus_headset"], mode="fixed", brightness=50, color="#80ff00",
+                     follow=True, sleep=True)
+        return scene, hs, pad, hid
+
+    def test_lighting_two_zones_and_clear_without_hardware_write(self):
+        from devices.brands.logitech.g733 import LogitechG733
+        scene, hs, pad, hid = self.lighting_fixture()
+        dev = MagicMock(spec=LogitechG733)
+        self.manager._devices["logitech-g733"] = dev
+        dev.set_rgb_zone.side_effect = lambda z, m, c, b, speed: dict(
+            ok=True, zone=z, mode=m, color=c, brightness=b, speed=speed)
+        scene.update(ids=["logitech-g733", "asus_headset"], mode="breathing")
+        self.assertTrue(self.api.apply_lighting(scene)["ok"])
+        self.assertEqual([x.args[0] for x in dev.set_rgb_zone.call_args_list], [1, 0])
+        for rgb in self.config.get_all()["g733"]["rgb"].values():
+            self.assertEqual(rgb["mode"], "breathing")
+        self.assertTrue(self.api.apply_lighting(dict(scene, ids=[], follow=False, sleep=False))["ok"])
+        self.assertEqual(dev.set_rgb_zone.call_count, 2)
+        hid.write.assert_not_called()
+
+    def test_lighting_rejects_incompatible_effects_before_any_writes(self):
+        scene, hs, pad, hid = self.lighting_fixture()
+        for change in (dict(mode="cycle"), dict(color="#xxxxx0"), dict(ids=["pad","pad"]),
+                       dict(brightness=True), dict(ids=["missing"]), dict(ids=["asus_headset", "missing"])):
+            self.assertFalse(self.api.apply_lighting({**scene, **change})["ok"])
+        pad.usb_output = False
+        self.assertFalse(self.api.apply_lighting(scene)["ok"])
+        hs._xfer.assert_not_called()
+        hid.write.assert_not_called()
+
+    def test_lighting_group_color_backup_and_profile_restore(self):
+        from core.backup import export_settings, read_settings
+        scene, hs, pad, hid = self.lighting_fixture()
+        self.assertTrue(self.api.apply_lighting(scene)["ok"])
+        self.assertEqual(pad._last_lightbar, "#408000")
+        self.assertEqual(hs._lighting["color"], "#80ff00")
+        self.assertEqual(hs._lighting["brightness"], 50)
+        path = self.root / "lights.perixis"
+        export_settings(self.config, path)
+        self.assertEqual(read_settings(path)["app"]["lighting_sync"], scene)
+        self.config.upsert_profile(dict(id="lights", name="Lights",
+            g733=dict(rgb_mode="fixed", color_top="#0000ff", brightness=100)))
+        before = self.config.get_all()
+        self.assertTrue(self.engine.apply_profile("lights", temporary=True)["ok"])
+        self.assertEqual(pad._last_lightbar, "#0000ff")
+        self.assertEqual(hs._lighting["color"], "#0000ff")
+        self.assertTrue(self.api.apply_lighting(scene)["temporary"])
+        self.assertEqual(self.engine.end_temporary(), [])
+        self.assertEqual(pad._last_lightbar, "#408000")
+        self.assertEqual(hs._lighting["color"], "#80ff00")
+        self.assertEqual(before, self.config.get_all())
+
+    def test_lighting_sleep_preserves_state_and_skips_replacement(self):
+        scene, hs, pad, hid = self.lighting_fixture()
+        self.api.apply_lighting(scene)
+        before = self.config.get_all()
+        self.engine.lighting.display(True)
+        self.assertEqual(hid.write.call_args.args[0][-3:], [0, 0, 0])
+        self.assertEqual(pad._last_lightbar, "#408000")
+        self.assertEqual(hs._lighting["mode"], "fixed")
+        replacement = self.headset("asus_headset")
+        self.engine.lighting.display(False)
+        self.assertEqual(hid.write.call_args.args[0][-3:], [64, 128, 0])
+        replacement._xfer.assert_not_called()
+        self.assertEqual(self.config.get_all(), before)
+        hid.reset_mock()
+        self.config.set_app_setting("auto_reapply", False)
+        self.engine.lighting.reconnect({"pad"})
+        hid.write.assert_not_called()
+        self.config.set_app_setting("auto_reapply", True)
+        self.engine.lighting.reconnect({"pad"})
+        hid.write.assert_called_once()
+
+    def test_lighting_partial_failure_and_corsair_brightness(self):
+        scene, hs, pad, hid = self.lighting_fixture()
+        void = self.headset("corsair_void")
+        void._xfer.return_value = b"ok"
+        hs._xfer.return_value = None
+        scene["ids"].append("corsair_void")
+        res = self.api.apply_lighting(scene)
+        self.assertEqual(res["failed"], ["asus_headset"])
+        self.assertEqual(void._lighting["color"], "#408000")
+        self.assertNotIn("lighting_sync", self.config.get_all()["app"])
+        self.assertFalse(self.config.get_headset_settings("asus_headset").get("lighting"))
+
+    def test_display_callback_filters_events_without_scanning(self):
+        import ctypes
+        from core.display_power import DISPLAY, PowerEvent
+        monitor = BackgroundMonitor(self.manager, self.config, self.engine)
+        event = PowerEvent((ctypes.c_ubyte * 16)(*DISPLAY), 4, 0)
+        for state, wake in [(1, False), (2, False), (0, True), (0, False), (3, False), (1, True)]:
+            event.state = state
+            monitor._wake.clear()
+            monitor.display._receive(None, 0x8013, ctypes.pointer(event))
+            self.assertEqual(monitor._wake.is_set(), wake)
+            self.assertFalse(monitor._usb_changed.is_set())
+
     def test_battery_history_observed_time_estimation_and_gaps(self):
         from core.battery_history import BatteryHistory
         path = self.root / "battery_history.json"

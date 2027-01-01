@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from core.lighting import valid_scene
 from core.catalog_updater import APP_VERSION
 from core.config_manager import ConfigManager, DEFAULT_CONFIG, write_json_atomic
 
@@ -39,7 +40,11 @@ def validate(data):
     require(isinstance(data, dict) and DEFAULT_CONFIG.keys() <= data.keys()
             and data.keys() <= DEFAULT_CONFIG.keys() | {"hidden_details"})
     app = data["app"]
-    require(isinstance(app, dict) and app.keys() <= DEFAULT_CONFIG["app"].keys() | {"battery_rules"})
+    require(isinstance(app, dict) and app.keys() <= DEFAULT_CONFIG["app"].keys() | {"battery_rules", "lighting_sync", "lightbars"})
+    if "lighting_sync" in app:
+        require(valid_scene(app["lighting_sync"]))
+    for key, color in app.get("lightbars", {}).items():
+        require(text(key) and re.fullmatch("#[0-9a-fA-F]{6}", color))
     for key, default in DEFAULT_CONFIG["app"].items():
         require(type(app.get(key)) is type(default))
     require(app["language"] in ("en", "tr") and app["theme"] in ("light", "dark"))

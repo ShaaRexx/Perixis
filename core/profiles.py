@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from core.config_manager import ConfigManager, valid_profile_options
-from core import audio_manager
+from core import audio_manager, lighting
 from core.scanner import DeviceManager
 from core.profile_restore import ProfileRestore
 from devices.brands.asus.mouse import AsusRogMouse
@@ -32,6 +32,7 @@ class ProfileEngine:
         self.config = config
         self.global_win_blocker = global_win_blocker or GLOBAL_WIN_BLOCKER
 
+        self.lighting = lighting.Lighting(manager, config)
         self.temporary_id: str | None = None
         self._restore: ProfileRestore | None = None
 
@@ -99,9 +100,12 @@ class ProfileEngine:
                 headset = {}
             mouse = {k: v for k, v in (profile.get("w1") or {}).items()
                      if k not in disabled and v is not None}
+            scene = self.config.get_all()["app"].get("lighting_sync", {})
+            follow = scene.get("follow") and "rgb_mode" in headset
             for device_id, dev in self.manager.list_devices().items():
+                grouped = follow and device_id in scene["ids"] and lighting.modes(dev)
                 try:
-                    if not ((isinstance(dev, (LogitechG733, UniversalHeadset)) and headset)
+                    if not (grouped or (isinstance(dev, (LogitechG733, UniversalHeadset)) and headset)
                             or (isinstance(dev, (WraithW1, CompxMouse, AsusRogMouse, LogitechGMouse)) and mouse)):
                         continue
                     name = dev.get_info().name
@@ -125,7 +129,7 @@ class ProfileEngine:
                             setter = dev.set_sidetone if key == "sidetone" else dev.set_eq
                             record(name, key, lambda: setter(headset[key]),
                                    lambda r: self.config.set_headset_setting(device_id, key, r[key]))
-                    if "rgb_mode" in headset:
+                    if "rgb_mode" in headset and not follow:
                         mode = headset["rgb_mode"]
                         bright = headset.get("brightness", 100)
                         top = headset.get("color_top", "#00e5ff")
@@ -139,6 +143,16 @@ class ProfileEngine:
                                    lambda r: self.config.set_headset_setting(device_id, "lighting", r["lighting"]))
                         else:
                             skipped.append(f"{name} / lighting")
+
+                if grouped:
+                    mode = headset["rgb_mode"]
+                    if mode not in grouped:
+                        skipped.append(f"{name} / {mode}")
+                    else:
+                        for control, op, save in lighting.operations(
+                                self.config, device_id, dev, mode, headset.get("color_top", "#00e5ff"),
+                                headset.get("brightness", 100), headset.get("speed", 2000)):
+                            record(name, control, op, save)
 
                 if isinstance(dev, (WraithW1, CompxMouse, AsusRogMouse, LogitechGMouse)) and mouse:
                     if isinstance(dev, WraithW1) and not dev.init_device():

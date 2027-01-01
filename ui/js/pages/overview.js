@@ -59,6 +59,8 @@ async function openOverviewView() {
       </div>
     </div>
 
+    ${ov.lighting ? lightingPanel(ov.lighting) : ""}
+
     <!-- Dynamic Connected Devices Grid -->
     <div class="overview-section-bar">
       <div class="overview-section-title">${t("ov_devices_heading")}</div>
@@ -113,6 +115,7 @@ async function openOverviewView() {
     `}
   `;
 
+  if (ov.lighting) bindLightingPanel(ov.lighting);
   const ovDisc = document.getElementById("ov-open-disc");
   if (ovDisc) ovDisc.onclick = openDiscoveryView;
 
