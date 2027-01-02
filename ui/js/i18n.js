@@ -322,8 +322,12 @@ const I18N_DICT = {
     backup_hint: "Profiller, makrolar, kısayollar, cihaz ve görünüm ayarları .perixis dosyasına kaydedilir. Pil geçmişi ve Windows başlangıç kaydı bu bilgisayarda kalır. Güncelleme ve geri yükleme öncesi otomatik kopya saklanır.",
     backup_save: "Yedek al",
     backup_restore: "Yedeği geri yükle",
-    backup_failed: "Yedek kaydedilemedi. Dosyayı ve yazma izinlerini kontrol et.",
-    backup_invalid: "Yedek geri yüklenemedi. Dosya biçimini ve izinleri kontrol et.",
+    backup_failed: "Yedek kaydedilemedi.",
+    backup_invalid: "Bu yedek geçersiz veya bu sürümle uyumsuz.",
+    backup_incompatible: "Mevcut ayarlar bu sürümle uyumsuz. Yedek oluşturulmadı.",
+    backup_permission: "Yedek dosyasına erişim izni yok.",
+    backup_space: "Yedek için diskte yeterli alan yok.",
+    backup_io: "Yedek dosyasına erişilemedi. Dosya konumunu kontrol et.",
     backup_saved: "Yedek kaydedildi",
     backup_restored: "Ayarlar geri yüklendi",
     backup_restart: "Ayarlar kaydedildi. Tüm değişiklikler için Perixis’i yeniden başlat.",
@@ -652,8 +656,12 @@ const I18N_DICT = {
     backup_hint: "Save profiles, macros, shortcuts, device and appearance settings in a .perixis file. Battery history and Windows startup registration stay on this PC. A local copy is saved before updates and restores.",
     backup_save: "Save backup",
     backup_restore: "Restore backup",
-    backup_failed: "Backup failed. Check the file and write permissions.",
-    backup_invalid: "Restore failed. Check the file format and permissions.",
+    backup_failed: "Could not save the backup.",
+    backup_invalid: "This backup is invalid or incompatible with this version.",
+    backup_incompatible: "Current settings are incompatible with this version. No backup was created.",
+    backup_permission: "Permission denied for the backup file.",
+    backup_space: "Not enough disk space for the backup.",
+    backup_io: "Could not access the backup. Check the file location.",
     backup_saved: "Backup saved",
     backup_restored: "Settings restored",
     backup_restart: "Settings saved. Restart Perixis to apply all changes.",
@@ -1087,3 +1095,14 @@ window.applyLanguageToStaticDom = function (lang) {
     }
   }
 };
+
+function backupErrorMessage(code, importing = false) {
+  switch (code) {
+    case "BACKUP_INVALID": return t("backup_invalid");
+    case "BACKUP_INCOMPATIBLE": return t("backup_incompatible");
+    case "BACKUP_PERMISSION": return t("backup_permission");
+    case "BACKUP_SPACE": return t("backup_space");
+    case "BACKUP_IO": return t("backup_io");
+    default: return t(importing ? "backup_invalid" : "backup_failed");
+  }
+}

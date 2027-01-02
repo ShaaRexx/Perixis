@@ -1,15 +1,29 @@
 """Local, data-only Perixis settings backups. Never take a filesystem path from JavaScript."""
 from __future__ import annotations
 
+import errno
 import json
 import re
 from pathlib import Path
 
 from core.lighting import valid_scene
 from core.catalog_updater import APP_VERSION
-from core.config_manager import ConfigManager, DEFAULT_CONFIG, write_json_atomic
+from core.config_manager import ConfigManager, DEFAULT_CONFIG, migrate_legacy_settings, write_json_atomic
 
 LIMIT = 4 * 1024 * 1024
+
+
+def failure(exc, *, reading=False):
+    """Expose a localized error category without disclosing paths or settings."""
+    if isinstance(exc, PermissionError):
+        code = "BACKUP_PERMISSION"
+    elif isinstance(exc, OSError):
+        code = "BACKUP_SPACE" if exc.errno == errno.ENOSPC else "BACKUP_IO"
+    elif isinstance(exc, (ValueError, TypeError, KeyError, AttributeError)):
+        code = "BACKUP_INVALID" if reading else "BACKUP_INCOMPATIBLE"
+    else:
+        code = "BACKUP_FAILED"
+    return {"ok": False, "error": code}
 
 
 def require(valid):
@@ -66,7 +80,8 @@ def validate(data):
         require(text(key) and isinstance(rule, dict) and type(rule.get("full")) is bool)
         require(percent(rule.get("threshold", 0)))
     for hotkey in app["hotkeys"]:
-        require(all(text(hotkey.get(k)) for k in ("combo", "action", "label")) and type(hotkey["enabled"]) is bool)
+        require(isinstance(hotkey, dict) and type(hotkey.get("enabled")) is bool)
+        require(all(text(hotkey.get(k)) for k in ("combo", "action", "label")))
     for group in ("profiles", "macros", "custom_devices"):
         entries = data[group]
         require(isinstance(entries, list) and all(isinstance(d, dict) and text(d.get("id")) and d["id"]
@@ -109,7 +124,7 @@ def validate(data):
 
 
 def export_settings(config, path):
-    data = config.get_all()
+    data = migrate_legacy_settings(config.get_all())
     # Do not transfer local startup registration or private update URLs.
     for key in ("start_with_windows", "last_seen_version", "github_repo", "catalog_url"):
         data["app"][key] = DEFAULT_CONFIG["app"][key]
@@ -126,6 +141,7 @@ def read_settings(path: Path):
     require(len(raw) <= LIMIT)
     document = json.loads(raw.decode("utf-8-sig"))
     require(document["format"] == "perixis-settings" and type(document["schema"]) is int and document["schema"] == 1)
+    migrate_legacy_settings(document["settings"])
     validate(document["settings"])
     return document["settings"]
 

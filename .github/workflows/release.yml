@@ -64,19 +64,13 @@ jobs:
             dist/Perixis-Windows.zip
           body: |
             ### Yenilikler / What's new in ${{ github.ref_name }}
-            - Logitech G733 ekolayzırında bantları ve hazır ayarları uygulayabilir, kulaklık başına üç EQ ayarı kaydedebilirsin.
-            - Wraith W1 Freestyle’da aktif DPI kademesi canlı güncellenir. Perixis, sensör ve bildirim hızı değişikliklerini doğrularken alıcının gecikebilen yanıtını bekler.
-            - Cihaz desteği kataloğunda model, USB kimliği ve özelliğe göre ara. Yeni ürün görselleri ve gövde rengi seçenekleri eklendi.
-            - Klavyede aynı anda basılan tuşları, XInput kumandalarda analog çubukların merkezden uzaklığını ölç. 8BitDo Ultimate 2C kablosuz alıcı tanıması düzeltildi.
-            - Makro adımlarını düzenle, profillerin değiştireceği ayarları önceden gör ve istersen öndeki uygulamaya öncelik ver.
-            - Tanılama raporunu tek cihazla sınırlandırabilirsin. Gereksiz pil sorguları azaltıldı ve hızlı pencerenin kapanışı iyileştirildi.
+            Eski kısayol kayıtlarının güncelleme öncesi yedeklemeyi engellemesi düzeltildi. Kapalı kısayollar kapalı kalır. Ayar uyumsuzluğu, izin sorunu ve yetersiz disk alanı ayrı mesajlarla gösterilir.
 
-            - Apply Logitech G733 EQ bands and presets, and save three EQ settings per supported headset.
-            - Wraith W1 Freestyle now tracks the active DPI stage live and waits for delayed receiver responses when confirming sensor and polling changes.
-            - Search the support catalog by model, USB ID or feature. More product images and body colors are available.
-            - Test simultaneous key presses and measure XInput stick offset. Improved 8BitDo Ultimate 2C wireless receiver detection.
-            - Edit macro steps, preview profile changes and optionally prioritize the foreground app.
-            - Limit diagnostics to one device. Reduced redundant battery queries and improved tray window shutdown.
+            Eski sürüm yedekleme adımında takılıyorsa Perixis’i sistem tepsisinden kapat ve %APPDATA%\Perixis\config.json dosyasını kopyalayarak sakla. Kurulu sürüm için yeni kurulum paketini çalıştır. Taşınabilir sürüm için eski klasörü yedekle ve yeni ZIP’i boş bir klasöre çıkar.
+
+            Legacy shortcut entries no longer block pre-update backups. Disabled shortcuts stay disabled. Separate messages explain incompatible settings, permission errors and low disk space.
+
+            If an older version stops at backup, exit Perixis from the system tray and keep a copy of %APPDATA%\Perixis\config.json. For installed copies, run the new installer. For portable copies, keep the old folder as a backup and extract the new ZIP to an empty folder.
 
             ### Kurulum / Installation
             - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).

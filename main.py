@@ -165,6 +165,7 @@ class GearHubAPI(DeviceViews, DeviceControls):
     # --- Settings & Automation ---
     def backup_settings(self, restore: bool = False):
         """Only a native file picker can supply a backup path."""
+        reading = False
         try:
             window = webview.windows[0]
             dialogs = getattr(webview, "FileDialog", None)
@@ -186,7 +187,9 @@ class GearHubAPI(DeviceViews, DeviceControls):
                     return {"ok": False}
                 backup.export_settings(self.config, path)
                 return {"ok": True}
+            reading = True
             data = backup.read_settings(path)
+            reading = False
             english = self.config.get_all()["app"]["language"] == "en"
             message = ("Replace your settings, including macros and shortcuts? Only restore trusted backups. "
                        "A copy of your current settings will be saved." if english else
@@ -197,8 +200,8 @@ class GearHubAPI(DeviceViews, DeviceControls):
             with self.manager.device_lock:
                 self.profiles.end_temporary()
                 backup.restore_settings(self.config, data)
-        except Exception:
-            return {"ok": False}
+        except Exception as exc:
+            return backup.failure(exc, reading=reading)
         try:
             self.scan_devices()
             if self.macro_engine:
@@ -368,8 +371,8 @@ class GearHubAPI(DeviceViews, DeviceControls):
             return {"ok": False, "error": "GitHub / SHA-256"}
         try:
             backup.safety_copy(self.config, "update")
-        except Exception:
-            return {"ok": False, "error": "BACKUP_FAILED"}
+        except Exception as exc:
+            return backup.failure(exc)
         return update_session.start(
             setup_url=setup_url,
             zip_url=zip_url,
@@ -388,8 +391,8 @@ class GearHubAPI(DeviceViews, DeviceControls):
     def install_app_update(self, download_url: str) -> dict[str, Any]:
         try:
             backup.safety_copy(self.config, "update")
-        except Exception:
-            return {"ok": False, "error": "BACKUP_FAILED"}
+        except Exception as exc:
+            return backup.failure(exc)
         return download_and_launch_updater(download_url, self.on_quit_app)
 
     # --- Unified Profiles ---

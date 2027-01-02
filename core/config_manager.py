@@ -198,6 +198,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
+def migrate_legacy_settings(data):
+    """Apply historical defaults to an owned settings object before validation."""
+    app = data.get("app") if isinstance(data, dict) else None
+    if isinstance(app, dict):
+        app.setdefault("prefer_foreground", False)
+        if isinstance(app.get("hotkeys"), list):
+            for shortcut in app["hotkeys"]:
+                if isinstance(shortcut, dict):
+                    shortcut.setdefault("enabled", True)
+    return data
+
+
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     result = copy.deepcopy(base)
     for k, v in override.items():
@@ -280,7 +292,7 @@ class ConfigManager:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                return _deep_merge(defaults, raw)
+                return migrate_legacy_settings(_deep_merge(defaults, raw))
         except Exception as exc:
             print(f"[ConfigManager] Failed to load config.json: {exc}")
         return defaults

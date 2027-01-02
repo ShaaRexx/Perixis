@@ -12,7 +12,7 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 
 <br/>
 
-[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir_(Setup)-v3.1.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
+[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir_(Setup)-v3.1.1-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
 
 <sub>Tek tıkla <strong>Perixis-Setup.exe</strong>'yi indirip kur — masaüstü kısayolu otomatik oluşur, sonraki güncellemeler uygulama içinden tek tıkla yapılır. · <a href="https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip">Taşınabilir ZIP İndir</a></sub>
 
@@ -64,6 +64,12 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 - **Tek Tıkla Güncelleme:** Yeni sürüm çıktığında sol menüde yeşil bir bildirim görünür; bastığında ayarların bozulmadan doğrudan en güncel sürüme geçer.
 
 ---
+
+## 3.1.1 güncelleme düzeltmesi
+
+Eski kısayol kayıtlarının güncelleme öncesi yedeklemeyi engellemesi düzeltildi. Kapalı kısayollar kapalı kalır. Ayar uyumsuzluğu, izin sorunu ve yetersiz disk alanı ayrı mesajlarla gösterilir.
+
+Eski sürüm yedekleme adımında takılıyorsa Perixis’i sistem tepsisinden kapat ve %APPDATA%\Perixis\config.json dosyasını kopyalayarak sakla. Kurulu sürüm için yeni kurulum paketini çalıştır. Taşınabilir sürüm için eski klasörü yedekle ve yeni ZIP’i boş bir klasöre çıkar.
 
 ## 3.1.0 ile gelen yenilikler
 

@@ -176,7 +176,7 @@ async function openSettingsView() {
     try {
       const result = await window.pywebview.api.backup_settings(importing);
       if (result?.cancelled) return;
-      if (!result?.ok) return showToast(t(importing ? "backup_invalid" : "backup_failed"));
+      if (!result?.ok) return showToast(backupErrorMessage(result?.error, importing));
       if (importing) {
         await initThemeFromConfig();
         await loadDevices();

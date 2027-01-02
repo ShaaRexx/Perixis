@@ -12,7 +12,7 @@ Tired of running separate bloated vendor drivers for every single peripheral on 
 
 <br/>
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows_(Setup)-v3.1.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows_(Setup)-v3.1.1-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
 
 <sub>Run <strong>Perixis-Setup.exe</strong> to install cleanly (no admin required, automatic updates built-in). · <a href="https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip">Download Portable ZIP</a></sub>
 
@@ -64,6 +64,12 @@ Tired of running separate bloated vendor drivers for every single peripheral on 
 - **One-Click Cumulative Auto-Updater:** Updates straight to the latest GitHub release while keeping your settings intact.
 
 ---
+
+## Update fix in 3.1.1
+
+Legacy shortcut entries no longer block pre-update backups. Disabled shortcuts stay disabled. Separate messages explain incompatible settings, permission errors and low disk space.
+
+If an older version stops at backup, exit Perixis from the system tray and keep a copy of %APPDATA%\Perixis\config.json. For installed copies, run the new installer. For portable copies, keep the old folder as a backup and extract the new ZIP to an empty folder.
 
 ## What’s new in 3.1.0
 

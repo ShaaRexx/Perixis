@@ -1128,6 +1128,55 @@ class TestP1(unittest.TestCase):
         self.assertEqual(dev.get_battery.call_count, 5)
         self.assertEqual(notify.call_count, 2)
 
+    def test_legacy_shortcuts_survive_update_and_schema_one_restore(self):
+        from core import backup
+        data = self.config.get_all()
+        data["app"]["prefer_foreground"] = True
+        shortcuts = data["app"]["hotkeys"]
+        shortcuts[0].pop("enabled")
+        shortcuts[1]["enabled"] = False
+        raw = json.dumps(data).encode()
+        self.config.path.write_bytes(raw)
+        self.api.config = ConfigManager(self.config.path)
+        self.assertTrue(self.api.config.get_hotkeys()[0]["enabled"])
+        self.api._release = dict(setup_url="setup", latest_version="99", sha256_setup="a"*64)
+        with patch("main.update_session.start", return_value={"ok": True}) as start:
+            self.assertTrue(self.api.start_app_update("setup", None, "99", "a"*64)["ok"])
+            start.assert_called_once()
+        self.assertEqual(self.config.path.read_bytes(), raw)
+        path = self.root / "backups/before-update.perixis"
+        saved = backup.read_settings(path)
+        self.assertIs(saved["app"]["prefer_foreground"], True)
+        shortcuts[0]["enabled"] = True
+        self.assertEqual(saved["app"]["hotkeys"], shortcuts)
+        doc = json.loads(path.read_bytes())
+        app = doc["settings"]["app"]
+        app.pop("prefer_foreground")
+        app["hotkeys"][0].pop("enabled")
+        path.write_text(json.dumps(doc), encoding="utf8")
+        backup.restore_settings(self.config, backup.read_settings(path))
+        self.assertIs(self.config.get_all()["app"]["prefer_foreground"], False)
+        self.assertEqual(self.config.get_hotkeys(), shortcuts)
+
+    def test_invalid_or_unwritable_backup_blocks_both_update_paths(self):
+        import errno
+        self.api._release = dict(setup_url="setup", latest_version="99", sha256_setup="a"*64)
+        with patch("main.update_session.start") as start, patch("main.download_and_launch_updater") as launch:
+            for exc, code in [(PermissionError(), "BACKUP_PERMISSION"),
+                              (OSError(errno.ENOSPC, "full"), "BACKUP_SPACE"),
+                              (OSError(), "BACKUP_IO")]:
+                with patch("core.backup.write_json_atomic", side_effect=exc):
+                    self.assertEqual(self.api.install_app_update("url")["error"], code)
+                    self.assertEqual(self.api.start_app_update("setup", None, "99", "a"*64)["error"], code)
+            app = self.config.data["app"]
+            app["unknown_setting"] = True
+            self.assertEqual(self.api.install_app_update("url")["error"], "BACKUP_INCOMPATIBLE")
+            del app["unknown_setting"]
+            app["hotkeys"][0]["enabled"] = "false"
+            self.assertEqual(self.api.install_app_update("url")["error"], "BACKUP_INCOMPATIBLE")
+            start.assert_not_called()
+            launch.assert_not_called()
+
     def test_backup_round_trip_and_recovery_copy(self):
         from core import backup
         path = self.root / "settings.perixis"
