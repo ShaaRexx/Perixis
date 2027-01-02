@@ -1,0 +1,62 @@
+[
+  {
+    "order": 35,
+    "id": "roccat-kone-xtd",
+    "name": "ROCCAT Kone XTD",
+    "brand": "ROCCAT",
+    "category": "mouse",
+    "vid": "0x1E7D",
+    "pids": [
+      "0x2E22"
+    ],
+    "protocol": "windows_mouse"
+  },
+  {
+    "order": 36,
+    "id": "roccat-kone-emp",
+    "name": "ROCCAT Kone EMP",
+    "brand": "ROCCAT",
+    "category": "mouse",
+    "vid": "0x1E7D",
+    "pids": [
+      "0x2E24"
+    ],
+    "protocol": "windows_mouse"
+  },
+  {
+    "order": 37,
+    "id": "roccat-kone-pure",
+    "name": "ROCCAT Kone Pure",
+    "brand": "ROCCAT",
+    "category": "mouse",
+    "vid": "0x1E7D",
+    "pids": [
+      "0x2DBE"
+    ],
+    "protocol": "windows_mouse"
+  },
+  {
+    "order": 38,
+    "id": "roccat-kone-pure-optical",
+    "name": "ROCCAT Kone Pure Optical Black",
+    "brand": "ROCCAT",
+    "category": "mouse",
+    "vid": "0x1E7D",
+    "pids": [
+      "0x2DC2"
+    ],
+    "protocol": "windows_mouse"
+  },
+  {
+    "order": 39,
+    "id": "roccat-kone-pure-se",
+    "name": "ROCCAT Kone Pure SE",
+    "brand": "ROCCAT",
+    "category": "mouse",
+    "vid": "0x1E7D",
+    "pids": [
+      "0x2DCB"
+    ],
+    "protocol": "windows_mouse"
+  }
+]

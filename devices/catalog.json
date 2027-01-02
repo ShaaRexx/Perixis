@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "devices": [
     {
       "id": "logitech-g733",
@@ -7,7 +7,11 @@
       "brand": "Logitech",
       "category": "headset",
       "vid": "0x046D",
-      "pids": ["0x0AB5", "0x0AFE", "0x0B1F"],
+      "pids": [
+        "0x0AB5",
+        "0x0AFE",
+        "0x0B1F"
+      ],
       "protocol": "logitech_g733"
     },
     {
@@ -16,7 +20,9 @@
       "brand": "Logitech",
       "category": "headset",
       "vid": "0x046D",
-      "pids": ["0x0AC4"],
+      "pids": [
+        "0x0AC4"
+      ],
       "protocol": "logitech_hidpp_headset"
     },
     {
@@ -25,7 +31,9 @@
       "brand": "Logitech",
       "category": "headset",
       "vid": "0x046D",
-      "pids": ["0x0ADF"],
+      "pids": [
+        "0x0ADF"
+      ],
       "protocol": "logitech_hidpp_headset"
     },
     {
@@ -34,7 +42,9 @@
       "brand": "Logitech",
       "category": "headset",
       "vid": "0x046D",
-      "pids": ["0x0A66"],
+      "pids": [
+        "0x0A66"
+      ],
       "protocol": "logitech_hidpp_headset"
     },
     {
@@ -43,7 +53,10 @@
       "brand": "Logitech",
       "category": "headset",
       "vid": "0x046D",
-      "pids": ["0x0ABA", "0x0AF7"],
+      "pids": [
+        "0x0ABA",
+        "0x0AF7"
+      ],
       "protocol": "logitech_hidpp_headset"
     },
     {
@@ -52,7 +65,9 @@
       "brand": "Logitech",
       "category": "headset",
       "vid": "0x046D",
-      "pids": ["0x0A87"],
+      "pids": [
+        "0x0A87"
+      ],
       "protocol": "logitech_hidpp_headset"
     },
     {
@@ -61,7 +76,11 @@
       "brand": "Logitech",
       "category": "mouse",
       "vid": "0x046D",
-      "pids": ["0xC547", "0xC094", "0xC54D"],
+      "pids": [
+        "0xC547",
+        "0xC094",
+        "0xC54D"
+      ],
       "protocol": "logitech_hidpp_mouse"
     },
     {
@@ -70,7 +89,9 @@
       "brand": "Logitech",
       "category": "mouse",
       "vid": "0x046D",
-      "pids": ["0xC53F"],
+      "pids": [
+        "0xC53F"
+      ],
       "protocol": "logitech_hidpp_mouse"
     },
     {
@@ -79,7 +100,10 @@
       "brand": "Logitech",
       "category": "mouse",
       "vid": "0x046D",
-      "pids": ["0xC545", "0xC095"],
+      "pids": [
+        "0xC545",
+        "0xC095"
+      ],
       "protocol": "logitech_hidpp_mouse"
     },
     {
@@ -88,7 +112,10 @@
       "brand": "Wraith / PixArt",
       "category": "mouse",
       "vid": "0x093A",
-      "pids": ["0x522C", "0x622C"],
+      "pids": [
+        "0x522C",
+        "0x622C"
+      ],
       "protocol": "wraith_w1"
     },
     {
@@ -97,7 +124,9 @@
       "brand": "Gamepower (Sino Wealth)",
       "category": "keyboard",
       "vid": "0x258A",
-      "pids": ["0x002A"],
+      "pids": [
+        "0x002A"
+      ],
       "protocol": "gamepower_kb"
     },
     {
@@ -106,7 +135,9 @@
       "brand": "Wraith Esports",
       "category": "keyboard",
       "vid": "0x2E3C",
-      "pids": ["0xC368"],
+      "pids": [
+        "0xC368"
+      ],
       "protocol": "wraith_he_kb"
     },
     {
@@ -115,7 +146,9 @@
       "brand": "Madlions / ATK",
       "category": "keyboard",
       "vid": "0x373B",
-      "pids": ["0x3554"],
+      "pids": [
+        "0x3554"
+      ],
       "protocol": "madlions_he_kb"
     },
     {
@@ -124,7 +157,10 @@
       "brand": "Fantech",
       "category": "keyboard",
       "vid": "0x0C45",
-      "pids": ["0x80CB", "0xFEFE"],
+      "pids": [
+        "0x80CB",
+        "0xFEFE"
+      ],
       "protocol": "fantech_he_kb"
     },
     {
@@ -133,7 +169,13 @@
       "brand": "Wooting",
       "category": "keyboard",
       "vid": "0x31E3",
-      "pids": ["0x1310", "0x1312", "0x1320", "0x1330", "0x1340"],
+      "pids": [
+        "0x1310",
+        "0x1312",
+        "0x1320",
+        "0x1330",
+        "0x1340"
+      ],
       "protocol": "wooting_he_kb"
     },
     {
@@ -142,7 +184,10 @@
       "brand": "ASUS ROG",
       "category": "keyboard",
       "vid": "0x0B05",
-      "pids": ["0x1A83", "0x1A85"],
+      "pids": [
+        "0x1A83",
+        "0x1A85"
+      ],
       "protocol": "asus_rog_kb"
     },
     {
@@ -151,7 +196,12 @@
       "brand": "ASUS ROG",
       "category": "keyboard",
       "vid": "0x0B05",
-      "pids": ["0x193C", "0x193E", "0x1B07", "0x1B09"],
+      "pids": [
+        "0x193C",
+        "0x193E",
+        "0x1B07",
+        "0x1B09"
+      ],
       "protocol": "asus_rog_kb"
     },
     {
@@ -160,7 +210,10 @@
       "brand": "ASUS ROG",
       "category": "keyboard",
       "vid": "0x0B05",
-      "pids": ["0x1AB8", "0x1ABA"],
+      "pids": [
+        "0x1AB8",
+        "0x1ABA"
+      ],
       "protocol": "asus_rog_kb"
     },
     {
@@ -169,7 +222,10 @@
       "brand": "ASUS TUF",
       "category": "keyboard",
       "vid": "0x0B05",
-      "pids": ["0x194B", "0x1945"],
+      "pids": [
+        "0x194B",
+        "0x1945"
+      ],
       "protocol": "asus_tuf_kb"
     },
     {
@@ -178,7 +234,9 @@
       "brand": "Havit",
       "category": "headset",
       "vid": "0x040B",
-      "pids": ["0x0897"],
+      "pids": [
+        "0x0897"
+      ],
       "protocol": "havit_wireless_headset"
     },
     {
@@ -187,7 +245,9 @@
       "brand": "Compx / Wireless",
       "category": "keyboard",
       "vid": "0x3554",
-      "pids": ["0xFA09"],
+      "pids": [
+        "0xFA09"
+      ],
       "protocol": "compx_wireless_kb"
     },
     {
@@ -196,8 +256,275 @@
       "brand": "Havit",
       "category": "headset",
       "vid": "0x0D8C",
-      "pids": ["0x0012"],
+      "pids": [
+        "0x0012"
+      ],
       "protocol": "cmedia_usb_headset"
+    },
+    {
+      "id": "keychron-q1-v2-ansi",
+      "name": "Keychron Q1 V2 ANSI",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0106"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q1-v2-ansi-knob",
+      "name": "Keychron Q1 V2 ANSI Knob",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0107"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q1-v2-iso",
+      "name": "Keychron Q1 V2 ISO",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0108"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q1-v2-iso-knob",
+      "name": "Keychron Q1 V2 ISO Knob",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0109"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q2-ansi",
+      "name": "Keychron Q2 ANSI",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0110"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q2-ansi-knob",
+      "name": "Keychron Q2 ANSI Knob",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0111"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q2-iso",
+      "name": "Keychron Q2 ISO",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0112"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q2-iso-knob",
+      "name": "Keychron Q2 ISO Knob",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0113"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q3-ansi",
+      "name": "Keychron Q3 ANSI",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0120"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q3-ansi-knob",
+      "name": "Keychron Q3 ANSI Knob",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0121"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q3-iso",
+      "name": "Keychron Q3 ISO",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0122"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "keychron-q3-iso-knob",
+      "name": "Keychron Q3 ISO Knob",
+      "brand": "Keychron",
+      "category": "keyboard",
+      "vid": "0x3434",
+      "pids": [
+        "0x0123"
+      ],
+      "protocol": "windows_keyboard"
+    },
+    {
+      "id": "roccat-kone-xtd",
+      "name": "ROCCAT Kone XTD",
+      "brand": "ROCCAT",
+      "category": "mouse",
+      "vid": "0x1E7D",
+      "pids": [
+        "0x2E22"
+      ],
+      "protocol": "windows_mouse"
+    },
+    {
+      "id": "roccat-kone-emp",
+      "name": "ROCCAT Kone EMP",
+      "brand": "ROCCAT",
+      "category": "mouse",
+      "vid": "0x1E7D",
+      "pids": [
+        "0x2E24"
+      ],
+      "protocol": "windows_mouse"
+    },
+    {
+      "id": "roccat-kone-pure",
+      "name": "ROCCAT Kone Pure",
+      "brand": "ROCCAT",
+      "category": "mouse",
+      "vid": "0x1E7D",
+      "pids": [
+        "0x2DBE"
+      ],
+      "protocol": "windows_mouse"
+    },
+    {
+      "id": "roccat-kone-pure-optical",
+      "name": "ROCCAT Kone Pure Optical Black",
+      "brand": "ROCCAT",
+      "category": "mouse",
+      "vid": "0x1E7D",
+      "pids": [
+        "0x2DC2"
+      ],
+      "protocol": "windows_mouse"
+    },
+    {
+      "id": "roccat-kone-pure-se",
+      "name": "ROCCAT Kone Pure SE",
+      "brand": "ROCCAT",
+      "category": "mouse",
+      "vid": "0x1E7D",
+      "pids": [
+        "0x2DCB"
+      ],
+      "protocol": "windows_mouse"
+    },
+    {
+      "id": "glorious-model-o",
+      "name": "Glorious Model O / O-",
+      "brand": "Glorious",
+      "category": "mouse",
+      "vid": "0x258A",
+      "pids": [
+        "0x0036"
+      ],
+      "protocol": "windows_mouse"
+    },
+    {
+      "id": "glorious-model-d",
+      "name": "Glorious Model D",
+      "brand": "Glorious",
+      "category": "mouse",
+      "vid": "0x258A",
+      "pids": [
+        "0x0033"
+      ],
+      "protocol": "windows_mouse"
+    },
+    {
+      "id": "jabra-evolve-20",
+      "name": "Jabra Evolve 20",
+      "brand": "Jabra",
+      "category": "headset",
+      "vid": "0x0B0E",
+      "pids": [
+        "0x0301"
+      ],
+      "protocol": "windows_headset"
+    },
+    {
+      "id": "jabra-evolve-65",
+      "name": "Jabra Evolve 65",
+      "brand": "Jabra",
+      "category": "headset",
+      "vid": "0x0B0E",
+      "pids": [
+        "0x030C",
+        "0x0311"
+      ],
+      "protocol": "windows_headset"
+    },
+    {
+      "id": "jabra-evolve2-65",
+      "name": "Jabra Evolve2 65",
+      "brand": "Jabra",
+      "category": "headset",
+      "vid": "0x0B0E",
+      "pids": [
+        "0x24B8"
+      ],
+      "protocol": "windows_headset"
+    },
+    {
+      "id": "jabra-evolve2-85",
+      "name": "Jabra Evolve2 85",
+      "brand": "Jabra",
+      "category": "headset",
+      "vid": "0x0B0E",
+      "pids": [
+        "0x24BB"
+      ],
+      "protocol": "windows_headset"
+    },
+    {
+      "id": "plantronics-gamecom-780",
+      "name": "Plantronics GameCom 780",
+      "brand": "Plantronics",
+      "category": "headset",
+      "vid": "0x047F",
+      "pids": [
+        "0xC010"
+      ],
+      "protocol": "windows_headset"
     }
   ]
 }

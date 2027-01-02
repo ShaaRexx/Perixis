@@ -1,0 +1,26 @@
+[
+  {
+    "order": 40,
+    "id": "glorious-model-o",
+    "name": "Glorious Model O / O-",
+    "brand": "Glorious",
+    "category": "mouse",
+    "vid": "0x258A",
+    "pids": [
+      "0x0036"
+    ],
+    "protocol": "windows_mouse"
+  },
+  {
+    "order": 41,
+    "id": "glorious-model-d",
+    "name": "Glorious Model D",
+    "brand": "Glorious",
+    "category": "mouse",
+    "vid": "0x258A",
+    "pids": [
+      "0x0033"
+    ],
+    "protocol": "windows_mouse"
+  }
+]

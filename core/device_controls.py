@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 from devices.brands.asus.mouse import AsusRogMouse
 from devices.protocols.compx import CompxMouse
+from devices.protocols import xinput
 from devices.categories.gamepad import UniversalGamepad
 from devices.brands.gamepower.keyboard import GamepowerKeyboard
 from devices.generic.usb import GenericUSBDevice
@@ -336,6 +337,13 @@ class DeviceControls:
             return {"ok": False, "error": "UNSUPPORTED"}
 
     # --- Universal Gamepad Controls ---
+    def gamepad_inputs(self, device_id: str) -> dict[str, Any]:
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, UniversalGamepad) or dev.xinput_slot is None:
+                return {"ok": False}
+            return xinput.read_inputs(dev.xinput_slot)
+
     def gamepad_test_vibration(self, device_id: str, left_pct: int = 60, right_pct: int = 60) -> dict[str, Any]:
         with self.manager.device_lock:
             dev = self.manager.get(device_id)

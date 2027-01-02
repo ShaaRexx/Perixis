@@ -1,0 +1,51 @@
+[
+  {
+    "order": 42,
+    "id": "jabra-evolve-20",
+    "name": "Jabra Evolve 20",
+    "brand": "Jabra",
+    "category": "headset",
+    "vid": "0x0B0E",
+    "pids": [
+      "0x0301"
+    ],
+    "protocol": "windows_headset"
+  },
+  {
+    "order": 43,
+    "id": "jabra-evolve-65",
+    "name": "Jabra Evolve 65",
+    "brand": "Jabra",
+    "category": "headset",
+    "vid": "0x0B0E",
+    "pids": [
+      "0x030C",
+      "0x0311"
+    ],
+    "protocol": "windows_headset"
+  },
+  {
+    "order": 44,
+    "id": "jabra-evolve2-65",
+    "name": "Jabra Evolve2 65",
+    "brand": "Jabra",
+    "category": "headset",
+    "vid": "0x0B0E",
+    "pids": [
+      "0x24B8"
+    ],
+    "protocol": "windows_headset"
+  },
+  {
+    "order": 45,
+    "id": "jabra-evolve2-85",
+    "name": "Jabra Evolve2 85",
+    "brand": "Jabra",
+    "category": "headset",
+    "vid": "0x0B0E",
+    "pids": [
+      "0x24BB"
+    ],
+    "protocol": "windows_headset"
+  }
+]

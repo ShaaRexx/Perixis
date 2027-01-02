@@ -1,6 +1,7 @@
 """XInput discovery, battery and vibration for verified controller slots."""
 import ctypes
 import time
+from functools import lru_cache
 from typing import Any
 
 
@@ -12,6 +13,25 @@ class XINPUT_BATTERY_INFORMATION(ctypes.Structure):
     _fields_ = [("BatteryType", ctypes.c_ubyte), ("BatteryLevel", ctypes.c_ubyte)]
 
 
+class XINPUT_STATE(ctypes.Structure):
+    """XINPUT_STATE with the nested XINPUT_GAMEPAD fields in wire order."""
+    _fields_ = [("packet", ctypes.c_uint32), ("buttons", ctypes.c_uint16),
+                ("lt", ctypes.c_uint8), ("rt", ctypes.c_uint8),
+                ("lx", ctypes.c_int16), ("ly", ctypes.c_int16),
+                ("rx", ctypes.c_int16), ("ry", ctypes.c_int16)]
+
+
+def read_inputs(slot: int) -> dict[str, Any]:
+    if type(slot) is not int or slot not in range(4):
+        return {"ok": False}
+    xi = _load_xinput()
+    state = XINPUT_STATE()
+    if not xi or not hasattr(xi, "XInputGetState") or xi.XInputGetState(slot, ctypes.byref(state)):
+        return {"ok": False}
+    return {"ok": True, **{name: getattr(state, name) for name, _ in state._fields_}}
+
+
+@lru_cache(maxsize=1)
 def _load_xinput():
     for dll in ("xinput1_4.dll", "xinput9_1_0.dll", "xinput1_3.dll"):
         try:

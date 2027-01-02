@@ -26,6 +26,17 @@ GAMEPAD_MODELS: dict[tuple[int, int], dict[str, str]] = {
     (0x045E, 0x0B13): {"id": "xbox-series-bt", "name": "Xbox Wireless Controller (BT)", "brand": "Microsoft", "kind": "xinput"},
     (0x045E, 0x02EA): {"id": "xbox-one", "name": "Xbox One Controller", "brand": "Microsoft", "kind": "xinput"},
     (0x045E, 0x028E): {"id": "xbox-360", "name": "Xbox 360 / XInput Gamepad", "brand": "Microsoft", "kind": "xinput"},
+    # USB identities from Linux xpad. Only a connected XInput slot enables controls.
+    (0x10F5, 0x7005): {"id": "tb-recon", "name": "Turtle Beach Recon Controller", "brand": "Turtle Beach", "kind": "xinput"},
+    (0x10F5, 0x7008): {"id": "tb-recon", "name": "Turtle Beach Recon Controller", "brand": "Turtle Beach", "kind": "xinput"},
+    (0x10F5, 0x7073): {"id": "tb-stealth-ultra", "name": "Turtle Beach Stealth Ultra", "brand": "Turtle Beach", "kind": "xinput"},
+    (0x3285, 0x0603): {"id": "nacon-pro-compact", "name": "Nacon Pro Compact", "brand": "Nacon", "kind": "xinput"},
+    (0x11C9, 0x55F0): {"id": "nacon-gc100xf", "name": "Nacon GC-100XF", "brand": "Nacon", "kind": "xinput"},
+    (0x3285, 0x0607): {"id": "nacon-gc100", "name": "Nacon GC-100", "brand": "Nacon", "kind": "xinput"},
+    (0x20D6, 0x2009): {"id": "powera-enhanced", "name": "PowerA Enhanced Wired for Xbox Series X|S", "brand": "PowerA", "kind": "xinput"},
+    (0x20D6, 0x400B): {"id": "powera-fusion4", "name": "PowerA FUSION Pro 4 Wired", "brand": "PowerA", "kind": "xinput"},
+    (0x20D6, 0x890B): {"id": "powera-moga", "name": "PowerA MOGA XP-Ultra", "brand": "PowerA", "kind": "xinput"},
+    (0x0E6F, 0x024C): {"id": "pdp-victrix-bfg", "name": "PDP Victrix Pro BFG Wired for Xbox", "brand": "PDP", "kind": "xinput"},
     # --- Wraith Esports & Turkey-Popular Gamepads ---
     (0x413D, 0x2104): {"id": "bbw-rainbow2", "name": "BigBig Won Blitz 2 / Rainbow 2 Pro", "brand": "BigBig Won", "kind": "xinput"},
     (0x413D, 0x2106): {"id": "bbw-dongle", "name": "BigBig Won Wireless Gamepad", "brand": "BigBig Won", "kind": "xinput"},
@@ -86,7 +97,7 @@ class UniversalGamepad(SonyGamepadControls, BaseDevice):
         return {"ok": False, "error": "Titreşim motoru tetiklenemedi"}
 
     def get_info(self) -> DeviceInfo:
-        caps = ["battery", "vibration"] if self.xinput_slot is not None else []
+        caps = ["battery", "vibration", "input_test"] if self.xinput_slot is not None else []
         if self.usb_output:
             caps.append("lightbar")
             if self.kind == "dualsense":

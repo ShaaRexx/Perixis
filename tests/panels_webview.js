@@ -22,6 +22,7 @@
     ["sensor-only","mouse","motion_sync",{},"#fm-motion"],
     ["read-only","mouse","pointer_speed",{},"#fm-spd"],
     ["triggers-only","gamepad","triggers",{},".gp-trig-btn"],
+    ["xinput-live","gamepad","vibration battery input_test",{},"#gp-test-vib","#gp-start"],
     ["xbox","gamepad","vibration",{},"#gp-test-vib"],
     ["sony","gamepad","lightbar triggers player_leds",{},"#gp-lightbar-color",".gp-pled-btn",".gp-trig-btn"]
   ];
@@ -77,6 +78,22 @@
       if (id === "sensor-only") assert(!has(".fm-slot-sl,.fm-poll-btn"),"Sensor required unrelated controls");
       if (id === "read-only") assert(!has("#fm-epp, #fm-dpi, .fm-poll-btn"),"Unsupported mouse controls");
       if (id === "triggers-only") assert(!has("#gp-lightbar-color, .gp-pled-btn"),"Unexpected Sony controls");
+      if (id !== "xinput-live") assert(!has("#gp-start"), "Unexpected input test");
+      if (id === "xinput-live") {
+        const start = panel.querySelector("#gp-start");
+        start.click();
+        for (let i=0; i<40 && !has("[data-bit='4096'].active"); i++) await pause(25);
+        assert(has("[data-bit='4096'].active") && has("[data-bit='2'].active"), "XInput buttons");
+        assert(panel.querySelector(".gp-axes output").textContent.includes("-32768"), "XInput axes");
+        assert(panel.querySelector(".gp-trigger progress").value === 255, "XInput trigger");
+        window.dispatchEvent(new Event("blur"));
+        await pause(80);
+        assert(!has(".gp-keys .active") && !activeRecorderCleanup, "Input cleanup");
+        start.click();
+        stopRecorders();
+        await pause(80);
+        assert(!has(".gp-keys .active") && start.textContent === t("pad_start"), "Late input");
+      }
       if (id === "xbox") assert(!panel.querySelector("#gp-lightbar-color"),"Xbox lighting");
       if (id === "wired") assert(!panel.querySelector(".eq-slider"),"Unexpected equalizer");
       assert(panel.scrollWidth <= panel.clientWidth + 1,id + " horizontal overflow");

@@ -475,9 +475,9 @@ class UniversalHeadset(BaseDevice):
             vid, pid = key
             # Prefer FF90 / FF10 / vendor-defined HID page (>= 0xFF00), fallback to audio interface 3/4/5
             vendor_iface = (
-                next((x for x in ifaces if x["usage_page"] in (0xFF90, 0xFF10, 0xFF82)), None)
-                or next((x for x in ifaces if x["usage_page"] >= 0xFF00), None)
-                or next((x for x in ifaces if x["interface_number"] in (3, 4, 5)), None)
+                next((x for x in ifaces if x.get("usage_page") in (0xFF90, 0xFF10, 0xFF82)), None)
+                or next((x for x in ifaces if (x.get("usage_page") or 0) >= 0xFF00), None)
+                or next((x for x in ifaces if x.get("interface_number") in (3, 4, 5)), None)
             )
             if vendor_iface is None:
                 continue

@@ -795,6 +795,88 @@ class TestP1(unittest.TestCase):
         with self.assertRaises(ValueError):
             LogitechG733(b"", 0x0AC4)
 
+    def test_windows_catalog_identifies_new_usb_ids_and_exposes_only_system_controls(self):
+        from scripts.build_catalog import compile_catalog
+        devices = compile_catalog()["devices"]
+        expected = {"keyboard": (6, {"generic", "game_mode", "media_keys"}),
+                    "mouse": (2, {"generic", "pointer_speed", "enhance_precision"}),
+                    "headset": (1, {"generic", "audio"})}
+        count = 0
+        with patch("devices.protocols.xinput.connected_slots", return_value=[]), patch("hid.device") as opened:
+            for entry in devices:
+                if entry["brand"] not in ("Keychron", "Glorious", "ROCCAT", "Jabra", "Plantronics"):
+                    continue
+                category = entry["category"]
+                usage, caps = expected[category]
+                for pid in entry["pids"]:
+                    count += 1
+                    row = dict(vendor_id=int(entry["vid"], 16), product_id=int(pid, 16),
+                               usage_page=12 if category == "headset" else 1, usage=usage, path=b"mock")
+                    with self.subTest(model=entry["name"], pid=pid):
+                        self.manager._scan([row, dict(row, path=b"extra", usage_page=0xff00)], full=True)
+                        dev, = self.manager.list_devices().values()
+                        info = dev.get_info()
+                        self.assertEqual((info.id, info.category), (entry["id"], category))
+                        self.assertEqual(set(info.capabilities), caps)
+            opened.assert_not_called()
+            self.assertEqual(count, 25)
+            self.manager._scan([dict(vendor_id=0x258A, product_id=0x0036, usage_page=1, usage=6, path=b"kb")], full=True)
+            self.assertNotIn("glorious-model-o", self.manager.list_devices())
+
+    def test_interface_without_descriptor_does_not_mask_other_headsets(self):
+        from devices.categories.headset import UniversalHeadset
+        found = UniversalHeadset.detect_all([
+            dict(vendor_id=1, product_id=2, usage_page=1, path=b"kb"),
+            dict(vendor_id=3, product_id=4, path=b"unknown"),
+            dict(vendor_id=0x0B05, product_id=0x1859, usage_page=0xff00, path=b"asus")])
+        self.assertEqual([d.get_info().product_id for d in found], [0x1859])
+
+    def test_new_controllers_require_live_xinput_for_controls(self):
+        from devices.categories.gamepad import GAMEPAD_MODELS, UniversalGamepad
+        count = 0
+        for (vid, pid), item in GAMEPAD_MODELS.items():
+            if item["brand"] not in ("PDP", "Nacon", "PowerA", "Turtle Beach"):
+                continue
+            count += 1
+            row = dict(vendor_id=vid, product_id=pid, usage_page=1, usage=5, path=b"pad")
+            with patch("devices.protocols.xinput.connected_slots", return_value=[]) as slots:
+                physical, = UniversalGamepad.detect_all([row])
+                self.assertEqual(physical.get_info().capabilities, [])
+                slots.return_value = [1]
+                pad, = UniversalGamepad.detect_all([row])
+                self.assertEqual(pad.brand, item["brand"])
+                self.assertEqual(pad.xinput_slot, 1)
+                self.assertIn("input_test", pad.get_info().capabilities)
+                self.assertNotIn("lightbar", pad.get_info().capabilities)
+                self.assertFalse(any(p.vendor_id for p in UniversalGamepad.detect_all([dict(row, usage=6)])))
+        self.assertEqual(count, 10)
+
+    def test_input_sample_handles_extremes_slot_zero_and_disconnect(self):
+        import ctypes
+        from devices.protocols import xinput
+        from devices.categories.gamepad import UniversalGamepad
+        self.assertEqual(ctypes.sizeof(xinput.XINPUT_STATE), 16)
+        def read(slot, ptr):
+            self.assertEqual(slot, 0)
+            data = xinput.XINPUT_STATE(0xffffffff, 4098, 255, 0, -32768, 0, 0, 32767)
+            ctypes.memmove(ptr, ctypes.byref(data), ctypes.sizeof(data))
+            return 0
+        with patch.object(xinput, "_load_xinput") as load:
+            xi = load.return_value
+            xi.XInputGetState.side_effect = read
+            self.assertFalse(self.api.gamepad_inputs("missing")["ok"])
+            self.assertFalse(xinput.read_inputs(4)["ok"])
+            self.assertFalse(xinput.read_inputs(False)["ok"])
+            xi.XInputGetState.assert_not_called()
+            pad = UniversalGamepad("pad", "Pad", "Test", "xinput", 1, 1, xinput_slot=0)
+            self.manager._devices["pad"] = pad
+            self.assertEqual(self.api.gamepad_inputs("pad"), dict(ok=True, packet=0xffffffff,
+                buttons=4098, lt=255, rt=0, lx=-32768, ly=0, rx=0, ry=32767))
+            xi.XInputGetState.side_effect = None
+            xi.XInputGetState.return_value = 1167
+            self.assertFalse(self.api.gamepad_inputs("pad")["ok"])
+            xi.XInputSetState.assert_not_called()
+
     def lighting_fixture(self):
         from devices.categories.gamepad import UniversalGamepad
         pad = UniversalGamepad("pad", "DualSense", "Sony", "dualsense", 1, 1, b"fake")

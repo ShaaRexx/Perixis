@@ -64,11 +64,11 @@ jobs:
             dist/Perixis-Windows.zip
           body: |
             ### Yenilikler / What's new in ${{ github.ref_name }}
-            - Genel Bakış’ta uyumlu kulaklıklar ve Sony USB ışık çubukları için renk, parlaklık ve ortak efektleri eşitleyin.
-            - İsteğe bağlı olarak grubun profil rengini izlemesini ve ekran kapandığında ışıkların sönmesini sağlayın.
-            - Efektler cihaz üzerinde çalışır. Sony USB ve Corsair Void gruplarında sabit renk ve kapalı seçenekleri kullanılabilir.
+            - Dokuz markadan 35 yeni USB kimliği eklendi. Keychron, ROCCAT, Glorious, Jabra ve Plantronics modelleri Windows klavye, işaretçi veya eşleşen ses kontrollerini kullanır.
+            - Turtle Beach, Nacon, PowerA ve PDP modelleri tanınır. Etkin XInput bağlantısında tuşlar, tetikler ve analog çubuklar canlı test edilebilir. Test panelden çıkıldığında veya 60 saniye sonra durur.
+            - Eksik USB arayüz bilgisi artık diğer kulaklıkların algılanmasını engellemez. Yeni model eşlemeleri kaynak kayıtları ve simülasyonlarla sınandı.
 
-            Sync supported headset lights and Sony USB light bars from Overview. Optionally follow profile colors or turn lights off with the display. The group offers only shared hardware effects. Sony USB and Corsair Void support static color and off.
+            Added 35 USB IDs across nine brands. New keyboards, mice and headsets use Windows controls. Test buttons, triggers and sticks on an active XInput connection. The test stops on leaving the panel or after 60 seconds. An incomplete USB descriptor no longer interrupts headset detection. New model mappings were checked against reference data and simulated devices.
 
             ### Kurulum / Installation
             - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).

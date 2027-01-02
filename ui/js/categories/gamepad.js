@@ -14,6 +14,7 @@ function renderGamepadPanel(panel, dev, state) {
     </div>
 
     ${renderDeviceLayout("gamepad", state, {
+      input_test: inputTestPanel,
       vibration: () => `
         <div class="card-header">
           <div class="card-title">TİTREŞİM MOTORLARI & TEST</div>
@@ -58,5 +59,85 @@ function renderGamepadPanel(panel, dev, state) {
     };
 
   }
+  if (supports(state, "input_test")) wireInputTest(panel, dev);
   if (hasSonyControls) wireSonyControls(panel, dev, write);
+}
+
+const padButtons = {1:"↑", 2:"↓", 4:"←", 8:"→", 16:"Start", 32:"Back", 64:"LS", 128:"RS",
+  256:"LB", 512:"RB", 4096:"A", 8192:"B", 16384:"X", 32768:"Y"};
+
+function inputTestPanel() {
+  return `<div class="card-header">
+      <div class="card-title">${t("pad_title")}</div>
+      <button class="pill" id="gp-start">${t("pad_start")}</button>
+    </div>
+    <div class="pill-group gp-keys">${Object.entries(padButtons).map(([bit,name]) =>
+      `<span class="pill" data-bit="${bit}">${name}</span>`).join("")}</div>
+    <div class="gp-axes">${["L","R"].map(side => `
+      <div><div class="gp-stick"><i></i></div><div>
+        <output>${side} · 0 / 0</output>
+        <div class="gp-trigger">${side}T <progress max="255" value="0"></progress><span>0%</span></div>
+      </div></div>`).join("")}</div>
+    <div class="muted" id="gp-note">${t("pad_hint")}</div>`;
+}
+
+function wireInputTest(panel, dev) {
+  const button = panel.querySelector("#gp-start");
+  if (!button) return;
+  const note = panel.querySelector("#gp-note");
+  const buttons = panel.querySelectorAll("[data-bit]");
+  const sides = [...panel.querySelectorAll(".gp-axes > div")].map(el => ({
+    dot:el.querySelector("i"), text:el.querySelector("output"), bar:el.querySelector("progress"),
+    level:el.querySelector("span")
+  }));
+  function draw({buttons:mask=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0}) {
+    for (const b of buttons) b.classList.toggle("active", !!(mask & Number(b.dataset.bit)));
+    for (const [i, key, x, y, trigger] of [[0,"L",lx,ly,lt],[1,"R",rx,ry,rt]]) {
+      const {dot,text,bar,level} = sides[i];
+      dot.style.transform = `translate(${x/2048}px,${-y/2048}px)`;
+      setText(text, `${key} · ${x} / ${y}`);
+      if (bar.value !== trigger) bar.value = trigger;
+      setText(level, Math.round(100 * trigger / 255) + "%");
+    }
+  }
+  let running = null;
+  button.onclick = () => {
+    if (running) return running();
+    stopRecorders();
+    let timer, packet = null;
+    const until = performance.now() + 60000;
+    function stop() {
+      clearTimeout(timer);
+      window.removeEventListener("blur", stop);
+      document.removeEventListener("visibilitychange", stop);
+      if (activeRecorderCleanup === stop) activeRecorderCleanup = null;
+      running = null;
+      button.textContent = t("pad_start");
+      note.textContent = t("pad_hint");
+      draw({});
+    }
+    async function sample() {
+      if (running !== stop) return;
+      if (!button.isConnected || document.hidden || performance.now() >= until) return stop();
+      let data;
+      try { data = await window.pywebview.api.gamepad_inputs(dev.id); } catch {}
+      if (running !== stop) return;
+      if (!data?.ok) {
+        stop();
+        note.textContent = t("pad_lost");
+        return;
+      }
+      if (data.packet !== packet) {
+        draw(data);
+        packet = data.packet;
+      }
+      timer = setTimeout(sample, 50);
+    }
+    running = activeRecorderCleanup = stop;
+    window.addEventListener("blur", stop);
+    document.addEventListener("visibilitychange", stop);
+    button.textContent = t("pad_stop");
+    note.textContent = t("pad_live");
+    sample();
+  };
 }

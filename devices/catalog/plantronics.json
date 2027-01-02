@@ -1,0 +1,14 @@
+[
+  {
+    "order": 46,
+    "id": "plantronics-gamecom-780",
+    "name": "Plantronics GameCom 780",
+    "brand": "Plantronics",
+    "category": "headset",
+    "vid": "0x047F",
+    "pids": [
+      "0xC010"
+    ],
+    "protocol": "windows_headset"
+  }
+]

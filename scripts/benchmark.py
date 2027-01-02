@@ -196,6 +196,9 @@ def demo(seconds, eager=False, low=True, exercise=False, panels=False, packaged=
                 dict(id="h", name="G733", modes=["fixed", "off", "cycle", "breathing"]),
                 dict(id="p", name="DualSense", modes=["fixed", "off"])]}}
 
+        def gamepad_inputs(self, device_id):
+            return dict(ok=True, packet=0, buttons=4098, lx=-32768, ry=32767, lt=255)
+
         def apply_lighting(self, scene):
             return {"ok": scene["ids"] == ["h", "p"] and scene["mode"] == "fixed" and scene["sleep"]}
 

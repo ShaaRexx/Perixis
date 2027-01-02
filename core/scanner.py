@@ -447,6 +447,12 @@ class DeviceManager:
                 pair = (vid, pid)
                 if pair in claimed_pairs or pair not in connected_pairs:
                     continue
+                # Shared OEM IDs can also occur on unrelated keyboards or receivers.
+                expected = {"windows_mouse": 2, "windows_keyboard": 6}.get(entry.get("protocol"))
+                if expected and not any(row["vendor_id"] == vid and row["product_id"] == pid
+                                        and row.get("usage_page") == 1 and row.get("usage") == expected
+                                        for row in all_hid):
+                    continue
                 if entry["id"] in self._devices:
                     continue
                 claimed_pairs.add(pair)

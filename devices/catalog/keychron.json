@@ -1,0 +1,146 @@
+[
+  {
+    "order": 23,
+    "id": "keychron-q1-v2-ansi",
+    "name": "Keychron Q1 V2 ANSI",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0106"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 24,
+    "id": "keychron-q1-v2-ansi-knob",
+    "name": "Keychron Q1 V2 ANSI Knob",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0107"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 25,
+    "id": "keychron-q1-v2-iso",
+    "name": "Keychron Q1 V2 ISO",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0108"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 26,
+    "id": "keychron-q1-v2-iso-knob",
+    "name": "Keychron Q1 V2 ISO Knob",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0109"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 27,
+    "id": "keychron-q2-ansi",
+    "name": "Keychron Q2 ANSI",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0110"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 28,
+    "id": "keychron-q2-ansi-knob",
+    "name": "Keychron Q2 ANSI Knob",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0111"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 29,
+    "id": "keychron-q2-iso",
+    "name": "Keychron Q2 ISO",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0112"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 30,
+    "id": "keychron-q2-iso-knob",
+    "name": "Keychron Q2 ISO Knob",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0113"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 31,
+    "id": "keychron-q3-ansi",
+    "name": "Keychron Q3 ANSI",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0120"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 32,
+    "id": "keychron-q3-ansi-knob",
+    "name": "Keychron Q3 ANSI Knob",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0121"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 33,
+    "id": "keychron-q3-iso",
+    "name": "Keychron Q3 ISO",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0122"
+    ],
+    "protocol": "windows_keyboard"
+  },
+  {
+    "order": 34,
+    "id": "keychron-q3-iso-knob",
+    "name": "Keychron Q3 ISO Knob",
+    "brand": "Keychron",
+    "category": "keyboard",
+    "vid": "0x3434",
+    "pids": [
+      "0x0123"
+    ],
+    "protocol": "windows_keyboard"
+  }
+]
