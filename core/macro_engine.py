@@ -89,9 +89,18 @@ def _send_inputs(items: list[INPUT]) -> None:
     user32.SendInput(len(items), arr, ctypes.sizeof(INPUT))
 
 
+def combo_keys(combo: str) -> list[int]:
+    """Never send the valid half of an unrecognized shortcut."""
+    if not isinstance(combo, str):
+        return []
+    tokens = [t.strip().upper() for t in combo.split("+")]
+    if len(set(tokens)) != len(tokens) or not all(t in VK_MAP for t in tokens):
+        return []
+    return [VK_MAP[t] for t in tokens]
+
+
 def _send_key_combo(combo: str) -> None:
-    tokens = [t.strip().upper() for t in (combo or "").split("+") if t.strip()]
-    vks = [VK_MAP[t] for t in tokens if t in VK_MAP]
+    vks = combo_keys(combo)
     if not vks:
         return
     downs = [INPUT(type=INPUT_KEYBOARD, union=_INPUT_UNION(ki=KEYBDINPUT(wVk=vk, dwFlags=0))) for vk in vks]
@@ -125,7 +134,9 @@ def play_macro_steps(steps: list[dict[str, Any]], repeat: int = 1, cancel=None) 
             stype = str(step.get("type") or "").lower()
             val = step.get("value")
             if stype == "delay":
-                ms = max(5, min(5000, int(val or 50)))
+                ms = max(0, min(5000, int(50 if val is None else val)))
+                if not ms:
+                    continue
                 if cancel is None:
                     time.sleep(ms / 1000.0)
                 elif cancel.wait(ms / 1000.0):
@@ -175,14 +186,21 @@ class MouseMacroEngine:
         macro = next((m for m in self.config.get_macros() if m.get("id") == macro_id), None)
         if not macro:
             return {"ok": False, "error": "Makro bulunamadı"}
-        self._dispatch(macro)
+        if not self._dispatch(macro):
+            return {"ok": False, "error": "MACRO_BUSY"}
         return {"ok": True}
 
     def _dispatch(self, macro):
         if self._cancel.is_set() or not self._playing.acquire(blocking=False):
-            return
-        self._worker = threading.Thread(target=self._run_macro_safe, args=(macro,), daemon=True)
-        self._worker.start()
+            return False
+        try:
+            self._worker = threading.Thread(target=self._run_macro_safe, args=(macro,), daemon=True)
+            self._worker.start()
+        except RuntimeError:
+            self._worker = None
+            self._playing.release()
+            return False
+        return True
 
     def _run_macro_safe(self, macro: dict[str, Any]) -> None:
         try:

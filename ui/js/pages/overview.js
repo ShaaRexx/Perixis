@@ -77,9 +77,7 @@ async function openOverviewView() {
       <div class="overview-grid">
         ${devsSummary.map((d) => {
           const b = d.battery || {};
-          const badgeText = b.available && b.percent != null
-            ? `%${b.percent}${b.charging ? " ⚡" : ""}`
-            : (d.id === "logitech-g733" ? t("standby") : t("connected"));
+          const badgeText = batteryLabel(b, d.id === "logitech-g733" ? t("standby") : t("connected"));
           const badgeCls = (b.available || d.id !== "logitech-g733") ? "green" : "";
           return `
             <div class="overview-card ov-dyn-card" data-dev-id="${escapeHtml(d.id)}">

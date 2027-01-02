@@ -77,7 +77,7 @@ function renderG733Panel(panel, state, dev = {id:"logitech-g733", category:"head
     <!-- Telemetry Strip -->
     <div class="telemetry-strip">
       <div class="telemetry-pill">🔋 <strong id="g733-bat-badge">${escapeHtml(batBadge)}</strong></div>
-      <div class="telemetry-pill">⚡ <strong id="g733-bat-volt">${bat.voltage_mv ? `${escapeHtml(bat.voltage_mv)} mV` : "Beklemede"}</strong></div>
+      <div class="telemetry-pill">⚡ <strong id="g733-bat-volt" title="${t("battery_adc")}">${bat.voltage_mv ? `${escapeHtml(bat.voltage_mv)} mV` : "Beklemede"}</strong></div>
       ${audio.matched_endpoint ? `<div class="telemetry-pill">🔊 Ses: <strong data-channel-status="out">${audio.output_muted ? t("mixer_muted") : escapeHtml(audio.output_volume ?? 0) + "%"}</strong></div>` : ""}
       ${audio.mic_matched_endpoint ? `<div class="telemetry-pill">🎙️ Mikrofon: <strong data-channel-status="mic">${audio.mic_muted ? "Sessizde" : `%${escapeHtml(audio.mic_volume ?? 0)}`}</strong></div>` : ""}
       ${supports(state, "sidetone") ? `<div class="telemetry-pill">🎧 Sidetone: <strong id="g733-hero-side">${escapeHtml(state.sidetone ?? 0)}%</strong></div>` : ""}
@@ -295,6 +295,6 @@ function renderG733Panel(panel, state, dev = {id:"logitech-g733", category:"head
   });
 
   if (supports(state, "eq")) {
-    wireEqualizer(panel, gains, values => write(window.pywebview.api.g733_set_eq(values)), " dB");
+    wireEqualizer(panel, gains, values => write(window.pywebview.api.g733_set_eq(values)), " dB", dev, state);
   }
 }

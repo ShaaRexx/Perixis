@@ -39,6 +39,7 @@ function renderGenericDevicePanel(panel, dev, state) {
       ${controlsHtml}`;
   }
   if (cat === "keyboard") {
+    parts.keyboard_test = keyboardTestPanel;
     parts.media = () => `
       <div class="card-header"><div class="card-title">Hızlı Medya Kontrolleri</div></div>
       <div class="pill-group">${renderKeyboardMedia()}</div>`;
@@ -57,6 +58,7 @@ function renderGenericDevicePanel(panel, dev, state) {
   `;
 
   wireDeviceHero(panel, dev, "gen");
+  if (cat === "keyboard") wireKeyboardTest(panel);
   if (cat === "mouse" && supports(state, "pointer_speed")) {
     prepareMacroStudio("gen-macro-studio");
   }

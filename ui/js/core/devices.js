@@ -51,6 +51,10 @@ async function onConnectionsChanged({changed, devices: current}) {
   devices = current;
   renderSidebar();
   if (activeView === "__overview__") return openOverviewView();
+  if (activeView === "__discovery__") refreshConnectedSupport();
+  if (activeView === "__profiles__") {
+    document.querySelectorAll(".profile-preview[open]").forEach(refreshProfilePreview);
+  }
   // Keep in-progress edits in settings, profiles, discovery and the mixer.
   if (activeView?.startsWith("__")) return;
   if (!devices.length) return loadDevices();
@@ -155,6 +159,7 @@ async function selectDevice(deviceId) {
     return;
   }
 
+  if (state.support) dev.support = state.support;
   if (state.battery) patchBattery(deviceId, state.battery);
   if (state.ok === false) showToast(t("device_failed"));
   try {

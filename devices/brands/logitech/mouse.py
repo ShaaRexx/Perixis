@@ -15,8 +15,10 @@ from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, device_read
+from core import support
+from core.device_base import confirm_readback, BaseDevice, DeviceInfo, cached_battery, device_operation, device_read
 from devices.protocols.hidpp import FEAT_UNIFIED_BATTERY, LOGITECH_VID, exchange, long_report
+from devices.protocols.hidpp_mouse import dpi_choices, rate_codes
 from devices.generic.mouse import (
     get_windows_mouse_settings,
     set_windows_enhance_precision,
@@ -56,6 +58,10 @@ class LogitechGMouse(BaseDevice):
             self._dev_index = 0xFF
         self._sw_id = 0x0B
         self._missing_until = {}
+        self._dpi_choices = ()
+        self._rate_codes = {}
+        self._rate_index = None
+        self._rate_read = None
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -96,55 +102,92 @@ class LogitechGMouse(BaseDevice):
         ub_idx = self.get_feature_index(FEAT_UNIFIED_BATTERY)
         if ub_idx is not None:
             resp = self._hidpp_req(ub_idx, 0x01)
-            if resp and len(resp) >= 7:
-                return {"available": True, "percent": min(100, resp[4]), "charging": resp[6] in (1, 2, 3)}
+            if resp and len(resp) >= 7 and resp[4] <= 100:
+                return {"available": True, "percent": resp[4], "charging": resp[6] in (1, 2, 3)}
         bs_idx = self.get_feature_index(FEAT_BATTERY_STATUS)
         if bs_idx is not None:
             resp = self._hidpp_req(bs_idx, 0x00)
-            if resp and len(resp) >= 7:
-                return {"available": True, "percent": min(100, resp[4]), "charging": resp[6] in (1, 2, 3)}
+            if resp and len(resp) >= 7 and resp[4] <= 100:
+                return {"available": True, "percent": resp[4], "charging": resp[6] in (1, 2, 3)}
         return {"available": False, "percent": None, "charging": False}
+
+    def _supported_dpi(self):
+        idx = self.get_feature_index(FEAT_ADJUSTABLE_DPI)
+        if idx is None:
+            return ()
+        if not self._dpi_choices:
+            self._dpi_choices = dpi_choices(self._hidpp_req(idx, 1, [0]))
+        return self._dpi_choices
 
     @device_read
     def get_dpi(self) -> int | None:
-        dpi_idx = self.get_feature_index(FEAT_ADJUSTABLE_DPI)
-        if dpi_idx is None:
+        idx = self.get_feature_index(FEAT_ADJUSTABLE_DPI)
+        if idx is None:
             return None
-        resp = self._hidpp_req(dpi_idx, 0x02, [0x00])  # getSensorDpi(sensor=0)
-        if resp and len(resp) >= 7:
-            return (resp[5] << 8) | resp[6]
-        return None
+        reply = self._hidpp_req(idx, 2, [0])
+        if not reply or len(reply) < 7 or reply[4] != 0:
+            return None
+        value = (reply[5] << 8) | reply[6]
+        if not value and len(reply) >= 9:
+            value = (reply[7] << 8) | reply[8]
+        return value or None
 
     @device_operation
     def set_dpi(self, dpi: int) -> dict[str, Any]:
-        clamped = max(100, min(32000, round(int(dpi) / 50) * 50))
-        dpi_idx = self.get_feature_index(FEAT_ADJUSTABLE_DPI)
-        if dpi_idx is None:
-            return {"ok": False, "error": "DPI özelliği (0x2201) bulunamadı"}
-        resp = self._hidpp_req(dpi_idx, 0x03, [0x00, (clamped >> 8) & 0xFF, clamped & 0xFF])
-        return {"ok": bool(resp), "dpi": clamped}
+        if type(dpi) is not int or dpi not in self._supported_dpi():
+            return {"ok": False, "error": "UNSUPPORTED_DPI"}
+        idx = self.get_feature_index(FEAT_ADJUSTABLE_DPI)
+        if idx is None or not self._hidpp_req(idx, 3, [0, dpi >> 8, dpi & 255]):
+            return {"ok": False, "error": "HID_WRITE_FAILED"}
+        if not confirm_readback(lambda: self.get_dpi() == dpi):
+            return {"ok": False, "error": "DPI_NOT_CONFIRMED"}
+        return {"ok": True, "dpi": dpi}
+
+    def _rate_options(self):
+        # 0x8061 uses indices, 0x8060 uses milliseconds. Never mix their values.
+        if self._rate_codes:
+            return self._rate_codes
+        for feature in (FEAT_EXT_REPORT_RATE, FEAT_REPORT_RATE):
+            idx = self.get_feature_index(feature)
+            if idx is None:
+                continue
+            extended = feature == FEAT_EXT_REPORT_RATE
+            codes = rate_codes(self._hidpp_req(idx, 1 if extended else 0), extended)
+            if codes:
+                self._rate_index = idx
+                self._rate_read = 2 if extended else 1
+                self._rate_codes = codes
+                return codes
+        return {}
+
+    def cached_polling_rates(self):
+        """None means the rate list still requires a device query."""
+        return tuple(self._rate_codes) or None
+
+    @property
+    def polling_rates(self):
+        return tuple(self._rate_options())
 
     @device_read
     def get_polling_rate(self) -> int | None:
-        rr_idx = self.get_feature_index(FEAT_REPORT_RATE)
-        if rr_idx is None:
+        codes = self._rate_options()
+        if not codes:
             return None
-        resp = self._hidpp_req(rr_idx, 0x01)
-        if resp and len(resp) >= 5 and resp[4] > 0:
-            return round(1000 / resp[4])
+        reply = self._hidpp_req(self._rate_index, self._rate_read)
+        if reply and len(reply) >= 5:
+            return next((hz for hz, code in codes.items() if code == reply[4]), None)
         return None
 
     @device_operation
     def set_polling_rate(self, hz: int) -> dict[str, Any]:
-        hz = int(hz)
-        if hz not in self.polling_rates:
-            return {"ok": False, "error": "Geçersiz polling rate"}
-        rr_idx = self.get_feature_index(FEAT_REPORT_RATE)
-        if rr_idx is None:
-            return {"ok": False, "error": "Polling rate özelliği bulunamadı"}
-        ms = max(1, round(1000 / hz))
-        resp = self._hidpp_req(rr_idx, 0x02, [ms])
-        return {"ok": bool(resp), "polling_hz": hz}
+        codes = self._rate_options()
+        if type(hz) is not int or hz not in codes:
+            return {"ok": False, "error": "UNSUPPORTED_POLLING_RATE"}
+        if not self._hidpp_req(self._rate_index, self._rate_read + 1, [codes[hz]]):
+            return {"ok": False, "error": "HID_WRITE_FAILED"}
+        if not confirm_readback(lambda: self.get_polling_rate() == hz):
+            return {"ok": False, "error": "POLLING_NOT_CONFIRMED"}
+        return {"ok": True, "polling_hz": hz}
 
     @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
@@ -154,16 +197,18 @@ class LogitechGMouse(BaseDevice):
     def set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
         return {"ok": True, "enhance_precision": set_windows_enhance_precision(enabled)}
 
-    polling_rates = (125, 250, 500, 1000)
-
     def get_info(self) -> DeviceInfo:
-        caps = ["pointer_speed", "enhance_precision"]
+        caps = list(support.WINDOWS["mouse"])
         if self.get_feature_index(FEAT_ADJUSTABLE_DPI):
             caps.append("dpi")
-        if self.get_feature_index(FEAT_REPORT_RATE):
+        if self.get_feature_index(FEAT_EXT_REPORT_RATE) or self.get_feature_index(FEAT_REPORT_RATE):
             caps.append("polling_rate")
         if self.get_feature_index(FEAT_UNIFIED_BATTERY) or self.get_feature_index(FEAT_BATTERY_STATUS):
             caps.append("battery")
+        return self.identity(caps)
+
+    def identity(self, capabilities: list[str] | None = None) -> DeviceInfo:
+        """Label a battery sample without re-probing sensor features."""
         return DeviceInfo(
             id=self.meta["id"],
             name=self.meta["name"],
@@ -172,7 +217,7 @@ class LogitechGMouse(BaseDevice):
             vendor_id=LOGITECH_VID,
             product_id=self.product_id,
             connected=True,
-            capabilities=caps,
+            capabilities=capabilities or [],
             extra={"family": "logitech_hidpp_mouse"},
         )
 
@@ -192,12 +237,18 @@ class LogitechGMouse(BaseDevice):
     @device_operation
     def get_state(self) -> dict[str, Any]:
         win_cfg = get_windows_mouse_settings()
+        stats = self.overview_stats()
+        choices = self._supported_dpi() if "dpi" in stats["capabilities"] else ()
+        if "dpi" in stats["capabilities"] and (len(choices) < 2 or stats["dpi"] not in choices):
+            stats["capabilities"].remove("dpi")
+            stats["capabilities"].append("dpi_read")
         return {
-            **self.overview_stats(),
+            **stats,
+            "dpi_choices": choices,
             "id": self.meta["id"],
             "name": self.meta["name"],
             "family": "logitech_hidpp_mouse",
-            "polling_rates": self.polling_rates,
+            "polling_rates": self.polling_rates if "polling_rate" in stats["capabilities"] else (),
             "battery": self.get_battery(),
             "pointer_speed": win_cfg["pointer_speed"],
             "enhance_precision": win_cfg["enhance_precision"],

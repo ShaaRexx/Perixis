@@ -114,6 +114,61 @@ function renderSelectedAppChips(containerEl, exeList, onRemove) {
   });
 }
 
+function profilePreviewLine({name, control, status, value}) {
+  const label = control === "output" ? t("preview_volume") : t("cap_" + control);
+  let detail = "";
+  if (value != null && status !== "skip") {
+    if (control === "game_mode") detail = t(value ? "stat_open" : "stat_closed");
+    else if (control === "dpi_slot") detail = t("prof_stage") + " " + value;
+    else detail = value + (control === "polling_rate" ? " Hz" : "%");
+  }
+  return `<div class="preview-line">
+    <span><strong>${escapeHtml(name)}</strong> · ${escapeHtml(label)}${detail ? " · " + escapeHtml(detail) : ""}</span>
+    <span class="badge ${status === "planned" ? "green" : ""}">${t("preview_" + status)}</span>
+  </div>`;
+}
+
+async function refreshProfilePreview(box) {
+  const request = Symbol();
+  box.previewRequest = request;
+  const body = box.querySelector(".preview-body");
+  if (!box.open) {
+    body.replaceChildren();
+    return;
+  }
+  const current = () => box.isConnected && box.open && box.previewRequest === request;
+  try {
+    const result = await window.pywebview.api.preview_profile(box.dataset.id);
+    if (!current()) return;
+    if (!result?.ok) throw new Error();
+    if (!result.rows.length) {
+      body.textContent = t("preview_empty");
+      return;
+    }
+    body.innerHTML = result.rows.map(profilePreviewLine).join("");
+  } catch {
+    if (current()) body.textContent = t("device_failed");
+  }
+}
+
+window.onGameChange = ({detected_game, active_id}) => {
+  if (activeView !== "__profiles__") return;
+  const status = document.getElementById("profile-detection");
+  if (!status) return; // Do not interrupt the editor or discard drafts.
+  setText(status, detected_game ? t("detected_game") + ": " + detected_game : t("prof_auto_desc"));
+  document.querySelectorAll(".profile-card").forEach(card => {
+    const button = card.querySelector(".profile-apply-btn");
+    const badge = card.querySelector(".card-header .badge");
+    const active = button.dataset.id === active_id;
+    card.style.borderColor = active ? "var(--accent)" : "var(--border)";
+    badge.classList.toggle("accent", active);
+    setText(badge, t(active ? "badge_active" : card.dataset.kind));
+    button.classList.toggle("btn-secondary", active);
+    button.classList.toggle("btn-primary", !active);
+    setText(button, t(active ? "prof_reapply" : "prof_activate"));
+  });
+};
+
 async function openProfilesView() {
   activeView = "__profiles__";
   renderSidebar();
@@ -134,7 +189,7 @@ async function openProfilesView() {
       <div class="switch-row">
         <div>
           <div class="card-title">${t("prof_auto_title")}</div>
-          <div class="muted" style="margin-top: 2px;">
+          <div id="profile-detection" class="muted" style="margin-top: 2px;">
             ${gameStatus.detected_game
               ? `${t("detected_game")}: <strong style="color: var(--success);">${escapeHtml(gameStatus.detected_game)}</strong>`
               : t("prof_auto_desc")}
@@ -142,9 +197,21 @@ async function openProfilesView() {
         </div>
         ${renderToggle("chk-auto-game", autoGame)}
       </div>
+      <div class="switch-row">
+        <div>
+          <div class="control-label">${t("prof_focus")}</div>
+          <div class="muted">${t("prof_focus_help")}</div>
+        </div>
+        ${renderToggle("chk-prefer-focus", data.prefer_foreground === true)}
+      </div>
+      ${Object.entries(data.trigger_conflicts || {}).map(([exe, owner]) => {
+        const profile = profiles.find(p => p.id === owner);
+        if (!profile) return "";
+        return `<div class="muted profile-conflict">${t("prof_conflict")} · ${escapeHtml(exe)} → <strong>${escapeHtml(localizeProfileName(profile))}</strong></div>`;
+      }).join("")}
     </div>
 
-    <div class="grid-2">
+    <div class="grid-2 profile-grid">
       ${profiles.map((p) => {
         const isActive = p.id === activeId;
         const g = p.g733 || {};
@@ -154,7 +221,7 @@ async function openProfilesView() {
         const label = (key, value) => disabled.has(key) ? t("prof_keep_current") : value;
         const triggers = (p.exe_triggers || []).join(", ");
         return `
-        <div class="card profile-card" style="border-color: ${isActive ? "var(--accent)" : "var(--border)"};">
+        <div class="card profile-card" data-kind="${p.builtin ? "badge_builtin" : "badge_custom"}" style="border-color: ${isActive ? "var(--accent)" : "var(--border)"};">
           <div class="card-header">
             <div class="card-title">${escapeHtml(localizeProfileName(p))}</div>
             ${isActive ? `<span class="badge accent">${t("badge_active")}</span>` : `<span class="badge">${p.builtin ? t("badge_builtin") : t("badge_custom")}</span>`}
@@ -165,6 +232,10 @@ async function openProfilesView() {
             ${t("cat_keyboard")}: ${t("prof_win_lock")} <strong>${label("win_key_lock", kb.win_key_lock ? t("stat_open") : t("stat_closed"))}</strong>
             ${triggers ? `<br/>${t("prof_auto_label")}: <code>${escapeHtml(triggers)}</code>` : ""}
           </div>
+          <details class="profile-preview" data-id="${escapeHtml(p.id)}">
+            <summary>${t("preview_title")}</summary>
+            <div class="preview-body" aria-live="polite"></div>
+          </details>
           <div class="profile-card-actions">
             <button class="${isActive ? "btn-secondary" : "btn-primary"} profile-apply-btn" data-id="${escapeHtml(p.id)}" style="flex: 1;">
               ${isActive ? t("prof_reapply") : t("prof_activate")}
@@ -223,16 +294,36 @@ async function openProfilesView() {
     });
   };
 
-  document.getElementById("chk-auto-game").onchange = async (e) => {
-    await window.pywebview.api.set_app_setting("auto_game_profiles", e.target.checked);
-    showToast(e.target.checked ? "Otomatik uygulama algılama açıldı" : "Otomatik uygulama algılama kapatıldı");
-  };
+  const auto = panel.querySelector("#chk-auto-game");
+  const focus = panel.querySelector("#chk-prefer-focus");
+  focus.disabled = !auto.checked;
+  for (const [control, key] of [[auto, "auto_game_profiles"], [focus, "prefer_foreground"]]) {
+    control.onchange = async () => {
+      auto.disabled = focus.disabled = true;
+      try {
+        const saved = await window.pywebview.api.set_app_setting(key, control.checked);
+        if (!saved?.ok) throw new Error();
+        if (control === auto) showToast(auto.checked ? "Otomatik uygulama algılama açıldı" : "Otomatik uygulama algılama kapatıldı");
+      } catch {
+        control.checked = !control.checked;
+        showToast(t("device_failed"));
+      } finally {
+        auto.disabled = false;
+        focus.disabled = !auto.checked;
+      }
+    };
+  }
 
+  panel.querySelectorAll(".profile-preview").forEach(box => {
+    box.ontoggle = () => refreshProfilePreview(box);
+  });
   panel.querySelectorAll(".profile-apply-btn").forEach((btn) => {
     btn.onclick = async () => {
       const res = await window.pywebview.api.apply_profile(btn.dataset.id);
       if (res.ok) {
-        showToast(`${res.profile.name} uygulandı`);
+        const skipped = res.skipped?.length || 0;
+        showToast(res.profile.name + " · " + t("preview_applied") +
+          (skipped ? " · " + t("preview_skipped_count").replace("{n}", skipped) : ""));
         await openProfilesView();
       } else {
         showToast(res.error === "PROFILE_RESTORE_FAILED" ? t("prof_restore_failed") : res.error || t("device_failed"));

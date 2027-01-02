@@ -3,13 +3,17 @@ let cachedBatteries = Object.create(null);
 let batteryRequest = 0;
 
 function batteryLabel(b, fallback) {
+  if (!b?.available && b?.last_percent != null) return t("battery_last") + " %" + b.last_percent;
+  if (b?.available && b.level) return t("battery_" + b.level);
+  if (b?.wireless_receiver) return t("battery_receiver");
+  if (b?.wired) return t("battery_wired");
   return b?.available && b.percent != null ? `%${b.percent}${b.charging ? " ⚡" : ""}` : fallback;
 }
 
 function patchBattery(id, bat) {
   const previous = cachedBatteries[id];
   if (previous && !("remaining_min" in bat) && previous.percent === bat.percent && previous.charging === bat.charging) bat = {...bat, remaining_min:previous.remaining_min};
-  if (previous && ["available","percent","charging","voltage_mv","remaining_min"].every(k => previous[k] === bat[k])) return;
+  if (previous && ["available","percent","charging","voltage_mv","remaining_min","level","wired","wireless_receiver","last_percent"].every(k => previous[k] === bat[k])) return;
   cachedBatteries[id] = bat;
   const row = sidebarRows.get(id);
   if (row) updateRow(row, devices.find(d => d.id === id));
@@ -67,3 +71,14 @@ async function refreshAllBatteries() {
     if (request === batteryRequest) window.onBatterySnapshot(snapshot);
   } catch (_) { /* The next monitor notification will retry. */ }
 }
+
+// Status is pushed by the receiver on physical changes. No JS polling timer.
+window.onW1Status = status => {
+  if (!devices.some(d => d.id === "wraith-w1")) return;
+  if (status.battery_available) patchBattery("wraith-w1", {
+    available:true, percent:status.battery_percent, charging:status.charging
+  });
+  if (activeView === "wraith-w1") {
+    document.getElementById("w1-bat-badge")?.onW1Stage?.(status.active_dpi_slot);
+  }
+};

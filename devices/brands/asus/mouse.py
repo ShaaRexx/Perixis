@@ -13,11 +13,11 @@ Supports popular ASUS ROG & TUF mice via open-source ASUS HID protocol (libratba
 from __future__ import annotations
 
 import threading
-import time
 from typing import Any
 
 import hid
 
+from core import support
 from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, drain_reports, require_write
 from devices.generic.mouse import (
     get_windows_mouse_settings,
@@ -81,8 +81,6 @@ class AsusRogMouse(BaseDevice):
         self._known = (vendor_id, product_id) in ASUS_MICE
         self._lock = threading.Lock()
         self._dev: hid.device | None = None
-        self._dpi_ts = float("-inf")
-        self._dpi_slots = [400, 800, 1600, 3200]
 
     def _ensure_open(self) -> hid.device:
         if self._dev is None:
@@ -130,11 +128,8 @@ class AsusRogMouse(BaseDevice):
     hw_write_verified = False
 
     def read_dpi_slots(self) -> list[dict[str, int]]:
-        # Compatibility layout only. No verified DPI read exists for this adapter.
-        if time.monotonic() - self._dpi_ts >= 12:
-            self._dpi_slots = [400, 800, 1600, 3200]
-            self._dpi_ts = time.monotonic()
-        return [{"slot": i, "dpi": value} for i, value in enumerate(self._dpi_slots)]
+        # Never report example values as a hardware reading.
+        return []
 
     @device_operation
     def set_dpi_slot(self, stage: int, dpi: int) -> dict[str, Any]:
@@ -195,7 +190,7 @@ class AsusRogMouse(BaseDevice):
             vendor_id=self.vendor_id,
             product_id=self.product_id,
             connected=True,
-            capabilities=["pointer_speed", "enhance_precision"] + (["battery"] if self._known else []),
+            capabilities=support.mouse_features(self._known),
             extra={"hw_write_verified": self.hw_write_verified, "family": "asus_rog_mouse"},
         )
 

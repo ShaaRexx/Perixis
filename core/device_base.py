@@ -7,6 +7,18 @@ from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any
 
+from core.support import describe
+
+
+def confirm_readback(matches, delays=(0, 0.06, 0.15)):
+    """Bound the response window without repeating a hardware write."""
+    for delay in delays:
+        if delay:
+            time.sleep(delay)
+        if matches():
+            return True
+    return False
+
 
 def device_operation(fn):
     """Normalize public driver failures at the boundary used by the JS bridge."""
@@ -20,7 +32,7 @@ def device_operation(fn):
             result.setdefault("available", False)
             result.setdefault("percent", None)
             result.setdefault("charging", False)
-            if not result["available"] and not result.get("wired"):
+            if not result["available"] and not (result.get("wired") or result.get("wireless_receiver")):
                 result["ok"] = False
         if result.get("ok") is False:
             result.setdefault("error", "HID_IO_FAILED")
@@ -44,7 +56,8 @@ def cached_battery(fn):
         value = fn(self)
         pct = value.get("percent")
         if value.get("available") and value.get("ok", True):
-            if type(pct) not in (int, float) or not 0 <= pct <= 100:
+            coarse = pct is None and value.get("level") in ("empty", "low", "medium", "full")
+            if not coarse and (type(pct) not in (int, float) or not 0 <= pct <= 100):
                 return {**value, "available": False, "percent": None, "ok": False}
             self._battery_sample = (now, dict(value))
         return value
@@ -104,6 +117,7 @@ class DeviceInfo:
             "connected": self.connected,
             "capabilities": self.capabilities,
             "extra": self.extra,
+            "support": describe(self.category, self.capabilities, (self.vendor_id, self.product_id)),
         }
 
 

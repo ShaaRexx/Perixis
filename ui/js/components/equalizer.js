@@ -68,6 +68,13 @@ function renderEqualizer(gains, subtitle) {
         <div class="card-title">EQUALIZER</div>
         <div class="muted">${escapeHtml(subtitle)}</div>
       </div>
+      <div class="pill-group eq-memory">
+        <select class="field-input" aria-label="${t("eq_memory")}">
+          <option value="A">A</option><option value="B">B</option><option value="C">C</option>
+        </select>
+        <button class="pill eq-store">${t("eq_store")}</button>
+        <button class="pill eq-recall" disabled>${t("eq_recall")}</button>
+      </div>
     </div>
     <div class="pill-group" id="eq-presets">
       ${Object.keys(EQ_PRESETS).map((name) => `<button class="pill eq-preset-btn" data-preset="${name}">${name}</button>`).join("")}
@@ -90,7 +97,7 @@ function renderEqualizer(gains, subtitle) {
 }
 
 // One active panel. Only the commit callback knows the device's bridge method.
-function wireEqualizer(panel, gains, commit, unit = "") {
+function wireEqualizer(panel, gains, commit, unit = "", dev, state) {
   const curve = panel.querySelector("#eq-curve");
   function updateBand(idx, value) {
     gains[idx] = value;
@@ -109,14 +116,47 @@ function wireEqualizer(panel, gains, commit, unit = "") {
     };
     slider.onchange = save;
   });
-  panel.querySelectorAll(".eq-preset-btn").forEach(btn => {
-    btn.onclick = async () => {
-      EQ_PRESETS[btn.dataset.preset].forEach((value, idx) => {
-        panel.querySelector("#eq-band-" + idx).value = value;
-        updateBand(idx, value);
-      });
-      draw();
-      await save();
+  const selector = panel.querySelector(".eq-memory select");
+  const store = panel.querySelector(".eq-store");
+  const recall = panel.querySelector(".eq-recall");
+  if (selector && store && recall && state) {
+    function refresh() {
+      const saved = state.eq_slots?.[selector.value];
+      recall.disabled = !saved;
+      store.textContent = t(saved ? "eq_replace" : "eq_store");
+      for (const option of selector.options) {
+        option.textContent = option.value + (state.eq_slots?.[option.value] ? " •" : "");
+      }
+    }
+    selector.onchange = refresh;
+    store.onclick = async () => {
+      store.disabled = selector.disabled = true;
+      try {
+        const result = await window.pywebview.api.save_eq_slot(dev.id, selector.value, [...gains]);
+        if (!result?.ok) throw new Error();
+        state.eq_slots = result.slots;
+        if (!store.isConnected) return;
+        refresh();
+        showToast(t("eq_saved"));
+      } catch {
+        showToast(t("device_failed"));
+      } finally {
+        store.disabled = selector.disabled = false;
+      }
     };
+    recall.onclick = () => apply(state.eq_slots?.[selector.value]);
+    refresh();
+  }
+  async function apply(values) {
+    if (!Array.isArray(values) || values.length !== 10) return;
+    values.forEach((value, idx) => {
+      panel.querySelector("#eq-band-" + idx).value = value;
+      updateBand(idx, value);
+    });
+    draw();
+    await save();
+  }
+  panel.querySelectorAll(".eq-preset-btn").forEach(btn => {
+    btn.onclick = () => apply(EQ_PRESETS[btn.dataset.preset]);
   });
 }

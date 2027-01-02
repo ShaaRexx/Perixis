@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 let textWrites = 0;
 class Element {
+  options = [];
   children = [];
   style = {};
   parts = new Map();
@@ -130,7 +131,7 @@ const resolve = (dev, state) => ctx.devicePanelEntry(dev, state).render();
     const html = render(id,"mouse",{family:"mouse",capabilities:["dpi","dpi_slot","polling_rate"],
       dpi_slots:[{slot:0,dpi:800}],max_dpi:16000,polling_rates:[500,1000],polling_hz:1000},
       {".fm-slot-sl":slider,[w1 ? ".w1-poll-btn" : ".fm-poll-btn"]:rate});
-    assert(html.includes(w1 ? 'max="12800"' : 'max="16000"'));
+    assert(html.includes('max="16000"') && html.includes('min="50"'));
     assert(html.includes('data-hz="500"'));
     slider.oninput();
     await slider.onchange();
@@ -173,6 +174,13 @@ const resolve = (dev, state) => ctx.devicePanelEntry(dev, state).render();
   assert(images.every(img=>img.src==="assets/eva-dark.jpg?v=2.5"));
   run('productFiles["assets/eva-dark.jpg"]="2.6"; refreshVisibleProductImages()');
   assert(images.every(img=>img.src.endsWith("?v=2.6")));
+  const otherImg = new Element();
+  otherImg.dataset = {deviceImg:"other",deviceCat:"mouse"};
+  otherImg.src = "unchanged";
+  images.push(otherImg);
+  run('productFiles={"assets/eva-white-light.jpg":"3"}; refreshVisibleProductImages("eva")');
+  assert.equal(images.pop().src,"unchanged");
+  assert(images.every(img=>img.src==="assets/eva-white-light.jpg?v=3"));
   run("devices.shift(); renderSidebar()");
   assert.equal(list.children.length,1);
   assert.equal(list.children[0],a);

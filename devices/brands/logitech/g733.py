@@ -15,7 +15,8 @@ from typing import Any
 import hid
 
 from core.audio_manager import AudioManager
-from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, device_read
+from core import support
+from core.device_base import confirm_readback, BaseDevice, DeviceInfo, cached_battery, device_operation, device_read
 from devices.protocols.hidpp import FEAT_UNIFIED_BATTERY, LOGITECH_VID, exchange, long_report
 
 G733_PIDS = (0x0AB5, 0x0AFE, 0x0B1F)
@@ -152,7 +153,7 @@ class LogitechG733(BaseDevice):
                 status_byte = resp[6]
                 # 0x01 = discharging, 0x03 = charging, 0x00 = off
                 charging = status_byte == 0x03
-                if mv == 0:
+                if status_byte == 0 or not 2500 <= mv <= 4500:
                     return {"available": False, "charging": False, "percent": None, "voltage_mv": 0}
                 return {
                     "available": True,
@@ -270,10 +271,13 @@ class LogitechG733(BaseDevice):
         # Read current band values (func 0x02: getEqParams)
         vals_resp = self._hidpp_request(eq_idx, 0x02, [0x00])
         gains: list[int] = []
-        if vals_resp and len(vals_resp) >= 5 + num_bands:
-            for b in vals_resp[5 : 5 + num_bands]:
+        if vals_resp and num_bands == 10 and len(vals_resp) >= 4 + num_bands:
+            for b in vals_resp[4 : 4 + num_bands]:
                 # Signed 8-bit integer
-                gains.append(b - 256 if b > 127 else b)
+                gain = b - 256 if b > 127 else b
+                if abs(gain) > min(12, gain_range):
+                    return {"available": False, "bands": [], "ok": False, "error": "HID_READ_FAILED"}
+                gains.append(gain)
         else:
             return {"available": False, "bands": [], "ok": False, "error": "HID_READ_FAILED"}
         return {
@@ -284,19 +288,23 @@ class LogitechG733(BaseDevice):
         }
 
     @device_operation
-    def set_eq_bands(self, gains: list[int], save_to_ram: bool = True) -> dict[str, Any]:
-        """Write hardware equalizer band gains (feature 0x8310, func 0x03)."""
-        eq_idx = self.get_feature_index(FEAT_EQUALIZER)
-        if eq_idx is None:
-            return {"ok": False, "error": "Equalizer feature (0x8310) not found"}
-        if len(gains) != 10:
+    def set_eq_bands(self, gains: list[int]) -> dict[str, Any]:
+        """G733 HID++ Equalizer. Never persist a local snapshot until readback succeeds."""
+        if not isinstance(gains, list) or len(gains) != 10 or any(
+                type(g) is not int or not -12 <= g <= 12 for g in gains):
             return {"ok": False, "error": "INVALID_EQ"}
-        clamped = [max(-12, min(12, int(g))) for g in gains[:10]]
-        encoded = [g & 0xFF for g in clamped]
-        # func 0x03: [flags (0x01=RAM, 0x03=RAM+EEPROM), band0, band1, ...]
-        flags = 0x01 if save_to_ram else 0x03
-        resp = self._hidpp_request(eq_idx, 0x03, [flags] + encoded)
-        return {"ok": bool(resp), "gains": clamped}
+        current = self.get_eq_info()
+        if not current.get("available") or current.get("gain_range") != 12:
+            return {"ok": False, "error": "HID_READ_FAILED"}
+        if current["gains"] != gains:
+            # HID++ 8310: Solaar settings_templates.Equalizer and
+            # settings_validator.PackedRangeValidator. Prefix only on writes.
+            idx = self.get_feature_index(FEAT_EQUALIZER)
+            if idx is None or not self._hidpp_request(idx, 3, [2, *(g & 255 for g in gains)]):
+                return {"ok": False, "error": "HID_WRITE_FAILED"}
+            if not confirm_readback(lambda: self.get_eq_info().get("gains") == gains, (0.02, 0.08, 0.15)):
+                return {"ok": False, "error": "EQ_NOT_CONFIRMED"}
+        return {"ok": True, "gains": list(gains)}
 
     @device_operation
     def apply_saved_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -328,7 +336,7 @@ class LogitechG733(BaseDevice):
             vendor_id=LOGITECH_VID,
             product_id=self.product_id,
             connected=True,
-            capabilities=["battery", "rgb", "sidetone", "audio", "eq"],
+            capabilities=list(support.G733),
         )
 
     @device_operation

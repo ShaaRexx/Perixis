@@ -13,6 +13,7 @@ from typing import Any
 import hid
 
 from core.audio_manager import AudioManager
+from core import support
 from core.device_base import BaseDevice, DeviceInfo, device_operation
 from devices.generic.keyboard import GLOBAL_WIN_BLOCKER, send_media_key
 from devices.generic.mouse import (
@@ -60,12 +61,10 @@ def classify_hid_category(interfaces: list[dict[str, Any]]) -> str:
     return "other"
 
 
-def probe_usb_protocol(vendor_id: int, product_id: int) -> dict[str, Any]:
-    """Inspect a connected USB VID:PID and test whether it speaks Logitech HID++ 2.0 or vendor HID."""
-    interfaces = [
-        d for d in hid.enumerate(vendor_id)
-        if d["product_id"] == product_id
-    ]
+def probe_usb_protocol(vendor_id: int, product_id: int, interfaces=None) -> dict[str, Any]:
+    """Classify descriptors from one scan. Never send probe commands."""
+    if interfaces is None:
+        interfaces = [d for d in hid.enumerate(vendor_id) if d["product_id"] == product_id]
     if not interfaces:
         return {"connected": False, "protocol_guess": "disconnected", "interfaces": []}
 
@@ -139,13 +138,7 @@ class GenericUSBDevice(BaseDevice):
         self.win_blocker = GLOBAL_WIN_BLOCKER if category == "keyboard" else None
 
     def get_info(self) -> DeviceInfo:
-        caps = ["generic"]
-        if self.category == "headset":
-            caps.append("audio")
-        elif self.category == "mouse":
-            caps.extend(["pointer_speed", "enhance_precision"])
-        elif self.category == "keyboard":
-            caps.extend(["game_mode", "media_keys"])
+        caps = ["generic", *support.WINDOWS.get(self.category, ())]
         return DeviceInfo(
             id=self.device_id,
             name=self.name,

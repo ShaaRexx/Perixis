@@ -57,10 +57,11 @@ def get_battery(slot: int) -> dict[str, Any]:
     if res != 0:
         return {"available": False, "percent": None, "charging": False}
     # BatteryType: 0=disconnected, 1=wired, 2=alkaline, 3=nimh
-    if info.BatteryType in (2, 3):
-        lvl_map = {0: 10, 1: 35, 2: 70, 3: 100}
-        return {"available": True, "percent": lvl_map.get(info.BatteryLevel, 50), "charging": False}
-    return {"available": False, "percent": None, "charging": info.BatteryType == 1}
+    # XInput only supplies a category. Never synthesize percentages or charge state.
+    levels = ("empty", "low", "medium", "full")
+    level = levels[info.BatteryLevel] if info.BatteryType in (2, 3) and info.BatteryLevel < len(levels) else None
+    return {"available": level is not None, "level": level, "percent": None,
+            "wired": info.BatteryType == 1, "charging": False}
 
 
 def rumble_pulse(slot: int, left: int = 38000, right: int = 38000, duration_s: float = 0.45) -> bool:

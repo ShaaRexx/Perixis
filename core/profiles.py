@@ -19,6 +19,22 @@ from devices.brands.logitech.mouse import LogitechGMouse
 from devices.brands.wraith.w1 import WraithW1
 
 
+def requested_controls(profile):
+    """Filter the same optional controls for manual, automatic and preview use."""
+    disabled = set(profile.get("disabled_controls", []))
+    headset = {k: v for k, v in (profile.get("g733") or {}).items()
+               if k not in disabled and (k != "rgb_mode" or "rgb" not in disabled)}
+    if not {"eq", "sidetone", "rgb_mode"}.intersection(headset):
+        headset = {}
+    mouse = {k: v for k, v in (profile.get("w1") or {}).items()
+             if k not in disabled and v is not None}
+    return disabled, headset, mouse
+
+
+def select_rate(rates, requested):
+    return max((hz for hz in rates if hz <= int(requested)), default=None)
+
+
 class ProfileEngine:
     """Applies, creates, and manages cross-device profiles universally across all brands."""
 
@@ -42,6 +58,53 @@ class ProfileEngine:
             self.temporary_id = None
             return restore.restore() if restore else []
 
+    def preview(self, profile_id: str):
+        """Use adapter metadata only. Do not initialize hardware or end a temporary profile."""
+        with self.manager.device_lock:
+            profile = self.config.get_profile(profile_id)
+            if not profile or not valid_profile_options(profile):
+                return {"ok": False, "error": "INVALID_PROFILE"}
+            disabled, headset, mouse = requested_controls(profile)
+            scene = self.config.get_all()["app"].get("lighting_sync", {})
+            follow = scene.get("follow") and "rgb_mode" in headset
+            rows = []
+
+            def add(name, control, supported, value=None):
+                status = "pending" if supported is None else "planned" if supported else "skip"
+                rows.append(dict(name=name, control=control, status=status, value=value))
+
+            for key, dev in self.manager.list_devices().items():
+                hidpp = isinstance(dev, LogitechGMouse)
+                info = dev.identity() if hidpp else dev.get_info()
+                caps = info.capabilities
+                if info.category == "headset":
+                    for control in ("sidetone", "eq"):
+                        if control in headset:
+                            add(info.name, control, control in caps, headset[control] if control == "sidetone" else None)
+                    if "rgb_mode" in headset and not follow:
+                        add(info.name, "lighting", "rgb" in caps or "lighting" in caps)
+                if follow and key in scene.get("ids", []):
+                    add(info.name, "lighting", headset["rgb_mode"] in lighting.modes(dev))
+                if info.category == "mouse":
+                    if "polling_hz" in mouse:
+                        if isinstance(dev, (LogitechGMouse, WraithW1)):
+                            rates = dev.cached_polling_rates()
+                        else:
+                            rates = dev.polling_rates if "polling_rate" in caps else ()
+                        rate = select_rate(rates, mouse["polling_hz"]) if rates else None
+                        add(info.name, "polling_rate", None if rates is None else rate is not None, rate)
+                    if "dpi_slot" in mouse:
+                        add(info.name, "dpi_slot", "dpi_slot" in caps, mouse["dpi_slot"] + 1)
+
+            keyboard = profile.get("keyboard") or {}
+            if "win_key_lock" in keyboard and "win_key_lock" not in disabled:
+                add("Windows", "game_mode", True, keyboard["win_key_lock"])
+            if profile.get("output_volume") is not None:
+                add("Windows", "output", True, profile["output_volume"])
+            for exe, volume in profile.get("app_volumes", {}).items():
+                add(exe, "output", None, volume)
+            return {"ok": True, "rows": rows}
+
     def apply_profile(self, profile_id: str, *, temporary=False) -> dict[str, Any]:
         with self.manager.device_lock:
             profile = self.config.get_profile(profile_id)
@@ -56,7 +119,7 @@ class ProfileEngine:
                 return {"ok": False, "error": "PROFILE_RESTORE_FAILED", "errors": failed,
                         "applied": [], "skipped": []}
             rollback = ProfileRestore(self.manager) if temporary else None
-            disabled = set(profile.get("disabled_controls", []))
+            disabled, headset, mouse = requested_controls(profile)
             applied: list[str] = []
 
             skipped, errors = [], []
@@ -83,6 +146,9 @@ class ProfileEngine:
                         skipped.append(f"{name} / {control}")
                         return
                     if not result.get("ok"):
+                        # A timeout can mean the write took effect but the read was late.
+                        if rollback and owner is not None and str(result.get("error")).endswith("_NOT_CONFIRMED"):
+                            rollback.steps.append((device_id, owner, control, undo))
                         errors.append(f"{name} / {control} ({result.get('error', 'HID_IO_FAILED')})")
                         return
                     if rollback:
@@ -94,12 +160,6 @@ class ProfileEngine:
                 except Exception as exc:
                     errors.append(f"{name} / {control} ({exc})")
 
-            headset = {k: v for k, v in (profile.get("g733") or {}).items()
-                       if k not in disabled and (k != "rgb_mode" or "rgb" not in disabled)}
-            if not {"eq", "sidetone", "rgb_mode"}.intersection(headset):
-                headset = {}
-            mouse = {k: v for k, v in (profile.get("w1") or {}).items()
-                     if k not in disabled and v is not None}
             scene = self.config.get_all()["app"].get("lighting_sync", {})
             follow = scene.get("follow") and "rgb_mode" in headset
             for device_id, dev in self.manager.list_devices().items():
@@ -162,9 +222,9 @@ class ProfileEngine:
                         supported = getattr(dev, "polling_rates", ())
                         if not isinstance(supported, (list, tuple, set)):
                             supported = getattr(dev.__class__, "polling_rates", ())
-                        rates = [hz for hz in supported if hz <= int(mouse["polling_hz"])]
-                        if dev.supports("polling_rate") and rates:
-                            record(name, "polling_rate", lambda: dev.set_polling_rate(max(rates)))
+                        rate = select_rate(supported, mouse["polling_hz"])
+                        if dev.supports("polling_rate") and rate is not None:
+                            record(name, "polling_rate", lambda: dev.set_polling_rate(rate))
                         else:
                             skipped.append(f"{name} / polling_rate")
                     if mouse.get("dpi_slot") is not None:

@@ -62,6 +62,7 @@ function renderGamepowerPanel(panel, dev, state) {
           ${renderKeyboardMedia(true)}
         </div>
       `,
+      keyboard_test: keyboardTestPanel,
       info: () => `
         <div class="card-header">
           <div class="card-title">Donanım Bilgisi</div>
@@ -76,6 +77,7 @@ function renderGamepowerPanel(panel, dev, state) {
   `;
 
   wireDeviceHero(panel, dev, "kb");
+  wireKeyboardTest(panel);
 
   const winLock = document.getElementById("chk-kb-winlock");
   if (winLock) winLock.onchange = async (e) => {

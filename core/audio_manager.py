@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import queue
+import re
 from concurrent.futures import Future
 import threading
 import time
@@ -170,6 +171,9 @@ def _find_endpoint_volume_sta(
             target, identity, name, _ = vid_matches[0]
             interface = target.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
             return interface.QueryInterface(IAudioEndpointVolume), identity, name
+        if not vid_matches:
+            # Name matching must never override a different USB hardware identity.
+            pool = [ep for ep in endpoints if not re.search(r"vid_[0-9a-f]{4}&pid_[0-9a-f]{4}", ep[3])]
         if len(vid_matches) > 1:
             # Disambiguate multi-endpoint USB headsets (e.g. Game/Chat) using name hints
             pool = vid_matches
@@ -183,7 +187,8 @@ def _find_endpoint_volume_sta(
             hints.append(cleaned)
 
     for hint in hints:
-        matches = [(d, wid, n) for d, wid, n, _ in pool if hint in n.casefold()]
+        model = re.compile(r"(?<![a-z0-9])" + re.escape(hint) + r"(?![a-z0-9])")
+        matches = [(d, wid, n) for d, wid, n, _ in pool if model.search(n.casefold())]
         if len(matches) == 1:
             target, identity, name = matches[0]
             interface = target.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)

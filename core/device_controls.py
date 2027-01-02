@@ -78,6 +78,24 @@ class DeviceControls:
                 self.config.set_g733_eq(res["gains"])
             return res
 
+    def save_eq_slot(self, device_id: str, slot: str, gains: list[int]) -> dict[str, Any]:
+        """Keep user snapshots separate from the last applied hardware EQ."""
+        from core.backup import check_eq
+        if slot not in ("A", "B", "C"):
+            return {"ok": False, "error": "INVALID_SLOT"}
+        try:
+            check_eq(gains)
+        except ValueError:
+            return {"ok": False, "error": "INVALID_EQ"}
+        with self.manager.device_lock:
+            dev = self.manager.get(device_id)
+            if not isinstance(dev, (UniversalHeadset, LogitechG733)) or not dev.supports("eq"):
+                return {"ok": False, "error": "UNSUPPORTED"}
+            slots = self.config.get_headset_settings(device_id).get("eq_slots", {})
+            slots[slot] = list(gains)
+            self.config.set_headset_setting(device_id, "eq_slots", slots)
+            return {"ok": True, "slots": slots}
+
     def g733_reapply_saved(self) -> dict[str, Any]:
         return self.monitor.apply_g733_saved_settings()
 
@@ -274,7 +292,12 @@ class DeviceControls:
                     self.config.set_headset_setting(device_id, "inactive_min", res["inactive_min"])
                 return res
             if kind == "mic_led":
-                return dev.set_mic_led_brightness(int(value))
+                if type(value) is not int or not 0 <= value <= 3:
+                    return {"ok": False, "error": "INVALID_VALUE"}
+                res = dev.set_mic_led_brightness(value)
+                if res.get("ok"):
+                    self.config.set_headset_setting(device_id, kind, res[kind])
+                return res
             if kind == "eq":
                 res = dev.set_eq(list(value) if isinstance(value, list) else [])
                 if res.get("ok"):
@@ -308,6 +331,10 @@ class DeviceControls:
         with self.manager.device_lock:
             dev = self.manager.get(device_id)
             if not isinstance(dev, (LogitechGMouse, CompxMouse, AsusRogMouse)):
+                return {"ok": False, "error": "UNSUPPORTED"}
+            capability = {"switch_slot": "dpi_slot", "polling": "polling_rate",
+                          "speed": "pointer_speed", "epp": "enhance_precision"}.get(kind, kind)
+            if capability not in ("pointer_speed", "enhance_precision") and not dev.supports(capability):
                 return {"ok": False, "error": "UNSUPPORTED"}
             adv = isinstance(dev, (CompxMouse, AsusRogMouse))
             if kind == "dpi":

@@ -13,6 +13,7 @@ from typing import Any
 
 import hid
 
+from core import support
 from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation
 from devices.brands.sony.gamepad import SonyGamepadControls
 from devices.protocols import xinput
@@ -81,6 +82,7 @@ class UniversalGamepad(SonyGamepadControls, BaseDevice):
         self.vendor_id = vendor_id
         self.product_id = product_id
         self.hid_path = hid_path
+        self.wireless_receiver = False
         self.xinput_slot = xinput_slot if xinput_slot in range(4) else None
         self.usb_output = bool(hid_path) and kind in ("dualsense", "ds4")
         self._last_lightbar = "#38bdf8"
@@ -97,11 +99,7 @@ class UniversalGamepad(SonyGamepadControls, BaseDevice):
         return {"ok": False, "error": "Titreşim motoru tetiklenemedi"}
 
     def get_info(self) -> DeviceInfo:
-        caps = ["battery", "vibration", "input_test"] if self.xinput_slot is not None else []
-        if self.usb_output:
-            caps.append("lightbar")
-            if self.kind == "dualsense":
-                caps.extend(["triggers", "player_leds"])
+        caps = support.gamepad_features(self.kind, self.usb_output, self.xinput_slot is not None)
         return DeviceInfo(
             id=self.device_id,
             name=self.name,
@@ -119,7 +117,11 @@ class UniversalGamepad(SonyGamepadControls, BaseDevice):
     def get_battery(self):
         if self.xinput_slot is None:
             return {"ok": False, "error": "UNSUPPORTED"}
-        return xinput.get_battery(self.xinput_slot)
+        battery = xinput.get_battery(self.xinput_slot)
+        if self.wireless_receiver:
+            # XInput describes the USB receiver and exposes no cell percentage.
+            battery.update(wired=False, wireless_receiver=True)
+        return battery
 
     @device_operation
     def get_state(self) -> dict[str, Any]:
@@ -141,7 +143,13 @@ class UniversalGamepad(SonyGamepadControls, BaseDevice):
     def detect_all(cls, interfaces=None) -> list[UniversalGamepad]:
         found: list[UniversalGamepad] = []
         seen = set()
-        for d in (hid.enumerate() if interfaces is None else interfaces):
+        interfaces = hid.enumerate() if interfaces is None else list(interfaces)
+        # 310A is also used by a wired edition. The XInput collection may use
+        # the wireless name on both. Require matching physical HID descriptors.
+        editions = {str(row.get("product_string") or "").lower() for row in interfaces
+                    if (row["vendor_id"], row["product_id"]) == (0x2DC8, 0x310A)
+                    and row.get("usage") not in (4, 5) and row.get("product_string")}
+        for d in interfaces:
             vid, pid = d["vendor_id"], d["product_id"]
             path = d.get("path")
             if not path or path in seen or d.get("usage_page", 1) != 1 or d.get("usage", 5) not in (4, 5):
@@ -158,6 +166,9 @@ class UniversalGamepad(SonyGamepadControls, BaseDevice):
             pad = cls(f"{meta['id']}-{suffix}", meta["name"], meta["brand"], meta["kind"], vid, pid, path)
             if d.get("bus_type") == 2 or b"bth" in path.lower():
                 pad.usb_output = False  # Sony Bluetooth needs a different report format.
+            if ((vid, pid) == (0x2DC8, 0x310A) and d.get("bus_type") != 2
+                    and editions == {"8bitdo ultimate 2c wireless controller"}):
+                pad.wireless_receiver = True
             found.append(pad)
 
         # XInput exposes slots, not HID paths. Never infer a permutation for multiple pads.

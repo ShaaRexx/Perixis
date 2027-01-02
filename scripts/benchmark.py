@@ -115,7 +115,16 @@ def benchmark(seconds, connected=False):
                 overflow: panel.scrollWidth > panel.clientWidth + 1
               });
             }
-            window.connectedCheck = {reports};
+            await openProfilesView();
+            const preview = document.querySelector('.profile-preview[data-id="default"]');
+            if (!preview) throw new Error("No default profile");
+            preview.open = true;
+            for (let i=0; i<100 && !preview.querySelector(".preview-line"); i++) {
+              await new Promise(resolve => setTimeout(resolve, 40));
+            }
+            const count = preview.querySelectorAll(".preview-line").length;
+            if (!count || preview.scrollWidth > preview.clientWidth + 1) throw new Error("Profile preview");
+            window.connectedCheck = {reports, preview:count};
           })().catch(error => { window.connectedCheck = {error:String(error)}; });
         """)
         for _ in range(450):
@@ -125,6 +134,7 @@ def benchmark(seconds, connected=False):
                 break
         if not report or not report.get("reports"):
             raise RuntimeError(f"Connected panel check incomplete: {report}")
+        results["profile_preview_rows"] = report["preview"]
         results["connected_panels"] = panels = report["reports"]
         reads = results.get("reads", [])
         if (len(panels) != len(reads) or not all(row["ok"] for row in reads)
@@ -196,6 +206,28 @@ def demo(seconds, eager=False, low=True, exercise=False, panels=False, packaged=
                 dict(id="h", name="G733", modes=["fixed", "off", "cycle", "breathing"]),
                 dict(id="p", name="DualSense", modes=["fixed", "off"])]}}
 
+        def discover_unknown_devices(self):
+            return []
+
+        def get_hidden_devices(self):
+            return []
+
+        def get_support_catalog(self):
+            from core.support_catalog import inventory
+            return inventory(json.loads((assets / "devices/catalog.json").read_text(encoding="utf8"))["devices"])
+
+        def g733_set_eq(self, gains):
+            return {"ok": len(gains) == 10, "gains": gains}
+
+        def save_eq_slot(self, device_id, slot, gains):
+            return {"ok": device_id in ("logitech-g733", "other-headset") and len(gains) == 10, "slots": {slot:gains}}
+
+        def family_headset_set(self, device_id, kind, values):
+            return {"ok": kind == "eq" and values[0] == 5, "eq": values}
+
+        def family_mouse_set(self, device_id, kind, value):
+            return {"ok": device_id == "hidpp-mouse" and kind == "dpi" and value == 3150, "dpi": value}
+
         def gamepad_inputs(self, device_id):
             return dict(ok=True, packet=0, buttons=4098, lx=-32768, ry=32767, lt=255)
 
@@ -203,7 +235,11 @@ def demo(seconds, eager=False, low=True, exercise=False, panels=False, packaged=
             return {"ok": scene["ids"] == ["h", "p"] and scene["mode"] == "fixed" and scene["sleep"]}
 
         def get_settings(self):
-            return {"app": {"language": "tr"}}
+            return {"app": {"language": "tr"}, "product_files": {
+                "assets/" + p.name: "test" for p in (assets / "ui/assets").glob("*.jpg")}}
+
+        def set_device_colorway(self, device_id, colorway):
+            return {"ok": colorway in ("black", "white", "silver", "smokey", "ice")}
 
         def get_hotkeys_info(self):
             return []
@@ -225,7 +261,28 @@ def demo(seconds, eager=False, low=True, exercise=False, panels=False, packaged=
             return {d["id"]: {"available": True, "percent": 72} for d in devices}
 
         def get_macros(self):
-            return []
+            return [dict(id="test-edit", name="Example", trigger="mouse_middle", repeat=6,
+                         enabled=False, block_original=False, steps=[{"type": "delay", "value": 30}])]
+
+        def save_macro(self, data):
+            expected = dict(self.get_macros()[0], name="Changed")
+            return dict(ok=data == expected, macro=expected, macros=[expected])
+
+        def preview_profile(self, profile_id):
+            return {"ok": profile_id == "match", "rows": [
+                dict(name="W1", control="polling_rate", status="planned", value=1000),
+                dict(name="<img data-invalid>", control="lighting", status="skip"),
+                dict(name="Chat.exe", control="output", status="pending", value=0),
+            ]}
+
+        def get_profiles_state(self):
+            return {"profiles": [{"id":"match", "name":"Match", "exe_triggers":["game.exe"]}],
+                    "trigger_conflicts":{"game.exe":"match"}}
+
+        def get_diagnostics_report(self):
+            return {"app_version": "demo", "detected_devices": [
+                {"name": "<img data-injected>", "id": "private", "vid": "0xAAAA", "pid": "0x0001"}],
+                "unknown_devices": [{"product": "private", "vid": 11, "pid": 12}]}
 
         def get_device_state(self, device_id):
             return {"id": device_id, "battery": self.get_all_batteries()[device_id],
@@ -269,6 +326,15 @@ def demo(seconds, eager=False, low=True, exercise=False, panels=False, packaged=
                 results[phase + "_request_ms"] = round((time.perf_counter() - before) * 1000, 1)
                 if len(webview.windows) != 2:
                     raise RuntimeError("Expected a single flyout")
+                # The API entry event precedes pywebview delivering its response.
+                # Never dispose the WebView until this open has actually rendered.
+                popup = webview.windows[-1]
+                deadline = time.monotonic() + 5
+                while not popup.evaluate_js("window.flyoutReady === true && !!document.querySelector('#fly-devices .fly-bat-card')"):
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("Flyout did not render the overview")
+                    time.sleep(.025)
+                results[phase + "_render_ms"] = round((time.perf_counter() - before) * 1000, 1)
                 if phase == "cold":
                     tray.hide()
                 elif phase == "warm":

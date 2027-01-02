@@ -8,12 +8,14 @@ CoreAudio speaker/microphone volume & mute.
 """
 from __future__ import annotations
 
+import re
 import threading
 from typing import Any
 
 import hid
 
 from core.audio_manager import AudioManager
+from core import support
 from core.device_base import BaseDevice, DeviceInfo, cached_battery, device_operation, drain_reports, require_write
 
 # Catalog of supported wireless headsets by (VID, PID)
@@ -91,7 +93,6 @@ _WRAITH_HEADSET_KWS = (
     "vxe v1",
     "siren v1",
     "wraith eva",
-    "wraith sense",
 )
 
 _ASUS_HEADSET_KWS = (
@@ -133,15 +134,10 @@ class UniversalHeadset(BaseDevice):
         self._eq_gains: list[int] = [0] * 10
         self._surround_71: bool = False
         self.wired: bool = bool(meta.get("wired", False))
-        self.has_lighting: bool = bool(
-            meta.get("has_lighting", self.family in ("asus_headset", "corsair_void", "razer_headset"))
-        )
-        self.has_hw_eq: bool = bool(
-            meta.get("has_hw_eq", self.family in ("steelseries_nova", "asus_headset"))
-        )
-        self.has_hw_71: bool = bool(
-            meta.get("has_hw_71", self.family in ("asus_headset",))
-        )
+        features = support.headset_features(meta)
+        self.has_lighting = "lighting" in features
+        self.has_hw_eq = "eq" in features
+        self.has_hw_71 = "surround_71" in features
         self.single_color_hex: str | None = meta.get("single_color_hex")
         self._lighting: dict[str, Any] = {
             "mode": "fixed",
@@ -208,8 +204,8 @@ class UniversalHeadset(BaseDevice):
             return {"available": False, "percent": None, "charging": False, "wired": True}
         if self.family == "steelseries_nova":
             resp = self._xfer(([0x00, 0xB0] + [0] * 63)[:65])
-            if resp and len(resp) >= 4 and resp[1] > 0:
-                pct = max(0, min(100, resp[2] * 25))
+            if resp and len(resp) >= 4 and resp[1] > 0 and resp[2] <= 4:
+                pct = resp[2] * 25
                 return {"available": True, "percent": pct, "charging": resp[3] == 1}
         elif self.family == "steelseries_arctis":
             resp = self._xfer(([0x06, 0x18] + [0] * 30)[:32])
@@ -219,14 +215,15 @@ class UniversalHeadset(BaseDevice):
             resp = self._xfer(([0xC9, 0x64] + [0] * 62)[:64])
             if resp and len(resp) >= 5 and resp[0] == 0x64:
                 charging = bool(resp[2] & 0x80)
-                pct = min(100, resp[2] & 0x7F)
-                return {"available": pct > 0 or charging, "percent": pct, "charging": charging}
+                pct = resp[2] & 0x7F
+                if pct <= 100 and (pct > 0 or charging):
+                    return {"available": True, "percent": pct, "charging": charging}
         elif self.family in ("hyperx_flight", "hyperx_alpha"):
             cmd = [0x21, 0xFF, 0x05] if self.family == "hyperx_flight" else [0x21, 0xBB, 0x0B]
             resp = self._xfer((cmd + [0] * 61)[:64])
             if resp and len(resp) >= 5:
-                pct = min(100, resp[3] if self.family == "hyperx_alpha" else resp[4])
-                if pct > 0:
+                pct = resp[3] if self.family == "hyperx_alpha" else resp[4]
+                if 0 < pct <= 100:
                     return {"available": True, "percent": pct, "charging": False}
         elif self.family == "blk_5565":
             # BLK / ATK Neptune N9 / MCHOSE V9 / VXE Siren V1 protocol (FF90:0001 / FF10:0001 / FF02:0002)
@@ -252,21 +249,17 @@ class UniversalHeadset(BaseDevice):
             cx_pkt.append((0x55 - (sum(cx_pkt) & 0xFF)) & 0xFF)
             resp = self._xfer(cx_pkt, read_len=17, timeout_ms=160)
             if resp and len(resp) >= 8 and resp[0] == 0x08 and resp[1] == 0x04:
-                pct = min(100, resp[6])
+                pct = resp[6]
                 charging = resp[7] == 1
-                if pct > 0 or charging:
+                if pct <= 100 and (pct > 0 or charging):
                     return {"available": True, "percent": pct, "charging": charging}
         elif self.family == "asus_headset":
             # ASUS ROG / TUF wireless headset HID battery query (Delta S / Delta II / Pelta / Strix Go / TUF H1/H3)
             for cmd in ([0x00, 0x51, 0x05], [0x00, 0x12, 0x07]):
                 resp = self._xfer((cmd + [0] * 62)[:65], read_len=64, timeout_ms=280)
-                if resp and len(resp) >= 5:
-                    # Common ASUS ROG response: [..., status, percent]
-                    for idx in (4, 3, 2):
-                        val = resp[idx]
-                        if 1 <= val <= 100:
-                            charging = resp[3] == 1 if idx == 4 else False
-                            return {"available": True, "percent": val, "charging": charging}
+                # Status and command bytes can look like valid percentages.
+                if resp and len(resp) >= 5 and 0 < resp[4] <= 100:
+                    return {"available": True, "percent": resp[4], "charging": resp[3] == 1}
 
         return {"available": False, "percent": None, "charging": False}
 
@@ -406,22 +399,7 @@ class UniversalHeadset(BaseDevice):
         return {"ok": True, "surround_71": self._surround_71}
 
     def get_info(self) -> DeviceInfo:
-        caps = ["audio"]
-        if not self.wired and self.family in ("steelseries_nova", "steelseries_arctis", "corsair_void",
-                                              "hyperx_flight", "hyperx_alpha", "blk_5565", "asus_headset"):
-            caps.append("battery")
-        if self.family in ("steelseries_nova", "steelseries_arctis", "corsair_void", "asus_headset"):
-            caps.append("sidetone")
-        if not self.wired and self.family in ("steelseries_nova", "steelseries_arctis", "hyperx_alpha"):
-            caps.append("inactive_min")
-        if self.family == "steelseries_nova":
-            caps.append("mic_led")
-        if self.has_lighting and self.family in ("asus_fusion_300", "asus_headset", "corsair_void", "razer_headset"):
-            caps.append("lighting")
-        if self.has_hw_eq and self.family in ("steelseries_nova", "asus_fusion_300", "asus_headset"):
-            caps.append("eq")
-        if self.has_hw_71 and self.family in ("asus_fusion_300", "asus_headset"):
-            caps.append("surround_71")
+        caps = support.headset_features(self.meta)
         return DeviceInfo(
             id=self.meta["id"],
             name=self.meta["name"],
@@ -494,6 +472,14 @@ class UniversalHeadset(BaseDevice):
                 continue
 
             combined = f"{mfr} {prod}".lower()
+
+            # A wired Sense DAC can expose a vendor interface. It is not a radio receiver.
+            if re.search(r"\bwraith(?: esports)? sense\b", combined):
+                meta = {"id": f"hs-{vid:04x}-{pid:04x}", "name": prod.strip() or "Wraith Sense",
+                        "brand": "Wraith", "family": "wraith_sense", "wired": True,
+                        "audio_hint": prod.strip() or "Wraith Sense"}
+                found.append(cls(vendor_iface["path"], vid, pid, meta))
+                continue
 
             # Wildcard 1: Wraith / ATK Neptune N9 / N9 V2 / Mercury / MCHOSE V9 / VXE Siren V1
             is_wraith_hs = any(kw in combined for kw in _WRAITH_HEADSET_KWS) or (

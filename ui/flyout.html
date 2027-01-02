@@ -145,18 +145,45 @@
     let winLocked = false;
     let lang = "tr";
 
+    function flyoutBattery(b, fallback) {
+      const english = lang === "en";
+      if (b.wireless_receiver) return english ? "Wireless receiver" : "Kablosuz alıcı";
+      if (b.last_percent != null && !b.available) return (english ? "Last " : "Son ") + b.last_percent + "%";
+      if (b.wired) return english ? "Wired" : "Kablolu";
+      if (b.available && b.level) {
+        const names = {empty:"Boş", low:"Düşük", medium:"Orta", full:"Dolu"};
+        return english ? "Battery " + b.level : "Pil " + names[b.level];
+      }
+      if (b.available && b.percent != null) return `%${b.percent}${b.charging ? " ⚡" : ""}`;
+      return fallback || (english ? "Connected" : "Bağlı");
+    }
+
     window.onBatterySnapshot = (snapshot) => {
       document.querySelectorAll("[data-fly-battery]").forEach(el => {
         const b = snapshot[el.dataset.flyBattery];
         if (!b) return;
-        const label = b.available && b.percent != null
-          ? `%${b.percent}${b.charging ? " ⚡" : ""}`
-          : (lang === "en" ? "Connected" : "Bağlı");
+        const label = flyoutBattery(b);
         if (el.textContent !== label) el.textContent = label;
       });
     };
 
-    async function refreshFlyout() {
+    let inFlight = null;
+    function refreshFlyout() {
+      // Focus and tray activation can arrive during the same round trip.
+      if (!inFlight) {
+        window.flyoutReady = false;
+        inFlight = renderFlyout().finally(() => { inFlight = null; });
+      }
+      return inFlight;
+    }
+
+    async function refreshAfterAction() {
+      // A pending read may predate the write. Always read again after it settles.
+      if (inFlight) await inFlight;
+      await refreshFlyout();
+    }
+
+    async function renderFlyout() {
       try {
         const cfg = await window.pywebview.api.get_settings();
         const app = cfg.app || {};
@@ -180,9 +207,7 @@
         } else {
           devEl.innerHTML = devs.slice(0, 4).map((d) => {
             const b = d.battery || {};
-            const val = b.available && b.percent != null
-              ? `%${b.percent}${b.charging ? " ⚡" : ""}`
-              : (d.stats && d.stats[0] ? d.stats[0].value : (isEn ? "Connected" : "Bağlı"));
+            const val = flyoutBattery(b, d.stats?.[0]?.value);
             return `
               <div class="fly-bat-card">
                 <span class="fly-bat-name">${escapeHtml(d.name)}</span>
@@ -224,9 +249,10 @@
         profEl.querySelectorAll(".fly-p-btn").forEach((b) => {
           b.onclick = async () => {
             await window.pywebview.api.apply_profile(b.dataset.id);
-            await refreshFlyout();
+            await refreshAfterAction();
           };
         });
+        window.flyoutReady = true;
       } catch (_) {}
     }
 
@@ -239,12 +265,12 @@
     document.getElementById("fly-mic-btn").onclick = async () => {
       micMuted = !micMuted;
       await window.pywebview.api.set_master_mic_mute(micMuted);
-      await refreshFlyout();
+      await refreshAfterAction();
     };
     document.getElementById("fly-win-btn").onclick = async () => {
       winLocked = !winLocked;
       await window.pywebview.api.set_any_win_key_lock(winLocked);
-      await refreshFlyout();
+      await refreshAfterAction();
     };
     document.getElementById("fly-open-main").onclick = () => {
       window.pywebview.api.open_main_from_flyout();

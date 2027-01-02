@@ -22,6 +22,43 @@ from devices.brands.logitech.mouse import LogitechGMouse
 from devices.brands.wraith.w1 import WraithW1
 
 
+def foreground_app():
+    """Read only the foreground process identity, never the window title."""
+    import ctypes
+    from ctypes import wintypes
+    try:
+        user = ctypes.WinDLL("user32")
+        user.GetForegroundWindow.restype = wintypes.HWND
+        user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        hwnd = user.GetForegroundWindow()
+        pid = wintypes.DWORD()
+        if hwnd and user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) and pid.value:
+            return psutil.Process(pid.value).name(), pid.value
+    except (OSError, psutil.Error):
+        pass
+    return "", None
+
+
+def profile_triggers(profiles):
+    """Resolve app assignments in saved order, preserving last-profile precedence."""
+    assignments, conflicts = {}, {}
+    for profile in profiles:
+        if not isinstance(profile, dict) or not isinstance(profile.get("id"), str):
+            continue
+        apps = profile.get("exe_triggers")
+        if not isinstance(apps, list):
+            continue
+        for exe in apps:
+            if not isinstance(exe, str) or not exe.strip():
+                continue
+            key = exe.strip().lower()
+            previous = assignments.get(key)
+            if previous and previous["id"] != profile["id"]:
+                conflicts[key] = profile["id"]
+            assignments[key] = profile
+    return assignments, conflicts
+
+
 def _guard_poll(callback, *args, **kwargs):
     try:
         return callback(*args, **kwargs)
@@ -43,6 +80,7 @@ class BackgroundMonitor:
         battery_interval_sec: int = 20,
         game_interval_sec: int = 5,
         on_connections: Callable[[set[str]], None] | None = None,
+        on_game_change: Callable[[dict], None] | None = None,
     ):
         self.manager = manager
         self.config = config
@@ -55,6 +93,7 @@ class BackgroundMonitor:
         self.game_interval_sec = game_interval_sec
 
         self.on_connections = on_connections
+        self.on_game_change = on_game_change
         self._wake = threading.Event()
         self._usb_changed = threading.Event()
         self.display = DisplayPower(self._wake.set)
@@ -120,9 +159,6 @@ class BackgroundMonitor:
                 if self._stop_event.is_set():
                     return
                 try:
-                    info = dev.get_info()
-                    bat: dict[str, Any] = {"available": False, "percent": None, "charging": False}
-
                     if isinstance(dev, LogitechG733):
                         bat = dev.get_battery()
                         powered_on = bool(bat.get("available"))
@@ -134,16 +170,22 @@ class BackgroundMonitor:
                         bat = dev.get_battery()
                     else:
                         continue
+                    info = dev.identity() if isinstance(dev, LogitechGMouse) else dev.get_info()
                     pct = bat.get("percent")
                     avail = bool(bat.get("available")) and type(pct) in (int, float) and 0 <= pct <= 100
                     charging = bool(bat.get("charging"))
+                    level = bat.get("level") if bat.get("available") else None
 
                     batteries.append(
                         {
                             "id": dev_id,
                             "name": info.name,
                             "category": info.category,
-                            "available": avail,
+                            "available": avail or level is not None,
+                            "level": level,
+                            "wired": bool(bat.get("wired")),
+                            "wireless_receiver": bool(bat.get("wireless_receiver")),
+                            "last_percent": bat.get("last_percent"),
                             "percent": pct if avail else None,
                             "charging": charging,
                             "voltage_mv": bat.get("voltage_mv"),
@@ -151,7 +193,17 @@ class BackgroundMonitor:
                     )
 
                     short_name = info.name.replace("Logitech ", "").replace(" Freestyle", "")
-                    if avail:
+                    if level:
+                        levels = {"empty": "Boş", "low": "Düşük", "medium": "Orta", "full": "Dolu"}
+                        label = level.capitalize() if english else levels[level]
+                        tooltip_parts.append(f"{short_name}: {label}")
+                        if level not in ("empty", "low"):
+                            self._low_battery_notified.discard(dev_id)
+                        elif rules.get(dev_id, {}).get("threshold", default_threshold) and dev_id not in self._low_battery_notified:
+                            self._low_battery_notified.add(dev_id)
+                            if self.on_notify:
+                                self.on_notify(info.name, f"Battery: {label}" if english else f"Pil: {label}")
+                    elif avail:
                         suffix = " ⚡" if charging else ""
                         tooltip_parts.append(f"{short_name}: %{pct}{suffix}")
                         threshold = rules.get(dev_id, {}).get("threshold", default_threshold)
@@ -198,7 +250,11 @@ class BackgroundMonitor:
                         _guard_poll(self.profiles.lighting.display, True)
 
     def _poll_games_once(self) -> None:
+        before = self.get_game_status()
         _guard_poll(self._check_games)
+        status = self.get_game_status()
+        if self.on_game_change and before != status:
+            _guard_poll(self.on_game_change, status)
 
     def _check_games(self) -> None:
         cfg = self.config.get_all()
@@ -206,17 +262,17 @@ class BackgroundMonitor:
             self._end_game()
             return
 
-        trigger_map: dict[str, dict[str, Any]] = {}
-        for p in cfg.get("profiles", []):
-            if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not isinstance(p.get("exe_triggers"), list):
-                continue
-            for exe in p["exe_triggers"]:
-                if isinstance(exe, str) and exe:
-                    trigger_map[exe.lower()] = p
-
+        trigger_map, _ = profile_triggers(cfg.get("profiles", []))
         if not trigger_map:
             self._end_game()
             return
+
+        if cfg["app"].get("prefer_foreground") is True:
+            name, pid = foreground_app()
+            preferred = trigger_map.get(name.lower())
+            if preferred:
+                self._activate_match(preferred, name, pid, cfg["app"])
+                return
 
         # Fast path: if a game is already running, check ONLY its PID (zero process-table scan in-game!)
         if self._detected_game_pid is not None:
@@ -243,23 +299,26 @@ class BackgroundMonitor:
         except Exception:
             return
 
-        if matched_profile is not None:
-            pid = matched_profile["id"]
-            if self._auto_switched_profile != pid:
-                if self.profiles.apply_profile(pid, temporary=True).get("ok") is False:
-                    self._end_game()
-                    return
-                self._auto_switched_profile = pid
-                self._detected_game_exe = matched_exe
-                if self.on_notify and cfg["app"].get("osd_notifications", False):
-                    english = cfg["app"].get("language") == "en"
-                    self.on_notify(
-                        f"App detected: {matched_exe}" if english else f"Uygulama algılandı: {matched_exe}",
-                        f"Applied {matched_profile['name']}." if english else f"{matched_profile['name']} profili uygulandı.",
-                    )
-            self._detected_game_pid = matched_pid
-        else:
+        if matched_profile is None:
             self._end_game()
+        else:
+            self._activate_match(matched_profile, matched_exe, matched_pid, cfg["app"])
+
+    def _activate_match(self, matched_profile, matched_exe, matched_pid, app):
+        pid = matched_profile["id"]
+        if self._auto_switched_profile != pid:
+            if self.profiles.apply_profile(pid, temporary=True).get("ok") is False:
+                self._end_game()
+                return
+            self._auto_switched_profile = pid
+            if self.on_notify and app.get("osd_notifications", False):
+                english = app.get("language") == "en"
+                self.on_notify(
+                    f"App detected: {matched_exe}" if english else f"Uygulama algılandı: {matched_exe}",
+                    f"Applied {matched_profile['name']}." if english else f"{matched_profile['name']} profili uygulandı.",
+                )
+        self._detected_game_exe = matched_exe
+        self._detected_game_pid = matched_pid
 
     def _end_game(self):
         if self._auto_switched_profile is not None:
@@ -288,10 +347,12 @@ class BackgroundMonitor:
                 return
             for key, setter in (("sidetone", dev.set_sidetone), ("inactive_min", dev.set_inactive_time),
                                 ("eq", dev.set_eq), ("surround_71", dev.set_surround_71),
-                                ("lighting", dev.set_lighting)):
+                                ("mic_led", dev.set_mic_led_brightness), ("lighting", dev.set_lighting)):
                 if key not in saved or not dev.supports(key) or self._stop_event.is_set():
                     continue
                 value = saved[key]
+                if key == "mic_led" and (type(value) is not int or not 0 <= value <= 3):
+                    continue
                 if key == "lighting":
                     if not isinstance(value, dict) or not {"mode", "color", "brightness"} <= value.keys():
                         continue

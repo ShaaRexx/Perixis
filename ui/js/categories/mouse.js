@@ -9,6 +9,9 @@ function renderFamilyMousePanel(panel, dev, state) {
   const hasSensor = ["lod", "motion_sync", "ripple", "angle_snap", "debounce"].some(has);
   const canWrite = has("dpi") || pollList.length > 0 || hasSensor;
   const dpiSlots = Array.isArray(state.dpi_slots) ? state.dpi_slots : [];
+  const dpiChoices = state.dpi_choices || [];
+  const indexed = dpiChoices.length > 1;
+  const dpiValue = value => indexed ? dpiChoices[Number(value)] : Number(value);
   const maxDpi = Number(state.max_dpi || 26000);
   const activeSlot = state.active_dpi_slot != null ? Number(state.active_dpi_slot) : 0;
   const activeDpiVal = state.dpi ?? dpiSlots.find((s) => s.slot === activeSlot)?.dpi ?? null;
@@ -18,8 +21,8 @@ function renderFamilyMousePanel(panel, dev, state) {
 
     <div class="telemetry-strip">
       <div class="telemetry-pill">🔋 <strong data-battery-label>${pct != null ? `%${escapeHtml(pct)}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong></div>
+      ${(has("dpi") || has("dpi_read")) && activeDpiVal != null ? `<div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill" data-active-dpi>${escapeHtml(activeDpiVal)}</strong></div>` : ""}
       ${canWrite ? `
-      ${has("dpi") && activeDpiVal != null ? `<div class="telemetry-pill">🎯 DPI: <strong id="fm-dpi-pill" data-active-dpi>${escapeHtml(activeDpiVal)}</strong></div>` : ""}
       ${has("polling_rate") && state.polling_hz != null ? `<div class="telemetry-pill">⚡ Polling: <strong id="fm-poll-pill" data-polling-rate>${escapeHtml(state.polling_hz)} Hz</strong></div>` : ""}
       ${has("lod") && state.hw_synced !== false ? `<div class="telemetry-pill">📏 LOD: <strong id="fm-lod-pill">${escapeHtml(state.lod_mm ?? 1)} mm</strong></div>` : ""}
       ${has("debounce") && state.hw_synced !== false ? `<div class="telemetry-pill">⏱️ Debounce: <strong id="fm-deb-pill">${escapeHtml(state.debounce_ms ?? 2)} ms</strong></div>` : ""}
@@ -44,7 +47,9 @@ function renderFamilyMousePanel(panel, dev, state) {
         `) : `
           <div class="control-row">
             <div class="control-label"><span>DPI</span><strong id="fm-dpi-lbl">${escapeHtml(state.dpi ?? 800)} DPI</strong></div>
-            <input id="fm-dpi" type="range" min="100" max="${escapeHtml(maxDpi)}" step="50" value="${escapeHtml(Math.min(maxDpi, state.dpi ?? 800))}" />
+            <input id="fm-dpi" type="range" min="${indexed ? 0 : 100}" max="${indexed ? dpiChoices.length - 1 : escapeHtml(maxDpi)}" step="${indexed ? 1 : 50}"
+              value="${indexed ? dpiChoices.indexOf(state.dpi) : escapeHtml(Math.min(maxDpi, state.dpi ?? 800))}"
+              aria-label="DPI" aria-valuetext="${escapeHtml(state.dpi ?? 800)} DPI" />
           </div>
         `}
       `),
@@ -144,12 +149,15 @@ function renderFamilyMousePanel(panel, dev, state) {
     const dpiSl = document.getElementById("fm-dpi");
     if (dpiSl) {
       dpiSl.oninput = (e) => {
-        document.getElementById("fm-dpi-lbl").textContent = `${e.target.value} DPI`;
-        setText(document.getElementById("fm-dpi-pill"), e.target.value);
+        const dpi = dpiValue(e.target.value);
+        document.getElementById("fm-dpi-lbl").textContent = dpi + " DPI";
+        dpiSl.setAttribute("aria-valuetext", dpi + " DPI");
+        setText(document.getElementById("fm-dpi-pill"), String(dpi));
       };
       dpiSl.onchange = async (e) => {
-        if (!await writeMouse("dpi", Number(e.target.value))) return;
-        showToast(`DPI: ${e.target.value}`);
+        const dpi = dpiValue(e.target.value);
+        if (!await writeMouse("dpi", dpi)) return;
+        showToast(dpi + " DPI");
       };
     }
   }

@@ -5,6 +5,7 @@ from typing import Any
 
 import hid
 
+from core import support
 from core.device_base import BaseDevice, DeviceInfo, device_operation
 
 from devices.generic.keyboard import GLOBAL_WIN_BLOCKER, send_media_key
@@ -40,7 +41,7 @@ class GamepowerKeyboard(BaseDevice):
             vendor_id=SINO_WEALTH_VID,
             product_id=GAMEPOWER_PID,
             connected=True,
-            capabilities=["game_mode", "media_keys"],
+            capabilities=list(support.WINDOWS["keyboard"]),
             extra={
                 "usb_product": self.product_name,
                 "note": "Driver'sız model — donanımsal RGB klavyeden, Oyun Modu & Medya kısayolları GearHub'dan yönetilir.",

@@ -18,8 +18,8 @@ function renderWraithW1Panel(panel, dev, state) {
   const hw = state.hw || {};
   const bat = state.battery || {};
   const dpiSlots = Array.isArray(state.dpi_slots) ? state.dpi_slots : [];
-  const activeSlot = Number(state.active_dpi_slot ?? 0);
-  const maxDpi = Math.min(12800, Number(hw.max_dpi || 12800));
+  const activeSlot = Number(state.active_dpi_slot ?? -1);
+  const maxDpi = Number(hw.max_dpi || state.max_dpi || 12800);
   const pollingHz = Number(state.polling_hz || 1000);
   const lodMm = Number(state.lod_mm ?? 1);
   const debounce = Number(state.debounce ?? 2);
@@ -38,10 +38,8 @@ function renderWraithW1Panel(panel, dev, state) {
     [900, "15 dk"],
   ];
 
-  const batBadge = bat.available && bat.percent != null
-    ? `%${bat.percent}${bat.charging ? " ⚡" : ""}`
-    : "8K Wireless";
-  const activeDpiObj = dpiSlots.find((s) => s.slot === activeSlot) || dpiSlots[0];
+  const batBadge = batteryLabel(bat, hw.connection_mode === "wired" ? t("battery_wired") : t("receiver_waiting"));
+  const activeDpiObj = dpiSlots.find((s) => s.slot === activeSlot);
 
   panel.innerHTML = `
     ${renderDeviceHero(dev, "w1", {
@@ -61,7 +59,7 @@ function renderWraithW1Panel(panel, dev, state) {
     <!-- Telemetry Strip -->
     <div class="telemetry-strip">
       ${pollingRates.length ? `<div class="telemetry-pill">⚡ Polling: <strong id="w1-hero-poll" data-compact-rate>${pollingHz >= 1000 ? `${pollingHz / 1000}K Hz` : `${escapeHtml(pollingHz)} Hz`}</strong></div>` : ""}
-      ${hasDpi ? `<div class="telemetry-pill">🎯 Aktif DPI: <strong id="w1-hero-dpi" data-active-dpi>${escapeHtml(activeDpiObj.dpi)}</strong></div>` : ""}
+      ${hasDpi ? `<div class="telemetry-pill">🎯 Aktif DPI: <strong id="w1-hero-dpi" data-active-dpi>${escapeHtml(activeDpiObj?.dpi ?? "—")}</strong></div>` : ""}
       ${has("lod") ? `<div class="telemetry-pill">📏 LOD: <strong id="w1-hero-lod">${escapeHtml(lodMm)} mm</strong></div>` : ""}
       ${has("debounce") ? `<div class="telemetry-pill">⏱️ Debounce: <strong id="w1-hero-debounce">${escapeHtml(debounce)} ms</strong></div>` : ""}
       ${has("sleep") ? `<div class="telemetry-pill">💤 Uyku: <strong id="w1-hero-sleep">${escapeHtml(sleepTimer)} sn</strong></div>` : ""}
@@ -72,9 +70,9 @@ function renderWraithW1Panel(panel, dev, state) {
         <div class="card-header">
           <div>
             <div class="card-title">${dpiSlots.length} Kademeli DPI Kontrolü</div>
-            <div class="muted">${escapeHtml(hw.sensor || "PAW3950")} · 100 – ${escapeHtml(maxDpi.toLocaleString("tr-TR"))} DPI</div>
+            <div class="muted">${escapeHtml(hw.sensor || "PAW3950")} · 50 – ${escapeHtml(maxDpi.toLocaleString("tr-TR"))} DPI</div>
           </div>
-          <span class="badge" data-active-stage>Kademe ${escapeHtml(activeSlot + 1)}</span>
+          <span class="badge" data-active-stage>Kademe ${activeSlot < 0 ? "—" : escapeHtml(activeSlot + 1)}</span>
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -135,7 +133,7 @@ function renderWraithW1Panel(panel, dev, state) {
           <div class="control-label">
             <span>Debounce Süresi</span><strong id="lbl-w1-debounce">${escapeHtml(debounce)} ms</strong>
           </div>
-          <input id="rng-w1-debounce" type="range" min="0" max="20" step="1" value="${escapeHtml(debounce)}" />
+          <input id="rng-w1-debounce" type="range" min="0" max="30" step="1" value="${escapeHtml(debounce)}" />
         </div>
       `,
       sleep: () => `
@@ -176,10 +174,17 @@ function renderWraithW1Panel(panel, dev, state) {
 
   wireDeviceHero(panel, dev, "w1");
 
-  wireDpiStages(panel, activeSlot, {
+  const selectStage = wireDpiStages(panel, activeSlot, {
     save: (slot, dpi) => write(window.pywebview.api.w1_set_dpi(slot, dpi)),
     activate: slot => write(window.pywebview.api.w1_switch_dpi_slot(slot)),
   });
+
+  const owner = panel.querySelector("#w1-bat-badge");
+  if (owner) owner.onW1Stage = slot => {
+    if (!owner?.isConnected || !dpiSlots.some(row => row.slot === slot)) return;
+    state.active_dpi_slot = slot;
+    selectStage(slot);
+  };
 
   wirePollingRates(panel, "w1", hz => write(window.pywebview.api.w1_set_polling_rate(hz)));
 

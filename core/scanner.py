@@ -397,6 +397,8 @@ class DeviceManager:
                         continue
                     self._pairs[info.id] = pair
                     self._devices[info.id] = dev
+                    if isinstance(dev, WraithW1):
+                        dev.on_status = getattr(self, "on_w1_status", None)
             except Exception as exc:
                 print(f"[DeviceManager] Error detecting {adapter_cls.__name__}: {exc}")
 
@@ -570,10 +572,8 @@ class DeviceManager:
     def discover_unknown_devices(self) -> list[dict[str, Any]]:
         """List connected USB HID peripherals not yet claimed by Perixis."""
         with self.device_lock:
-            known_pairs = {
-                (d.get_info().vendor_id, d.get_info().product_id)
-                for d in self._devices.values()
-            }
+            # Reuse scan results. Logitech get_info() can issue HID feature probes.
+            known_pairs = set(self._pairs.values())
             if self.config is not None:
                 known_pairs.update(self.config.get_hidden_device_pairs())
             # Also ignore Logitech G HUB virtual keyboard (046D:C232)
@@ -604,7 +604,7 @@ class DeviceManager:
             for key, item in grouped.items():
                 if is_internal_laptop_hid(key[0], key[1], ifaces_by_key.get(key, [])):
                     continue
-                probe = probe_usb_protocol(item["vid_int"], item["pid_int"])
+                probe = probe_usb_protocol(*key, interfaces=ifaces_by_key[key])
                 results.append(
                     {
                         "vid": item["vid"],

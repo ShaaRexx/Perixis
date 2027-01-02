@@ -20,7 +20,8 @@ from typing import Any
 
 import hid
 
-from core.device_base import BaseDevice, DeviceInfo, device_operation, device_read, require_write
+from core import support
+from core.device_base import confirm_readback, BaseDevice, DeviceInfo, device_operation, device_read, require_write
 from devices.generic.mouse import (
     get_windows_mouse_settings,
     set_windows_enhance_precision,
@@ -54,6 +55,7 @@ class WraithW1(BaseDevice):
         self._dev: hid.device | None = None
         self._initialized = False
         self._last_status: dict[str, Any] = {}
+        self.on_status = None
         self._stop_reader = threading.Event()
         self._reader_thread: threading.Thread | None = None
         self._device_hw: dict[str, Any] = {
@@ -64,6 +66,7 @@ class WraithW1(BaseDevice):
             "sensor": "PAW3950 30K",
         }
         self._status_ts = float("-inf")
+        self._last_status_request = float("-inf")
         self._dpi_ts = float("-inf")
         self._dpi_cache = []
         self._start_input_listener()
@@ -83,7 +86,13 @@ class WraithW1(BaseDevice):
                 while not self._stop_reader.is_set():
                     pkt = rdev.read(64, timeout_ms=500)
                     if pkt and len(pkt) >= 7:
-                        self._parse_input_report(pkt)
+                        previous = self._last_status if time.monotonic() - self._status_ts < 10 else None
+                        current = self._parse_input_report(pkt)
+                        if current and current != previous and self.on_status and not self._stop_reader.is_set():
+                            try:
+                                self.on_status(current)
+                            except Exception as exc:
+                                print(f"[WraithW1] status delivery failed: {exc}")
             except Exception as exc:
                 print(f"[WraithW1] input listener stopped: {exc}")
             finally:
@@ -102,19 +111,29 @@ class WraithW1(BaseDevice):
         if len(data) < 7:
             return None
         charging = bool(data[0] & 0x80)
-        battery_pct = min(data[0] & 0x7F, 100)
+        battery_pct = data[0] & 0x7F
+        battery_valid = battery_pct <= 100 and (battery_pct > 0 or charging)
         polling_code = data[1] & 0x0F
         dpi_slot = (data[1] >> 4) & 0x0F
+        if dpi_slot >= 4 or polling_code not in CODE_TO_POLLING:
+            return None
         debounce = data[2] & 0x3F
+        # The input report has only the low DPI byte. Use the last verified
+        # stage table for high DPI, never invent high bits.
         dpi_step = data[4]
+        active_dpi = (dpi_step + 1) * 50
+        if dpi_slot < len(self._dpi_cache):
+            known = self._dpi_cache[dpi_slot]["dpi"]
+            if (known // 50 - 1) & 0xff == dpi_step:
+                active_dpi = known
         lod_code = (data[6] >> 4) & 0x0F
 
         parsed = {
-            "battery_available": battery_pct > 0 or charging,
-            "battery_percent": battery_pct if (battery_pct > 0 or charging) else None,
-            "charging": charging,
+            "battery_available": battery_valid,
+            "battery_percent": battery_pct if battery_valid else None,
+            "charging": battery_valid and charging,
             "active_dpi_slot": dpi_slot,
-            "active_dpi": (dpi_step + 1) * 50,
+            "active_dpi": active_dpi,
             "polling_hz": CODE_TO_POLLING.get(polling_code),
             "debounce": debounce,
             "lod_mm": CODE_TO_LOD.get(lod_code, 1),
@@ -167,7 +186,8 @@ class WraithW1(BaseDevice):
                     time.sleep(0.015)
                     resp = dev.get_feature_report(REPORT_ID, 9)
                     if resp and len(resp) >= 4:
-                        if resp[1] == cmd and not (resp[1] == 0 and resp[2] == 0 and resp[3] == 0):
+                        if (resp[0] == REPORT_ID and resp[1] == cmd
+                                and (cmd not in (137, 138, 140) or resp[2] == payload8[1])):
                             return list(resp)
             except Exception as exc:
                 print(f"[WraithW1] _query_cmd({cmd}) error: {exc}")
@@ -220,17 +240,31 @@ class WraithW1(BaseDevice):
 
     def read_status_report(self) -> dict[str, Any]:
         """Return latest live status captured by the background input listener."""
-        if time.monotonic() - self._status_ts >= 10 or not self._last_status.get("battery_available"):
+        now = time.monotonic()
+        needs_report = now - self._status_ts >= 10 or not self._last_status.get("battery_available")
+        # Only coalesce passive requests. Slot changes always request fresh confirmation.
+        if needs_report and now - self._last_status_request >= 1:
+            self._last_status_request = now
             self.prime_status()
         if time.monotonic() - self._status_ts >= 10:
             return {"ok": False, "error": "HID_READ_FAILED"}
-        return dict(self._last_status)
+        status = dict(self._last_status)
+        slot = status.get("active_dpi_slot")
+        if slot is not None and slot < len(self._dpi_cache):
+            status["active_dpi"] = self._dpi_cache[slot]["dpi"]
+        return status
 
     @device_operation
     def get_battery(self):
         status = self.read_status_report()
-        return {"available": bool(status.get("battery_available")), "percent": status.get("battery_percent"),
-                "charging": bool(status.get("charging"))}
+        return self.battery_snapshot(status)
+
+    def battery_snapshot(self, status):
+        battery = {"available": bool(status.get("battery_available")),
+                   "percent": status.get("battery_percent"), "charging": bool(status.get("charging"))}
+        if not battery["available"] and time.monotonic() - self._status_ts < 300:
+            battery["last_percent"] = self._last_status.get("battery_percent")
+        return battery
 
     @device_read
     def read_all_dpi(self) -> list[dict[str, Any]]:
@@ -242,6 +276,8 @@ class WraithW1(BaseDevice):
             if resp and len(resp) >= 5:
                 step = resp[3] | (resp[4] << 8)
                 dpi = (step + 1) * 50
+                if dpi > self._device_hw["max_dpi"]:
+                    return []
             else:
                 return []
             slots.append({"slot": slot, "dpi": dpi})
@@ -275,63 +311,93 @@ class WraithW1(BaseDevice):
     # --- Hardware Write Commands ---
     @device_operation
     def set_dpi(self, slot: int, dpi: int) -> dict[str, Any]:
-        slot = max(0, min(3, int(slot)))
-        max_dpi = int(self._device_hw.get("max_dpi", 30000))
-        clamped = max(50, min(max_dpi, round(int(dpi) / 50) * 50))
-        step = (clamped // 50) - 1
-        payload = [12, slot, step & 0xFF, (step >> 8) & 0xFF, 0, 0, 0, 0]
-        self._send_cmd(payload)
+        if type(slot) is not int or slot not in range(4):
+            return {"ok": False, "error": "INVALID_SLOT"}
+        if type(dpi) is not int or dpi % 50 or not 50 <= dpi <= self._device_hw["max_dpi"]:
+            return {"ok": False, "error": "UNSUPPORTED_DPI"}
+        step = dpi // 50 - 1
         self._dpi_ts = float("-inf")
-        return {"ok": True, "slot": slot, "dpi": clamped}
+        self._send_cmd(_pad8(12, slot, step & 255, step >> 8))
+        def matches():
+            reply = self._query_cmd(_pad8(140, slot))
+            return (reply and len(reply) >= 5 and reply[2] == slot
+                    and (reply[3] | reply[4] << 8) == step)
+
+        if not self._confirm(matches):
+            return {"ok": False, "error": "DPI_NOT_CONFIRMED"}
+        if slot < len(self._dpi_cache):
+            self._dpi_cache[slot] = {"slot": slot, "dpi": dpi}
+        return {"ok": True, "slot": slot, "dpi": dpi}
+
+    @staticmethod
+    def _confirm(matches):
+        # A W1 wireless receiver can return no report for ~200 ms after a write.
+        # Never replay the write. Bound retries and accept only the requested value.
+        return confirm_readback(matches, (0.025, 0.060, 0.105, 0.160))
 
     @device_operation
     def switch_dpi_slot(self, slot: int) -> dict[str, Any]:
-        slot = max(0, min(3, int(slot)))
+        if type(slot) is not int or slot not in range(4):
+            return {"ok": False, "error": "INVALID_SLOT"}
+        before = time.monotonic()
         self._send_cmd(_pad8(11, 4, slot))
-        return {"ok": True, "active_dpi_slot": slot}
+        self.prime_status()
+        for _ in range(55):
+            if self._status_ts >= before and self._last_status.get("active_dpi_slot") == slot:
+                return {"ok": True, "active_dpi_slot": slot}
+            time.sleep(0.01)
+        return {"ok": False, "error": "SLOT_NOT_CONFIRMED"}
 
     @device_operation
     def set_polling_rate(self, hz: int) -> dict[str, Any]:
-        hz = int(hz)
-        if hz not in self.polling_rates:
-            return {"ok": False, "error": f"Geçersiz polling rate: {hz}"}
+        if type(hz) is not int or hz not in self.polling_rates:
+            return {"ok": False, "error": "UNSUPPORTED_POLLING_RATE"}
         self._send_cmd(_pad8(13, POLLING_TO_CODE[hz]))
+        if not self._confirm(lambda: self.read_polling_rate() == hz):
+            return {"ok": False, "error": "POLLING_NOT_CONFIRMED"}
         return {"ok": True, "polling_hz": hz}
+
+    def _set_sensor(self, key, sub, value, code):
+        self._send_cmd(_pad8(10, sub, code))
+        if not self._confirm(lambda: self.read_sensor_setting(sub) == code):
+            return {"ok": False, "error": "SENSOR_NOT_CONFIRMED"}
+        return {"ok": True, key: value}
 
     @device_operation
     def set_lod(self, lod_mm: float) -> dict[str, Any]:
-        lod_val = float(lod_mm)
-        if lod_val not in LOD_TO_CODE:
-            return {"ok": False, "error": f"Geçersiz LOD: {lod_mm}"}
-        self._send_cmd(_pad8(10, 1, LOD_TO_CODE[lod_val]))
-        return {"ok": True, "lod_mm": lod_val}
+        if type(lod_mm) not in (int, float) or lod_mm not in LOD_TO_CODE:
+            return {"ok": False, "error": "INVALID_LOD"}
+        return self._set_sensor("lod_mm", 1, lod_mm, LOD_TO_CODE[lod_mm])
 
     @device_operation
     def set_ripple(self, enabled: bool) -> dict[str, Any]:
-        self._send_cmd(_pad8(10, 2, 1 if enabled else 0))
-        return {"ok": True, "ripple": bool(enabled)}
+        return self._set_sensor("ripple", 2, bool(enabled), int(bool(enabled)))
 
     @device_operation
     def set_angle_snap(self, enabled: bool) -> dict[str, Any]:
-        self._send_cmd(_pad8(10, 3, 1 if enabled else 0))
-        return {"ok": True, "angle_snap": bool(enabled)}
+        return self._set_sensor("angle_snap", 3, bool(enabled), int(bool(enabled)))
 
     @device_operation
     def set_motion_sync(self, enabled: bool) -> dict[str, Any]:
-        self._send_cmd(_pad8(10, 4, 1 if enabled else 0))
-        return {"ok": True, "motion_sync": bool(enabled)}
+        return self._set_sensor("motion_sync", 4, bool(enabled), int(bool(enabled)))
 
     @device_operation
     def set_debounce(self, ms: int) -> dict[str, Any]:
-        clamped = max(0, min(30, int(ms)))
-        self._send_cmd(_pad8(9, 1, clamped))
-        return {"ok": True, "debounce": clamped}
+        if type(ms) is not int or not 0 <= ms <= 30:
+            return {"ok": False, "error": "INVALID_DEBOUNCE"}
+        self._send_cmd(_pad8(9, 1, ms))
+        if not self._confirm(lambda: self.read_profile_setting(1) == ms):
+            return {"ok": False, "error": "SENSOR_NOT_CONFIRMED"}
+        return {"ok": True, "debounce": ms}
 
     @device_operation
     def set_sleep_timer(self, seconds: int) -> dict[str, Any]:
-        clamped = max(10, min(900, int(seconds)))
-        self._send_cmd(_pad8(9, 3, clamped & 0xFF, (clamped >> 8) & 0xFF))
-        return {"ok": True, "sleep_timer": clamped}
+        if type(seconds) is not int or not 10 <= seconds <= 900:
+            return {"ok": False, "error": "INVALID_SLEEP"}
+        self._send_cmd(_pad8(9, 3, seconds & 255, seconds >> 8))
+        if not self._confirm(lambda: self.read_profile_setting(3) == seconds):
+            return {"ok": False, "error": "SENSOR_NOT_CONFIRMED"}
+        return {"ok": True, "sleep_timer": seconds}
 
     @device_operation
     def set_pointer_speed(self, speed: int) -> dict[str, Any]:
@@ -342,6 +408,10 @@ class WraithW1(BaseDevice):
     def set_enhance_precision(self, enabled: bool) -> dict[str, Any]:
         val = set_windows_enhance_precision(enabled)
         return {"ok": True, "enhance_precision": val}
+
+    def cached_polling_rates(self):
+        """None means the rate list still requires a device query."""
+        return self.polling_rates if self._initialized else None
 
     @property
     def polling_rates(self):
@@ -356,8 +426,7 @@ class WraithW1(BaseDevice):
             vendor_id=PIXART_VID,
             product_id=self.product_id,
             connected=True,
-            capabilities=["battery", "dpi", "polling_rate", "lod", "dpi_slot", "debounce", "pointer_speed",
-                          "enhance_precision", "sleep", "motion_sync", "ripple", "angle_snap"],
+            capabilities=list(support.W1),
             extra={"dongle": "PixArt 8K Wireless", "web_driver": "https://www.w1.software/"},
         )
 
@@ -384,13 +453,11 @@ class WraithW1(BaseDevice):
             "id": "wraith-w1",
             "connected": True,
             "hw": self._device_hw,
-            "battery": {
-                "available": bool(status.get("battery_available")),
-                "percent": status.get("battery_percent"),
-                "charging": bool(status.get("charging")),
-            },
+            "battery": self.battery_snapshot(status),
             "dpi_slots": dpi_slots,
-            "active_dpi_slot": status.get("active_dpi_slot", 0),
+            # This setting changes only on stage selection. Do not invent stage 1
+            # when the battery sample expires or before the first input report.
+            "active_dpi_slot": self._last_status.get("active_dpi_slot"),
             "polling_hz": polling_hz or status.get("polling_hz") or 1000,
             "lod_mm": CODE_TO_LOD.get(lod_code, status.get("lod_mm", 1)),
             "ripple": (ripple == 1) if ripple is not None else bool(status.get("ripple", False)),

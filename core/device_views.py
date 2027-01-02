@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 from core.catalog_updater import APP_VERSION
+from core.support import describe
 from core.battery_history import BatteryHistory
 from devices.brands.asus.mouse import AsusRogMouse
 from devices.protocols.compx import CompxMouse
@@ -10,11 +11,17 @@ from devices.categories.gamepad import UniversalGamepad
 from devices.generic.usb import GenericUSBDevice
 from devices.categories.headset import UniversalHeadset
 from devices.brands.logitech.g733 import LogitechG733
-from devices.brands.logitech.mouse import LogitechGMouse
+from devices.brands.logitech.mouse import LogitechGMouse, LOGITECH_VID
 from devices.brands.wraith.w1 import WraithW1
 
 
 class DeviceViews:
+    def get_support_catalog(self):
+        from core.support_catalog import inventory
+        with self.manager.device_lock:
+            entries = list(self.manager.catalog)
+        return inventory(entries)
+
     def current_devices(self) -> list[dict[str, Any]]:
         with self.manager.device_lock:
             return [dev.get_info().to_dict() for dev in self.manager.list_devices().values()]
@@ -76,11 +83,7 @@ class DeviceViews:
                             item["stats"].append({"label": "Mikrofon", "value": value})
                     elif isinstance(dev, WraithW1):
                         live = dev.read_status_report()
-                        item["battery"] = {
-                            "available": bool(live.get("battery_available")),
-                            "percent": live.get("battery_percent"),
-                            "charging": bool(live.get("charging")),
-                        }
+                        item["battery"] = dev.battery_snapshot(live)
                         if live.get("polling_hz"):
                             item["stats"].append({"label": "Polling", "value": f"{live['polling_hz']} Hz"})
                         if live.get("active_dpi"):
@@ -154,6 +157,7 @@ class DeviceViews:
                     "vid": f"0x{info.vendor_id:04X}",
                     "pid": f"0x{info.product_id:04X}",
                     "capabilities": info.capabilities,
+                    "support": describe(info.category, info.capabilities, (info.vendor_id, info.product_id)),
                 })
             return {
                 "app_version": APP_VERSION,
@@ -177,4 +181,18 @@ class DeviceViews:
                 saved = self.config.get_all()["g733"]
                 state["sync_zones"] = bool(saved.get("sync_zones", False))
                 state["colorway"] = saved.get("colorway", "white")
+            if "capabilities" in state:
+                # Use the actual read, including feature or endpoint failures.
+                caps = list(state["capabilities"])
+                if "eq" in caps:
+                    state["eq_slots"] = self.config.get_headset_settings(device_id).get("eq_slots", {})
+                audio = state.get("audio") or {}
+                if "audio" in caps and not (audio.get("matched_endpoint") or audio.get("mic_matched_endpoint")):
+                    caps.remove("audio")
+                # Logitech feature discovery may do I/O, so reuse the live state.
+                if isinstance(dev, LogitechGMouse):
+                    state["support"] = describe("mouse", caps, (LOGITECH_VID, dev.product_id))
+                else:
+                    info = dev.get_info()
+                    state["support"] = describe(info.category, caps, (info.vendor_id, info.product_id))
             return state

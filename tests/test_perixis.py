@@ -544,18 +544,27 @@ function check(count) {
   const html = check(3);
   assert(html.includes("fm-spd") && !html.includes("fm-poll-btn") && !html.includes("fm-slot-sl"));
   run("ui/flyout.html");
-  await ctx.refreshFlyout(); check(4);
+  let loads = 0;
+  const settings = api.get_settings;
+  api.get_settings = () => { loads++; return settings(); };
+  await Promise.all([ctx.refreshFlyout(), ctx.refreshFlyout()]);
+  assert.equal(loads, 1);
+  assert.equal(ctx.window.flyoutReady, true);
+  check(4);
+  await Promise.all([ctx.refreshFlyout(), ctx.refreshAfterAction()]);
+  assert.equal(loads, 3);
+  check(4);
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
         result = subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[1],
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
-    def test_asus_slots_match_ui(self):
+    def test_asus_does_not_report_placeholder_slots(self):
         mouse = AsusRogMouse(b"", 0x0B05, 0x1A96, ASUS_MICE[0x0B05, 0x1A96])
         with patch.object(mouse, "_rog_xfer", return_value=None):
-            self.assertEqual(mouse.get_state()["dpi_slots"],
-                             [{"slot": i, "dpi": dpi} for i, dpi in enumerate([400, 800, 1600, 3200])])
+            self.assertEqual(mouse.get_state()["dpi_slots"], [])
+            self.assertNotIn("dpi", mouse.get_info().capabilities)
 
     def test_asus_no_conflicting_or_fake_writes(self):
         mouse = AsusRogMouse(b"", 0x0B05, 0x1A96, ASUS_MICE[0x0B05, 0x1A96])
@@ -565,7 +574,7 @@ function check(count) {
                 self.assertFalse(result["ok"])
                 self.assertTrue(result["error"])
             transfer.assert_not_called()
-            self.assertEqual(mouse.read_dpi_slots()[1]["dpi"], 800)
+            self.assertEqual(mouse.read_dpi_slots(), [])
 
     def test_wildcards_cannot_enable_writes_by_metadata(self):
         meta = dict(id="unknown", brand="Example", name="Mouse", hw_write_verified=True)
@@ -584,12 +593,10 @@ function check(count) {
         with patch.dict(COMPX_MICE[pair], hw_write_verified=True):
             mouse = CompxMouse(b"", *pair, COMPX_MICE[pair])
             with patch.object(mouse, "_compx_xfer", return_value=[8, 7]) as transfer:
-                self.assertTrue(mouse.set_dpi_slot(1, 800)["ok"])
-                transfer.assert_called_once()
-                transfer.return_value = None
-                self.assertFalse(mouse.set_dpi_slot(1, 2400)["ok"])
-                self.assertEqual(mouse._dpi_slots[1], 800)
+                self.assertFalse(mouse.set_dpi_slot(1, 800)["ok"])
+                self.assertEqual(transfer.call_args.args[0], 8)
                 self.assertFalse(mouse.set_polling_rate(125)["ok"])
+                self.assertTrue(all(c.args[0] == 8 for c in transfer.call_args_list))
 
     def test_monitor_read_blocks_concurrent_close(self):
         dm = DeviceManager()
@@ -704,6 +711,74 @@ class TestP1(unittest.TestCase):
     def assertFailure(self, result):
         self.assertIs(result["ok"], False)
         self.assertTrue(result["error"])
+
+    def test_support_inventory_matches_every_simulated_usb_identity(self):
+        from core.support_catalog import inventory
+        from devices.brands.logitech.g733 import HIDPP_USAGE_PAGE, HIDPP_USAGE
+        from devices.brands.logitech.mouse import LogitechGMouse
+        from devices.brands.wraith.w1 import WraithW1
+        from scripts.build_catalog import compile_catalog
+        self.manager.catalog = compile_catalog()["devices"]
+        seen = set()
+        with patch("hid.device") as opened, patch("hid.enumerate") as enumerated, \
+             patch.object(WraithW1, "_start_input_listener"), \
+             patch.object(LogitechGMouse, "get_feature_index", return_value=1), \
+             patch("devices.protocols.xinput.connected_slots") as slots:
+            rows = inventory(self.manager.catalog)
+            self.assertGreaterEqual(len(rows), 202)
+            for row in rows:
+                with self.subTest(usb=row["usb"], model=row["name"]):
+                    self.assertNotIn(row["usb"], seen)
+                    seen.add(row["usb"])
+                    vid, pid = (int(n, 16) for n in row["usb"].split(":"))
+                    driver, category = row["driver"], row["category"]
+                    page, usage = {
+                        "HID++": (HIDPP_USAGE_PAGE, HIDPP_USAGE),
+                        "Compx": (0xff02, 2), "Wraith W1": (0xff05, 2),
+                        "ASUS": (0xff01, 1),
+                    }.get(driver, {"mouse": (1, 2), "keyboard": (1, 6), "gamepad": (1, 5),
+                                    "headset": (0xff90, 1)}[category])
+                    slots.return_value = [0] if driver == "XInput" else []
+                    self.manager._scan([dict(vendor_id=vid, product_id=pid, path=b"mock", usage=usage,
+                                             usage_page=page, interface_number=0)], full=True)
+                    device, = self.manager.list_devices().values()
+                    info = device.get_info()
+                    self.assertEqual(info.category, category)
+                    self.assertEqual((info.vendor_id, info.product_id), (vid, pid))
+                    self.assertEqual(info.to_dict()["support"], row["support"])
+                    self.assertEqual(set(info.capabilities) - {"generic"},
+                                     set().union(*(row["support"][k] for k in ("hardware", "windows", "readings"))))
+            opened.assert_not_called()
+            enumerated.assert_not_called()
+
+    def test_support_search_never_opens_devices_or_promotes_unknown_controls(self):
+        from core.support import describe
+        with patch("hid.device") as opened, patch("hid.enumerate") as enumerated:
+            first = self.api.get_support_catalog()
+            self.assertTrue(first)
+            opened.assert_not_called()
+            enumerated.assert_not_called()
+        self.assertEqual(describe("mouse", ["fake", "rgb", "generic"])["level"], "identified")
+        self.assertEqual(describe("mouse", ["pointer_speed"])["level"], "basic")
+        self.assertEqual(describe("mouse", ["battery"])["level"], "partial")
+        self.assertEqual(describe("mouse", ["battery"])["hardware"], [])
+        self.assertEqual(describe("gamepad", [])["level"], "identified")
+        labels = (Path(__file__).parents[1] / "ui/js/i18n.js").read_text(encoding="utf8")
+        for row in first:
+            self.assertNotEqual(row["support"]["level"], "full")
+            for group in ("hardware", "windows", "readings"):
+                for feature in row["support"][group]:
+                    self.assertEqual(labels.count("    cap_" + feature + ":"), 2)
+
+    def test_support_current_connection_does_not_claim_unmatched_audio(self):
+        from devices.generic.usb import GenericUSBDevice
+        dev = GenericUSBDevice("head", "Test", "Test", "headset", 2, 3)
+        self.manager._devices["head"] = dev
+        dev.audio = MagicMock()
+        dev.audio.get_audio_state.return_value = {"matched_endpoint": False, "mic_matched_endpoint": False}
+        self.assertEqual(self.api.get_device_state("head")["support"]["level"], "identified")
+        dev.audio.get_audio_state.return_value["mic_matched_endpoint"] = True
+        self.assertEqual(self.api.get_device_state("head")["support"]["windows"], ["audio"])
 
     def test_capabilities_in_info_and_state(self):
         from devices.categories.gamepad import UniversalGamepad
@@ -850,6 +925,38 @@ class TestP1(unittest.TestCase):
                 self.assertNotIn("lightbar", pad.get_info().capabilities)
                 self.assertFalse(any(p.vendor_id for p in UniversalGamepad.detect_all([dict(row, usage=6)])))
         self.assertEqual(count, 10)
+
+    def test_xinput_reports_levels_without_inventing_charge_or_percent(self):
+        from devices.protocols import xinput
+        from devices.categories.gamepad import UniversalGamepad
+        def read(slot, index, ptr):
+            ptr._obj.BatteryType, ptr._obj.BatteryLevel = kind, level
+            return 0
+        with patch.object(xinput, "_load_xinput") as load:
+            getter = load.return_value.XInputGetBatteryInformation
+            getter.side_effect = read
+            kind = 2
+            for level, expected in enumerate(("empty", "low", "medium", "full", None)):
+                result = xinput.get_battery(0)
+                self.assertIsNone(result["percent"])
+                self.assertEqual(result["level"], expected)
+                self.assertEqual(result["available"], expected is not None)
+            kind = 1
+            self.assertTrue(xinput.get_battery(0)["wired"])
+            self.assertFalse(xinput.get_battery(0)["charging"])
+            kind, level = 3, 1
+            pad = UniversalGamepad("pad", "Pad", "Test", "xinput", 1, 1, xinput_slot=0)
+            self.manager._devices["pad"] = pad
+            notify = MagicMock()
+            monitor = BackgroundMonitor(self.manager, self.config, self.engine, on_notify=notify)
+            getter.reset_mock()
+            self.assertEqual(pad.get_battery()["level"], "low")
+            monitor._collect_batteries(False)
+            monitor._collect_batteries(False)
+            self.assertEqual(monitor.latest_batteries[0]["level"], "low")
+            self.assertIsNone(monitor.latest_batteries[0]["percent"])
+            getter.assert_called_once()
+            notify.assert_called_once()
 
     def test_input_sample_handles_extremes_slot_zero_and_disconnect(self):
         import ctypes
@@ -1102,6 +1209,162 @@ class TestP1(unittest.TestCase):
         self.assertFalse(self.engine.update_profile("fps", {"output_volume": -1})["ok"])
         self.assertEqual(self.config.get_profile("fps")["output_volume"], 0)
 
+    def test_discovery_reuses_interfaces_without_sharing_usb_paths(self):
+        rows = [dict(vendor_id=0x1234, product_id=n, usage_page=1, usage=2, interface_number=1,
+                     serial_number="test-serial", path=b"test-path") for n in range(20, 25)]
+        with patch("hid.enumerate", return_value=rows) as scan:
+            result = self.manager.discover_unknown_devices()
+        self.assertEqual(len(result), 5)
+        scan.assert_called_once_with()
+        self.assertTrue(all(d["category_guess"] == "mouse" for d in result))
+        self.assertNotIn("test-path", str(result))
+        self.assertNotIn("test-serial", str(result))
+
+    def test_shortcut_never_dispatches_partial_combo(self):
+        from core import macro_engine
+        with patch.object(macro_engine, "_send_inputs") as send:
+            for key in ("CTRL+TYPO", "X+", "CTRL++V", "ALT+ALT"):
+                macro_engine._send_key_combo(key)
+                self.assertFailure(self.api.save_macro(dict(name="Bad", trigger="mouse_x1",
+                                   steps=[dict(type="key", value=key)])))
+            send.assert_not_called()
+            macro_engine._send_key_combo("CTRL+C")
+            self.assertEqual(send.call_count, 2)
+        self.assertTrue(self.api.save_macro(dict(name="Copy", trigger="mouse_x1",
+                        steps=[dict(type="key", value="CTRL+C")]))["ok"])
+
+    def test_macro_step_zero_and_custom_delay(self):
+        from core.macro_engine import play_macro_steps
+        with patch("core.macro_engine.time.sleep") as sleep:
+            play_macro_steps([{"type": "delay", "value": ms} for ms in (0, 125, 0)])
+            sleep.assert_called_once_with(0.125)
+
+    def test_macro_edit_persists_binding_once_and_rejects_truncation(self):
+        from core.macro_engine import MouseMacroEngine
+        old = self.config.get_macros()[0]
+        self.config.set_macro_enabled(old["id"], True)
+        new = dict(old, id=None, enabled=True, name="Other")
+        with patch.object(self.config, "save", wraps=self.config.save) as save:
+            result = self.api.save_macro(new)
+            save.assert_called_once()
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["macros"][0]["enabled"])
+        edit = dict(result["macro"], trigger="mouse_middle", enabled=False, repeat=6)
+        result = self.api.save_macro(edit)
+        self.assertEqual(len(result["macros"]), 2)
+        self.assertEqual(result["macros"][1], edit)
+        for bad in (dict(steps=edit["steps"] * 17), dict(steps=[{}]), dict(trigger=None), dict(repeat=True)):
+            self.assertFailure(self.api.save_macro({**edit, **bad}))
+        self.assertEqual(self.config.get_macros()[1], edit)
+        engine = MouseMacroEngine(self.config)
+        with engine._playing:
+            self.assertEqual(engine.test_macro(edit["id"])["error"], "MACRO_BUSY")
+        engine.stop()
+
+    def test_profile_preview_uses_metadata_without_writes_or_probes(self):
+        from devices.brands.logitech.mouse import LogitechGMouse
+        from devices.brands.wraith.w1 import WraithW1
+        logi = LogitechGMouse(b"", 0xc547, LOGITECH_MICE[0xc547])
+        logi._hidpp_req = MagicMock(side_effect=AssertionError("unexpected HID++ probe"))
+        with patch.object(WraithW1, "_start_input_listener"):
+            w1 = WraithW1(b"")
+        w1.init_device = MagicMock(side_effect=AssertionError("unexpected init"))
+        self.manager._devices.update(mouse=logi, wraith=w1)
+        nova = self.headset("steelseries_nova")
+        self.config.upsert_profile(dict(id="plan", name="Plan", disabled_controls=["eq"],
+            g733={"rgb_mode":"fixed", "eq":[0]*10, "sidetone":0}, w1={"polling_hz":4000,"dpi_slot":1},
+            keyboard={"win_key_lock":False}, output_volume=0, app_volumes={"Chat.exe":42}))
+        before = self.config.get_all()
+        self.engine.temporary_id = "match"
+        self.assertFalse(self.api.preview_profile("missing")["ok"])
+        def preview():
+            result = self.api.preview_profile("plan")
+            self.assertTrue(result["ok"])
+            return {(r["name"], r["control"]):(r["status"], r["value"]) for r in result["rows"]}
+        rows = preview()
+        self.assertEqual(rows[(logi.meta["name"],"polling_rate")], ("pending", None))
+        self.assertEqual(rows[(logi.meta["name"],"dpi_slot")][0], "skip")
+        self.assertEqual(rows[(w1.get_info().name,"dpi_slot")], ("planned", 2))
+        self.assertEqual(rows[("steelseries_nova","sidetone")], ("planned", 0))
+        self.assertNotIn(("steelseries_nova", "eq"), rows)
+        self.assertEqual(rows[("Windows","output")], ("planned", 0))
+        self.assertEqual(rows[("Chat.exe","output")], ("pending", 42))
+        logi._rate_codes = {125:8, 1000:1}
+        self.assertEqual(preview()[(logi.meta["name"],"polling_rate")], ("planned", 1000))
+        self.assertEqual(self.engine.temporary_id, "match")
+        self.assertEqual(self.config.get_all(), before)
+        logi._hidpp_req.assert_not_called()
+        w1.init_device.assert_not_called()
+        nova._xfer.assert_not_called()
+
+    def test_preview_follows_group_lighting_and_disconnected_devices(self):
+        from devices.categories.gamepad import UniversalGamepad
+        pad = UniversalGamepad("pad", "Pad", "Test", "dualsense", 1, 1, hid_path=b"test")
+        self.manager._devices["pad"] = pad
+        self.config.set_app_setting("lighting_sync", dict(ids=["pad"], follow=True, sleep=False,
+            color="#000000", mode="fixed", brightness=75))
+        self.config.upsert_profile(dict(id="plan", name="Plan", g733={"rgb_mode":"cycle"}))
+        self.assertEqual(self.api.preview_profile("plan")["rows"][0]["status"], "skip")
+        self.config.upsert_profile(dict(id="plan", name="Plan", g733={"rgb_mode":"off"}))
+        self.assertEqual(self.api.preview_profile("plan")["rows"][0]["status"], "planned")
+        self.manager._devices.pop("pad")
+        self.assertFalse(self.api.preview_profile("plan")["rows"])
+
+    def test_auto_profile_change_event_only_on_transition(self):
+        config, engine = MagicMock(), MagicMock()
+        config.get_all.return_value = dict(app={}, profiles=[dict(id="game", exe_triggers=["test.exe"])])
+        events = []
+        monitor = BackgroundMonitor(self.manager, config, engine, on_game_change=events.append)
+        row = MagicMock(info={"pid": 1, "name": "test.exe"})
+        with patch("core.monitor.psutil.process_iter", side_effect=[[row], []]), patch("core.monitor.psutil.Process") as process:
+            process.return_value.name.return_value = "test.exe"
+            monitor._poll_games_once()
+            monitor._poll_games_once()
+            process.return_value.name.return_value = "else.exe"
+            engine.end_temporary.return_value = []
+            monitor._poll_games_once()
+        self.assertEqual([event["auto_profile_id"] for event in events], ["game",None])
+        engine.end_temporary.assert_called_once()
+
+    def test_foreground_priority_is_optional_and_keeps_unlinked_windows_stable(self):
+        cfg, engine = MagicMock(), MagicMock()
+        cfg.get_all.return_value = {"app": {"prefer_foreground": True}, "profiles": [
+            dict(id="a", exe_triggers=["a.exe"]), dict(id="b", exe_triggers=["b.exe"])]}
+        monitor = BackgroundMonitor(self.manager, cfg, engine)
+        with patch("core.monitor.foreground_app") as focus, patch("core.monitor.psutil.Process") as process, \
+             patch("core.monitor.psutil.process_iter") as scan:
+            focus.side_effect = [("A.exe", 1), ("b.exe", 2), ("other.exe", 3), ("", None)]
+            process.return_value.name.return_value = "b.exe"
+            for _ in range(4):
+                monitor._check_games()
+            cfg.get_all.return_value["app"]["prefer_foreground"] = False
+            monitor._check_games()
+            self.assertEqual(focus.call_count, 4)
+            self.assertEqual([c.args[0] for c in engine.apply_profile.call_args_list], ["a", "b"])
+            scan.assert_not_called()
+            engine.end_temporary.assert_not_called()
+
+    def test_trigger_conflicts_and_same_profile_process_handover(self):
+        from core.monitor import profile_triggers
+        profiles = [dict(id="first", exe_triggers=["GAME.exe"]),
+                    dict(id="second", exe_triggers=["game.EXE", "next.exe", "NEXT.exe"])]
+        assignments, conflicts = profile_triggers(profiles)
+        self.assertEqual(conflicts, {"game.exe": "second"})
+        self.assertEqual(assignments["game.exe"]["id"], "second")
+        config, engine = MagicMock(), MagicMock()
+        config.get_all.return_value = dict(app={}, profiles=profiles)
+        monitor = BackgroundMonitor(self.manager, config, engine)
+        first = MagicMock(info={"pid": 7, "name": "game.exe"})
+        second = MagicMock(info={"pid": 9, "name": "next.exe"})
+        with patch("core.monitor.psutil.process_iter", side_effect=[[first], [second]]) as scan, patch("core.monitor.psutil.Process") as proc:
+            monitor._check_games()
+            proc.return_value.name.return_value = "next.exe"
+            monitor._check_games()
+            self.assertEqual(monitor.get_game_status()["detected_game"], "next.exe")
+            monitor._check_games()
+            self.assertEqual(scan.call_count, 2)
+            engine.apply_profile.assert_called_once_with("second", temporary=True)
+
     def test_temporary_profile_restores_audio_and_headset_without_persisting(self):
         self.config.upsert_profile(dict(id="match", name="Match", exe_triggers=["match.exe"],
                                         g733={"sidetone": 33}, app_volumes={"Chat.exe": 17}))
@@ -1140,6 +1403,19 @@ class TestP1(unittest.TestCase):
         self.engine.end_temporary()
         self.assertEqual(dev.set_sidetone.call_count, 3)
 
+    def test_unconfirmed_temporary_write_restores_original_once(self):
+        from devices.brands.wraith.w1 import WraithW1
+        self.config.upsert_profile(dict(id="match", name="Match", w1={"polling_hz": 2000}))
+        dev = MagicMock(spec=WraithW1)
+        dev.get_info.return_value.name = "W1"
+        dev.polling_rates = [500, 2000]
+        dev.get_state.return_value = {"polling_hz": 500}
+        dev.set_polling_rate.side_effect = [{"ok": False, "error": "POLLING_NOT_CONFIRMED"}, {"ok": True}]
+        self.manager._devices["mouse"] = dev
+        self.assertFalse(self.engine.apply_profile("match", temporary=True)["ok"])
+        self.engine.end_temporary()
+        self.assertEqual([c.args[0] for c in dev.set_polling_rate.call_args_list], [2000, 500])
+
     def test_auto_disabled_restores_mouse_and_windows_once(self):
         from devices.brands.wraith.w1 import WraithW1
         self.config.upsert_profile(dict(id="match", name="Match", exe_triggers=["game.exe"],
@@ -1164,17 +1440,101 @@ class TestP1(unittest.TestCase):
         self.assertEqual([a.args for a in mouse.set_polling_rate.call_args_list], [(2000,), (500,)])
         self.assertEqual([a.args for a in lock.set_enabled.call_args_list], [(True,), (False,)])
 
+    def test_logitech_battery_poll_only_probes_battery_features(self):
+        from devices.brands.logitech.mouse import LogitechGMouse, LOGITECH_MICE
+        for asleep, budget in ((False, 4), (True, 8)):
+            with self.subTest(asleep=asleep), patch("time.monotonic", return_value=100) as clock:
+                dev = LogitechGMouse(b"", 0xc547, LOGITECH_MICE[0xc547])
+                self.manager._devices["mouse"] = dev
+                def report(index, fn, params=None):
+                    if asleep:
+                        return None
+                    if index:
+                        return [17, 1, 4, 0, 71, 0, 0]
+                    feature = params[0] * 256 + params[1]
+                    return [17, 1, 0, 0, {0x1004: 4, 0x2201: 3, 0x8060: 2}.get(feature, 0)]
+                dev._hidpp_req = MagicMock(side_effect=report)
+                dev.get_info()
+                dev._hidpp_req.reset_mock()
+                monitor = BackgroundMonitor(self.manager, MagicMock(), MagicMock())
+                for _ in range(4):
+                    clock.return_value += 20
+                    monitor._collect_batteries(False)
+                    sample = monitor.latest_batteries[0]
+                    self.assertEqual(sample["percent"], None if asleep else 71)
+                    self.assertEqual(sample["name"], dev.meta["name"])
+                self.assertEqual(dev._hidpp_req.call_count, budget)
+                for args, kwargs in dev._hidpp_req.call_args_list:
+                    if args[0] == 0:
+                        self.assertIn(args[2][:2], ([16, 4], [16, 0]))
+
+    def test_hidpp_extended_rates_and_failed_confirmation(self):
+        from devices.brands.logitech.mouse import LogitechGMouse
+        dev = LogitechGMouse(b"", 0xc54d, LOGITECH_MICE[0xc54d])
+        dev.get_feature_index = lambda f: 7 if f == 0x8061 else None
+        dev._hidpp_req = MagicMock(side_effect=[[0,0,0,0,0,0x58], [1], [0,0,0,0,6], [1]] + [[0,0,0,0,6]] * 3)
+        self.assertEqual(dev.polling_rates, (1000, 2000, 8000))
+        self.assertFalse(dev.set_polling_rate(4000)["ok"])
+        self.assertTrue(dev.set_polling_rate(8000)["ok"])
+        self.assertEqual(dev.set_polling_rate(2000)["error"], "POLLING_NOT_CONFIRMED")
+        self.assertEqual([c.args for c in dev._hidpp_req.call_args_list],
+                         [(7,1), (7,3,[6]), (7,2), (7,3,[4])] + [(7,2)] * 3)
+
+    def test_hidpp_sensor_choices_and_invalid_reports(self):
+        from devices.protocols.hidpp_mouse import dpi_choices, rate_codes
+        from devices.brands.logitech.mouse import LogitechGMouse
+        header = [0x11, 1, 2, 0x1b, 0]
+        self.assertEqual(dpi_choices(header + [1,144,0xe0,100,3,32,0,0]), (400,500,600,700,800))
+        for data in ([], [0xe0,50], [1,144,0xe0,0], [1,144,0xe0,50,1,145], [1,144,0,50]):
+            self.assertEqual(dpi_choices(header + data), ())
+        self.assertFalse(rate_codes(header, True))
+        self.assertEqual(rate_codes([0,0,0,0,0x89], False), {125:8,250:4,1000:1})
+        dev = LogitechGMouse(b"", 0xc547, LOGITECH_MICE[0xc547])
+        dev.get_feature_index = lambda f: 2 if f == 0x2201 else None
+        dev._hidpp_req = MagicMock(side_effect=[header + [1,144,3,32,6,64,0,0],
+                                               [1], header + [3,32], [1]] + [header + [0,0,3,32]] * 3)
+        self.assertFalse(dev.set_dpi(850)["ok"])
+        self.assertTrue(dev.set_dpi(800)["ok"])
+        self.assertEqual(dev.set_dpi(1600)["error"], "DPI_NOT_CONFIRMED")
+        self.assertEqual([c.args for c in dev._hidpp_req.call_args_list],
+                         [(2,1,[0]),(2,3,[0,3,32]),(2,2,[0]),(2,3,[0,6,64])] + [(2,2,[0])] * 3)
+
+    def test_mouse_dpi_read_only_and_no_hid_for_pointer_speed(self):
+        from devices.brands.logitech.mouse import LogitechGMouse
+        dev = LogitechGMouse(b"", 0xc547, LOGITECH_MICE[0xc547])
+        self.manager._devices["mouse"] = dev
+        dev.get_feature_index = MagicMock(side_effect=lambda f: 2 if f == 0x2201 else None)
+        dev._hidpp_req = MagicMock(side_effect=[[17, 1, 2, 0, 0, 2, 238], None])
+        with patch.object(dev, "set_pointer_speed", return_value={"ok": True}):
+            self.assertTrue(self.api.family_mouse_set("mouse", "speed", 10)["ok"])
+            dev.get_feature_index.assert_not_called()
+        with patch("devices.brands.logitech.mouse.get_windows_mouse_settings",
+                   return_value=dict(pointer_speed=10, enhance_precision=False)):
+            state = self.api.get_device_state("mouse")
+        self.assertEqual(state["dpi"], 750)
+        self.assertNotIn("dpi", state["capabilities"])
+        self.assertIn("dpi_read", state["support"]["readings"])
+
+    def test_mouse_bridge_skips_unverified_settings_before_dispatch(self):
+        dev = AsusRogMouse(b"", 0x0B05, 0x1A96, ASUS_MICE[0x0B05, 0x1A96])
+        self.manager._devices["mouse"] = dev
+        with patch.object(dev, "set_dpi") as send:
+            self.assertFalse(self.api.family_mouse_set("mouse", "dpi", 1800)["ok"])
+            send.assert_not_called()
+
     def test_profile_adapts_polling_and_reports_partial_failure(self):
         from devices.brands.logitech.mouse import LogitechGMouse
         logi = LogitechGMouse(b"", 0xC547, LOGITECH_MICE[0xC547])
         self.manager._devices["mouse"] = logi
-        logi.get_feature_index = MagicMock(return_value=1)
-        logi._hidpp_req = MagicMock(return_value=[1])
+        logi.get_feature_index = lambda feature: 1 if feature == 0x8060 else None
+        logi._hidpp_req = MagicMock(side_effect=[[0, 0, 0, 0, 0x8b], [1], [0, 0, 0, 0, 1]])
         self.enterContext(patch.object(self.engine.global_win_blocker, "set_enabled", return_value=True))
         self.headset("blk_5565")
         result = self.engine.apply_profile("fps")
         self.assertTrue(result["ok"], result)
-        logi._hidpp_req.assert_called_once_with(1, 2, [1])
+        self.assertEqual([c.args for c in logi._hidpp_req.call_args_list],
+                         [(1, 0), (1, 2, [1]), (1, 1)])
+        logi._hidpp_req.side_effect = None
         self.assertIn(logi.meta["name"], result["applied"])
         self.assertTrue(result["skipped"])
         logi._hidpp_req.return_value = None
@@ -1184,6 +1544,19 @@ class TestP1(unittest.TestCase):
         self.assertNotIn(logi.meta["name"], result["applied"])
         self.assertTrue(result["errors"])
         self.assertEqual(self.config.get_all()["app"]["active_profile_id"], "default")
+
+    def test_rest_measurement_uses_unchanged_packets_and_asymmetric_limits(self):
+        import subprocess
+        from pathlib import Path
+        js = """
+const fs = require("fs"), assert = require("assert/strict");
+eval(fs.readFileSync("ui/js/categories/gamepad.js", "utf8"));
+const measure = stickRestMeasurement();
+for(let i = 0; i < 39; i++) assert.equal(measure({lx:-32768, ry:0}), null);
+assert.equal(measure({lx:0, rx:32767, ry:32767}), "L 97.5% / 100.0% · R 2.5% / 100.0%");
+assert.equal(stickDistance(0,0), 0);
+"""
+        subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[1], check=True)
 
     def test_keyboard_lock_single_owner_across_scan_and_profiles(self):
         from devices.generic.keyboard import GLOBAL_WIN_BLOCKER
@@ -1223,6 +1596,44 @@ class TestP1(unittest.TestCase):
             xi.XInputSetState.side_effect = [0, 0]
             with patch("devices.protocols.xinput.time.sleep"):
                 self.assertTrue(pad.test_vibration()["ok"])
+
+    def test_eq_memory_is_per_headset_and_only_recall_writes(self):
+        from core.backup import validate
+        dev = self.headset("steelseries_nova")
+        self.headset("steelseries_arctis")
+        for slot, gains in [("D", [0]*10), ("A", [13]*10), ("B", [False]*10), ("A", [1]*9)]:
+            self.assertFailure(self.api.save_eq_slot("steelseries_nova", slot, gains))
+        self.assertFailure(self.api.save_eq_slot("steelseries_arctis", "A", [1]*10))
+        for slot in ("A", "B", "C"):
+            self.assertTrue(self.api.save_eq_slot("steelseries_nova", slot, [1]*10)["ok"])
+        self.api.save_eq_slot("steelseries_nova", "B", [-5]*10)
+        slots = self.api.get_device_state("steelseries_nova")["eq_slots"]
+        self.assertEqual(slots, {"A":[1]*10, "B":[-5]*10, "C":[1]*10})
+        self.assertFalse(self.config.get_headset_settings("steelseries_arctis"))
+        self.assertEqual(ConfigManager(self.config.path).get_headset_settings("steelseries_nova")["eq_slots"], slots)
+        self.assertTrue(all(args.args[0][1] == 0xB0 for args in dev._xfer.call_args_list))
+        data = self.config.get_all()
+        validate(data)
+        data["headset_settings"]["steelseries_nova"]["eq_slots"]["A"] = [14]*10
+        with self.assertRaises(ValueError):
+            validate(data)
+
+    def test_audio_rejects_different_usb_id_and_partial_name(self):
+        from core import audio_manager as audio
+        actor = audio._AudioSTAActor()
+        self.addCleanup(actor.stop)
+        with patch.object(audio, "_AUDIO_STA", actor), patch.object(audio, "AudioUtilities") as util:
+            collection = util.GetDeviceEnumerator.return_value.EnumAudioEndpoints.return_value
+            collection.GetCount.return_value = 1
+            wrapped = util.CreateDevice.return_value
+            wrapped.id, wrapped.FriendlyName = "wrong", "Headset G733"
+            wrapped.properties = {audio._AUDIO_HW_PROP_KEYS[0]: "USB VID_046D&PID_1234"}
+            manager = audio.AudioManager("G733", vendor_id=0x046d, product_id=0x5678)
+            self.assertFailure(manager.set_output_mute(True))
+            wrapped.properties = {}
+            wrapped.FriendlyName = "Headset G7330"
+            self.assertFailure(manager.set_output_mute(True))
+            collection.Item.return_value.Activate.assert_not_called()
 
     def test_audio_matches_unique_endpoint_then_pins_id(self):
         from core import audio_manager as audio
@@ -1303,6 +1714,30 @@ class TestP1(unittest.TestCase):
                 manager.stop()
             self.assertFalse(manager._thread.is_alive())
 
+    def test_passive_battery_retries_skip_keyboard_and_accept_live_report(self):
+        from devices.brands.wraith.w1 import WraithW1
+        from devices.brands.gamepower.keyboard import GamepowerKeyboard
+        from core.monitor import BackgroundMonitor
+        with patch.object(WraithW1, "_start_input_listener"):
+            mouse = WraithW1(b"")
+        mouse._query_cmd = MagicMock(return_value=None)
+        kb = GamepowerKeyboard()
+        kb.get_info = MagicMock(wraps=kb.get_info)
+        manager, config = MagicMock(), MagicMock()
+        config.get_all.return_value = {"app": {}}
+        manager.list_devices.return_value = {"kb": kb, "mouse": mouse}
+        monitor = BackgroundMonitor(manager, config, None)
+        with patch("time.monotonic", return_value=100) as clock:
+            for _ in range(10):
+                monitor._collect_batteries(False)
+            kb.get_info.assert_not_called()
+            mouse._query_cmd.assert_called_once()
+            clock.return_value += 1
+            self.assertFailure(mouse.get_battery())
+            self.assertEqual(mouse._query_cmd.call_count, 2)
+            mouse._parse_input_report([74, 1, 0, 0, 1, 0, 0])
+            self.assertEqual(mouse.get_battery()["percent"], 74)
+
     def test_battery_dpi_expiry_removes_stale_values(self):
         from devices.brands.wraith.w1 import WraithW1
         pair = (0x373B, 0x1085)
@@ -1323,9 +1758,14 @@ class TestP1(unittest.TestCase):
                 self.assertFailure(dev.get_battery())
             w.prime_status.assert_called_once()
             w._query_cmd = MagicMock(return_value=[9, 140, 0, 15, 0])
-            c._compx_xfer = MagicMock(return_value=[8, 8, 0, 0, 0, 0, 15, 0, 0, 0])
+            from devices.protocols.compx import _encode_dpi_block
+            def read_block(cmd, addr, read_len):
+                block = [1,84,2,83,0,85,0,85,0,85] if addr == 0 else _encode_dpi_block(800)[1] * 2
+                return [8,8,0,0,addr,read_len] + block
+            c._compx_xfer = MagicMock(side_effect=read_block)
             for read, query in [(w.read_all_dpi, w._query_cmd), (c.read_dpi_slots, c._compx_xfer)]:
                 self.assertEqual(read()[0]["dpi"], 800)
+                query.side_effect = None
                 query.return_value = None
                 self.assertEqual(read()[0]["dpi"], 800)
                 now.return_value += 15
@@ -1500,6 +1940,162 @@ class TestP1(unittest.TestCase):
         publish.assert_called_once_with({"logitech-g733"})
         self.assertFalse(monitor._was_g733_on)
         self.assertEqual(monitor._poll_battery_once.call_count, 2)
+
+    def test_nova_mic_led_persists_only_on_success_and_reconnects(self):
+        from core.backup import validate
+        key = "steelseries_nova"
+        dev = self.headset(key)
+        self.assertFailure(self.api.family_headset_set(key, "mic_led", 3))
+        self.assertNotIn("mic_led", self.config.get_headset_settings(key))
+        dev._xfer.return_value = [1]
+        self.assertTrue(self.api.family_headset_set(key, "mic_led", 0)["ok"])
+        self.assertEqual(self.config.get_headset_settings(key)["mic_led"], 0)
+        dev._last_mic_led = 2
+        self.api._hydrate_g733_from_config()
+        self.assertEqual(dev._last_mic_led, 0)
+        dev.set_mic_led_brightness = MagicMock(return_value={"ok": True})
+        monitor = BackgroundMonitor(self.manager, self.config, self.engine)
+        self.config.set_app_setting("auto_reapply", True)
+        monitor._restore_headset(key)
+        dev.set_mic_led_brightness.assert_called_once_with(0)
+        data = self.config.get_all()
+        validate(data)
+        for invalid in (4, True, -1, "0"):
+            self.assertFailure(self.api.family_headset_set(key, "mic_led", invalid))
+            data["headset_settings"][key]["mic_led"] = invalid
+            with self.assertRaises(ValueError):
+                validate(data)
+        dev.set_mic_led_brightness.assert_called_once()
+
+    def test_wired_sense_uses_audio_without_wireless_probes(self):
+        from devices.categories.headset import UniversalHeadset
+        row = dict(vendor_id=0x1234, product_id=0x5678, path=b"fake", usage_page=0xff00,
+                   manufacturer_string="Wraith Esports", product_string="Sense Pro")
+        with patch("hid.device") as opened:
+            dev, = UniversalHeadset.detect_all([row])
+            self.assertTrue(dev.get_battery()["wired"])
+            self.assertEqual(dev.get_info().capabilities, ["audio"])
+            opened.assert_not_called()
+
+    def test_bad_headset_reports_never_mean_full_or_status_byte(self):
+        for family, packet, valid, expected in (
+            ("steelseries_nova", [0, 1, 255, 1], [0, 1, 3, 1], 75),
+            ("corsair_void", [100, 0, 255, 0, 0], [100, 0, 170, 0, 0], 42),
+            ("hyperx_alpha", [33, 187, 11, 255, 0], [33, 187, 11, 78, 0], 78),
+            ("hyperx_flight", [33, 255, 5, 0, 255], [33, 255, 5, 0, 47], 47),
+            ("asus_headset", [18, 7, 2, 1, 255], [18, 7, 2, 1, 76], 76),
+            ("blk_5565", [8, 4, 0, 0, 0, 0, 255, 1], [85, 101, 64, 3], 64),
+        ):
+            with self.subTest(family=family):
+                dev = self.headset(family)
+                dev._xfer.return_value = packet
+                self.assertIsNone(dev.get_battery()["percent"])
+                dev._xfer.return_value = valid
+                self.assertEqual(dev.get_battery()["percent"], expected)
+
+    def test_compx_wrong_block_or_ack_without_change_is_not_success(self):
+        pair = (0x373B, 0x1085)
+        mouse = CompxMouse(b"", *pair, COMPX_MICE[pair])
+        with patch.object(mouse, "_compx_xfer", return_value=[8,8,0,0,4,2,1,84]):
+            self.assertIsNone(mouse._read_eeprom_block(10, 2))
+        with patch.object(mouse, "_compx_xfer", side_effect=[
+            [8,8,0,0,10,2,1,84], [8,7,0,0,10,2]
+        ] + [[8,8,0,0,10,2,1,84]] * 3) as xfer:
+            self.assertFalse(mouse.set_lod(2)["ok"])
+            self.assertEqual(xfer.call_count, 5)
+            self.assertEqual(sum(c.args[0] == 7 for c in xfer.call_args_list), 1)
+            self.assertFalse(mouse._hw_synced)
+
+    def test_g733_signed_eq_bands_and_verified_write(self):
+        from devices.brands.logitech.g733 import LogitechG733
+        dev = LogitechG733(b"")
+        dev.get_feature_index = lambda _: 6
+        header = [17,255,6,42]
+        target = [-1] + [0]*8 + [2]
+        encoded = [255] + [0]*8 + [2]
+        info = [17,255,6,10,10,12]
+        dev._hidpp_request = MagicMock(side_effect=[info, header+[0]*16, [17,255,6,58],
+                                                  info, header+encoded+[0]*6])
+        self.assertEqual(dev.set_eq_bands(target), {"ok":True,"gains":target})
+        self.assertEqual(dev._hidpp_request.call_args_list[2].args, (6,3,[2]+encoded))
+        dev._hidpp_request.reset_mock()
+        self.assertFalse(dev.set_eq_bands([13]*10)["ok"])
+        dev._hidpp_request.assert_not_called()
+        dev._hidpp_request.side_effect = [info, header+[0]*16, [17,255,6,58]] + [info, header+[0]*16]*3
+        self.assertEqual(dev.set_eq_bands(target)["error"], "EQ_NOT_CONFIRMED")
+
+    def test_ultimate_2c_receiver_and_wired_sibling_use_same_pid(self):
+        from devices.categories.gamepad import UniversalGamepad
+        row = dict(vendor_id=0x2dc8, product_id=0x310a, path=b"gamepad", usage=5,
+                   product_string="Controller (8BitDo Ultimate 2C Wireless Controller)")
+        for edition in ("Wired", "Wireless"):
+            sibling = dict(row, path=b"keyboard", usage=6, product_string=f"8BitDo Ultimate 2C {edition} Controller")
+            with patch("devices.protocols.xinput.connected_slots", return_value=[0]), \
+                 patch("devices.protocols.xinput.get_battery", return_value={"wired":True,"available":False,"percent":None}):
+                pad, = UniversalGamepad.detect_all([row, sibling])
+                battery = pad.get_battery()
+                self.assertEqual(battery["wired"], edition == "Wired")
+                self.assertEqual(bool(battery.get("wireless_receiver")), edition == "Wireless")
+                self.assertIsNone(battery["percent"])
+
+    def test_w1_delayed_reply_does_not_replay_command_or_invent_slot(self):
+        from devices.brands.wraith.w1 import WraithW1
+        with patch.object(WraithW1, "_start_input_listener"):
+            dev = WraithW1(b"")
+        dev._send_cmd = MagicMock()
+        dev.read_polling_rate = MagicMock(side_effect=[{"ok":False}, 1000, 500])
+        with patch("time.sleep"):
+            self.assertTrue(dev.set_polling_rate(500)["ok"])
+        dev._send_cmd.assert_called_once()
+        dev._query_cmd = MagicMock(return_value=None)
+        with patch("time.monotonic", return_value=100) as clock:
+            self.assertIsNone(dev.read_status_report().get("active_dpi_slot"))
+            report = dev._parse_input_report([9,96,48,4,32,15,88,21]+[0]*25)
+            self.assertEqual((report["active_dpi_slot"],report["active_dpi"]),(3,800))
+            clock.return_value += 15
+            self.assertEqual(dev.get_battery()["last_percent"],96)
+            self.assertIsNone(dev.get_battery()["percent"])
+            clock.return_value += 300
+            self.assertNotIn("last_percent",dev.get_battery())
+
+    def test_w1_sensor_readback_and_range_limits(self):
+        from devices.brands.wraith.w1 import WraithW1
+        with patch.object(WraithW1, "_start_input_listener"):
+            dev = WraithW1(b"")
+        dev._send_cmd = MagicMock()
+        dev._query_cmd = MagicMock(return_value=None)
+        dev._device_hw["max_dpi"] = 26000
+        for slot, dpi in ((0,26050),(1,775),(-1,800),(4,800)):
+            self.assertFailure(dev.set_dpi(slot,dpi))
+        self.assertFailure(dev.set_debounce(31))
+        self.assertFailure(dev.switch_dpi_slot(4))
+        dev._send_cmd.assert_not_called()
+        self.assertFailure(dev.set_dpi(1,26000))
+        dev._query_cmd.return_value = [9,140,1,7,2]
+        self.assertTrue(dev.set_dpi(1,26000)["ok"])
+        dev._send_cmd.assert_called_with([12,1,7,2,0,0,0,0])
+        dev.read_sensor_setting = MagicMock(return_value=0)
+        self.assertFalse(dev.set_motion_sync(True)["ok"])
+        self.assertTrue(dev.set_motion_sync(False)["ok"])
+        dev.read_polling_rate = MagicMock(return_value=500)
+        self.assertFalse(dev.set_polling_rate(1000)["ok"])
+        self.assertTrue(dev.set_polling_rate(500)["ok"])
+        dev.read_profile_setting = MagicMock(return_value=300)
+        self.assertTrue(dev.set_sleep_timer(300)["ok"])
+        self.assertFalse(dev.set_debounce(2)["ok"])
+        dev.prime_status = lambda: dev._parse_input_report([67, 32, 0, 0, 15, 0, 0])
+        self.assertTrue(dev.switch_dpi_slot(2)["ok"])
+        with patch("time.sleep"):
+            self.assertFalse(dev.switch_dpi_slot(1)["ok"])
+
+    def test_w1_invalid_charge_does_not_hide_other_controls(self):
+        from devices.brands.wraith.w1 import WraithW1
+        with patch.object(WraithW1, "_start_input_listener"):
+            dev = WraithW1(b"")
+        report = dev._parse_input_report([255, 1, 0, 0, 15, 0, 0])
+        self.assertIsNone(report["battery_percent"])
+        self.assertFalse(report["charging"])
+        self.assertEqual(report["active_dpi"], 800)
 
     def test_reconnect_only_replays_saved_supported_controls_on_target(self):
         monitor = BackgroundMonitor(self.manager, self.config, self.engine)
@@ -1752,6 +2348,16 @@ for (const [,file] of fs.readFileSync("ui/index.html","utf8").matchAll(/<script 
             self.assertTrue(st["motion_sync"])
             self.assertTrue(st["ripple"])
 
+            for bad in (-1, 6, 8, True):
+                self.assertFalse(mouse.switch_dpi_slot(bad)["ok"])
+                self.assertFalse(mouse.set_dpi_slot(bad, 800)["ok"])
+            for bad in (0, 875, 26050):
+                self.assertFalse(mouse.set_dpi_slot(0, bad)["ok"])
+            self.assertFalse(mouse.set_debounce(21)["ok"])
+            self.assertFalse(mouse.set_lod(0.7)["ok"])
+            self.assertFalse(writes)
+            # The other half of this pair changed since opening the panel.
+            mem[0x001C][:4] = _encode_dpi_block(3600)[1]
             # Switch to 6th stage (index 5 = 13000 DPI) via 10-byte RMW at 0x0000
             self.assertTrue(mouse.switch_dpi_slot(5)["ok"])
             self.assertEqual(writes[-1][0], 0x0000)
@@ -1762,12 +2368,37 @@ for (const [,file] of fs.readFileSync("ui/index.html","utf8").matchAll(/<script 
             self.assertTrue(mouse.set_dpi_slot(5, 16000)["ok"])
             self.assertEqual(writes[-1][0], 0x001C)
             self.assertEqual(len(writes[-1][1]), 8)
-            self.assertEqual(writes[-1][1][:4], _encode_dpi_block(3200)[1])  # sibling slot 4 preserved!
+            self.assertEqual(writes[-1][1][:4], _encode_dpi_block(3600)[1])  # live sibling preserved
+            self.assertTrue(mouse.set_debounce(15)["ok"])
+            self.assertTrue(mouse.set_motion_sync(False)["ok"])
+            self.assertTrue(mouse.set_lod(1)["ok"])
+            self.assertTrue(mouse.set_angle_snap(True)["ok"])
+            self.assertTrue(mouse.set_ripple(False)["ok"])
+            self.assertTrue(mouse.set_polling_rate(1000)["ok"])
+            current = mouse.get_state()
+            self.assertEqual(current["debounce_ms"], 15)
+            self.assertEqual(current["active_dpi_slot"], 5)
+            self.assertEqual(current["dpi"], 16000)
+            self.assertEqual(current["polling_hz"], 1000)
+            self.assertTrue(current["angle_snap"])
+            self.assertFalse(current["motion_sync"] or current["ripple"])
+            mem.pop(0x00A9)
+            mem.pop(0x000A)
+            mouse.read_dpi_slots(force=True)
+            self.assertFalse(set(mouse.get_state()["capabilities"]) & {"motion_sync", "ripple", "angle_snap", "lod", "debounce"})
 
             # Reject unsupported 8K polling on 1K dongle and never write sleep to 0x00B5
             self.assertFalse(mouse.set_polling_rate(8000)["ok"])
             self.assertFalse(mouse.set_sleep_timer(300)["ok"])
             self.assertFalse(any(a == 0x00B5 for a, _ in writes))
+
+    def test_colorway_survives_restart_per_controller(self):
+        first, second = "sony-dualsense-ab0123456789", "sony-dualsense-bb0123456789"
+        self.api.set_device_colorway(first, "black")
+        self.api.set_device_colorway(second, "white")
+        restored = ConfigManager(self.config.path).get_device_colorways()
+        self.assertEqual(restored[first], "black")
+        self.assertEqual(restored[second], "white")
 
     def test_all_colorway_and_model_assets_exist(self):
         assets_dir = Path(__file__).resolve().parents[1] / "ui" / "assets"
@@ -1778,12 +2409,23 @@ for (const [,file] of fs.readFileSync("ui/index.html","utf8").matchAll(/<script 
             "wlmouse-beastx-dark.jpg", "wlmouse-beastx-light.jpg",
             "gpx-superlight-black-dark.jpg", "gpx-superlight-white-dark.jpg",
         ]
+        expected += [
+            "arctis-nova-black-dark.jpg", "arctis-nova-black-light.jpg",
+            "arctis-nova-white-dark.jpg", "arctis-nova-white-light.jpg",
+            "dualsense-black-light.jpg",
+            "wraith-sense-silver-dark.jpg", "wraith-sense-silver-light.jpg",
+            "wraith-sense-smokey-dark.jpg", "wraith-sense-smokey-light.jpg",
+            "dualsense-white-dark.jpg", "dualsense-white-light.jpg", "dualsense-black-dark.jpg",
+            "gpx-superlight-black-light.jpg", "gpx-superlight-white-light.jpg",
+            "mchose-v9-dark.jpg", "mchose-v9-light.jpg", "scyrox-v8-light.jpg",
+        ]
         for fname in expected:
             self.assertTrue((assets_dir / fname).is_file(), f"Missing asset: {fname}")
 
         js = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
 const ctx = vm.createContext({ window: { currentLang: "tr" } });
+ctx.productFiles = Object.fromEntries(fs.readdirSync("ui/assets").map(f => ["assets/" + f,"test"]));
 vm.runInContext(fs.readFileSync("ui/js/colorways.js", "utf8"), ctx);
 assert.equal(ctx.getColorwaysForDevice({ id: "atk-n9-ultra", name: "ATK Neptune N9 Ultra" }).length, 2);
 assert.equal(ctx.getColorwaysForDevice({ id: "vxe-r1-1k", name: "VXE R1" }).length, 2);
@@ -1794,6 +2436,57 @@ assert.equal(ctx.getColorwaysForDevice({ id: "generic-headset", name: "USB Heads
 ctx.window.deviceColorways["vxe-r1-1k"] = "white";
 assert.equal(ctx.getColorwayAssetForDevice({ id: "vxe-r1-1k", name: "VXE R1" }, "dark"), "assets/vxe-r1-white-dark.jpg");
 assert.equal(ctx.getColorwayAssetForDevice({ id: "vxe-r1-1k", name: "VXE R1" }, "light"), "assets/vxe-r1-white-light.jpg");
+const pad = {id:"sony-dualsense-ab0123456789"};
+const second = {id:"sony-dualsense-bb0123456789"};
+const photo = (dev,theme) => ctx.getColorwayAssetForDevice(dev,theme);
+assert.equal(photo(pad,"dark"),"assets/dualsense-white-dark.jpg");
+ctx.window.deviceColorways[pad.id] = "black";
+assert.equal(photo(pad,"light"),"assets/dualsense-black-light.jpg");
+ctx.window.deviceColorways["hs-1"] = "smokey";
+assert.equal(photo({id:"hs-1",brand:"Wraith",name:"Sense Pro"},"light"),"assets/wraith-sense-smokey-light.jpg");
+assert.equal(photo({id:"wraith-sense-pro"},"dark"),"assets/wraith-sense-silver-dark.jpg");
+assert.equal(photo({id:"hs-2",name:"Wraith Sense"},"dark"),"assets/wraith-sense-silver-dark.jpg");
+delete ctx.productFiles["assets/dualsense-black-light.jpg"];
+ctx.productFiles = {...ctx.productFiles};
+assert.equal(photo(pad,"light"),"assets/dualsense-white-light.jpg");
+assert.equal(ctx.getColorwaysForDevice(pad).length,1);
+assert.equal(photo(second,"light"),"assets/dualsense-white-light.jpg");
+ctx.productFiles = {...ctx.productFiles, "assets/dualsense-black-light.jpg":"next"};
+assert.equal(photo(pad,"light"),"assets/dualsense-black-light.jpg");
+assert.equal(photo({id:"sony-dualsense-edge-ab0123456789"},"dark"),null);
+assert.equal(photo({id:"ss-arctis-7p"},"dark"),null);
+assert.equal(photo({id:"ss-nova-5"},"dark"),null);
+assert.equal(ctx.productFamily({id:"mchose-v9-turbo"}),"mchose-v9-turbo");
+assert.equal(ctx.productFamily({id:"mchose-v9-pro2"}),"mchose-v9-pro2");
+assert.equal(ctx.productFamily({id:"mchose-v9-pro"}),"mchose-v9");
+assert.equal(photo({id:"ss-nova-7p"},"light"),"assets/arctis-nova-black-light.jpg");
+assert.equal(photo({id:"logitech-gpx-superlight"},"light"),"assets/gpx-superlight-black-light.jpg");
+const variants = {
+  "logitech-g435":["black-neon-yellow","off-white-lilac","blue-raspberry"],
+  "hx-cloud2-w":["black-red","gun-metal"],"hx-cloud3-w":["black-red","black"],
+  "wraith-sense":["silver","smokey","ice"],"wraith-eva":["mocha"],
+  "wraith-w1-se":["white"],"vxe-siren-v1":["black","white"],
+  "rz-blackshark-v2p":["black","white"]
+};
+ctx.productFiles = {};
+for (const [stem, colors] of Object.entries(variants)) {
+  for (const color of colors) for (const theme of ["light","dark"])
+    ctx.productFiles["assets/"+stem+"-"+color+"-"+theme+".jpg"]="preview";
+  assert.equal(ctx.getColorwaysForDevice({id:stem}).length,colors.length);
+}
+assert.equal(ctx.getColorwaysForDevice({id:"hs-0001",name:"Wraith Sense"}).length,3);
+assert.equal(photo({id:"hs-0002",name:"Wraith Sense Pro"},"dark"),"assets/wraith-sense-silver-dark.jpg");
+assert.equal(photo({id:"wraith-w1"},"light"),null);
+assert.equal(ctx.getColorwaysForDevice({id:"hx-cloud2-hp"}).length,2);
+assert.equal(ctx.getColorwaysForDevice({id:"rz-blackshark-v2p-23"}).length,2);
+assert.equal(photo({id:"hs-0003",name:"Wraith EVA"},"light"),"assets/wraith-eva-mocha-light.jpg");
+assert(ctx.renderColorwayPickerHtml({id:"logitech-g435"},"fh").includes("Neon sarı"));
+ctx.window.currentLang="en";
+assert(ctx.renderColorwayPickerHtml({id:"logitech-g435"},"fh").includes("Neon Yellow"));
+ctx.productFiles = {"assets/new-pad-blue-light.jpg":1};
+assert.equal(photo({id:"new-pad"},"dark"),"assets/new-pad-blue-light.jpg");
+assert.equal(ctx.renderColorwayPickerHtml({id:"new-pad"},"gp"),"");
+assert.equal(photo(pad,"light"),null);
 """
         result = subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[1],
                                 capture_output=True, timeout=15)
@@ -1884,6 +2577,20 @@ class TestWebViewMemory(unittest.TestCase):
 
 
 class TestHybridArchitecture(unittest.TestCase):
+    def test_feedback_excludes_names_paths_and_device_identifiers(self):
+        import subprocess
+        from pathlib import Path
+        js = """
+const fs = require("fs"), assert = require("assert/strict");
+eval(fs.readFileSync("ui/js/pages/discovery.js", "utf8"));
+const d = {vid:12, pid:34, id:"secret", name:"secret", interfaces:["secret"],
+           product:"secret", support:{level:"basic", serial:"secret"}};
+const report = JSON.stringify(deviceFeedback("demo", d, "battery"));
+assert.deepEqual(JSON.parse(report), {app_version:"demo", issue:"battery",
+  device:{vid:12, pid:34, support:{level:"basic"}}});
+"""
+        subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[1], check=True)
+
     def test_diagnostics_includes_devices_beyond_the_flyout_limit(self):
         from core.device_views import DeviceViews
         from devices.brands.gamepower.keyboard import GamepowerKeyboard

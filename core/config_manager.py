@@ -168,6 +168,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "start_with_windows": False,
         "auto_reapply": True,
         "auto_game_profiles": True,
+        "prefer_foreground": False,
         "hotkeys_enabled": True,
         "osd_notifications": False,
         "tray_battery_icons": True,
@@ -573,6 +574,10 @@ class ConfigManager:
                     break
             if not replaced:
                 items.append(copy.deepcopy(macro))
+            if macro.get("enabled"):
+                for other in items:
+                    if other.get("id") != macro["id"] and other.get("trigger") == macro["trigger"]:
+                        other["enabled"] = False
         self.save()
         return macro
 

@@ -64,11 +64,19 @@ jobs:
             dist/Perixis-Windows.zip
           body: |
             ### Yenilikler / What's new in ${{ github.ref_name }}
-            - Dokuz markadan 35 yeni USB kimliği eklendi. Keychron, ROCCAT, Glorious, Jabra ve Plantronics modelleri Windows klavye, işaretçi veya eşleşen ses kontrollerini kullanır.
-            - Turtle Beach, Nacon, PowerA ve PDP modelleri tanınır. Etkin XInput bağlantısında tuşlar, tetikler ve analog çubuklar canlı test edilebilir. Test panelden çıkıldığında veya 60 saniye sonra durur.
-            - Eksik USB arayüz bilgisi artık diğer kulaklıkların algılanmasını engellemez. Yeni model eşlemeleri kaynak kayıtları ve simülasyonlarla sınandı.
+            - Logitech G733 ekolayzırında bantları ve hazır ayarları uygulayabilir, kulaklık başına üç EQ ayarı kaydedebilirsin.
+            - Wraith W1 Freestyle’da aktif DPI kademesi canlı güncellenir. Perixis, sensör ve bildirim hızı değişikliklerini doğrularken alıcının gecikebilen yanıtını bekler.
+            - Cihaz desteği kataloğunda model, USB kimliği ve özelliğe göre ara. Yeni ürün görselleri ve gövde rengi seçenekleri eklendi.
+            - Klavyede aynı anda basılan tuşları, XInput kumandalarda analog çubukların merkezden uzaklığını ölç. 8BitDo Ultimate 2C kablosuz alıcı tanıması düzeltildi.
+            - Makro adımlarını düzenle, profillerin değiştireceği ayarları önceden gör ve istersen öndeki uygulamaya öncelik ver.
+            - Tanılama raporunu tek cihazla sınırlandırabilirsin. Gereksiz pil sorguları azaltıldı ve hızlı pencerenin kapanışı iyileştirildi.
 
-            Added 35 USB IDs across nine brands. New keyboards, mice and headsets use Windows controls. Test buttons, triggers and sticks on an active XInput connection. The test stops on leaving the panel or after 60 seconds. An incomplete USB descriptor no longer interrupts headset detection. New model mappings were checked against reference data and simulated devices.
+            - Apply Logitech G733 EQ bands and presets, and save three EQ settings per supported headset.
+            - Wraith W1 Freestyle now tracks the active DPI stage live and waits for delayed receiver responses when confirming sensor and polling changes.
+            - Search the support catalog by model, USB ID or feature. More product images and body colors are available.
+            - Test simultaneous key presses and measure XInput stick offset. Improved 8BitDo Ultimate 2C wireless receiver detection.
+            - Edit macro steps, preview profile changes and optionally prioritize the foreground app.
+            - Limit diagnostics to one device. Reduced redundant battery queries and improved tray window shutdown.
 
             ### Kurulum / Installation
             - **Önerilen (Kurulum Sihirbazı):** **Perixis-Setup.exe** dosyasını indirip çalıştır (Masaüstü & Başlat Menüsü kısayolu otomatik oluşur; sonraki güncellemeler uygulama içinden tek tıkla yapılır).

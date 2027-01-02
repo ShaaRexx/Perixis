@@ -38,6 +38,37 @@ function Uninstall-TestBuild($Location) {
     }
 }
 
+# Only the isolated GitHub VM runs installed binaries. The frontend consumes
+# just_updated.json after the JS bridge has loaded settings and device panels.
+function Test-InstalledWindow($Location, $PreviousVersion) {
+    $appdata = Join-Path $lab 'smoke-data'
+    $folder = Join-Path $appdata 'Perixis'
+    $marker = Join-Path $folder 'just_updated.json'
+    $config = Join-Path $folder 'config.json'
+    @{from=$PreviousVersion;to=$Version} | ConvertTo-Json | Set-Content $marker -Encoding utf8NoBOM
+    $process = Start-Process -FilePath "$Location\Perixis.exe" -WindowStyle Hidden -PassThru -Environment @{APPDATA=$appdata}
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(60)
+        while (Test-Path -LiteralPath $marker) {
+            if ($process.HasExited -or [DateTime]::UtcNow -gt $deadline) {
+                if (Test-Path "$folder\crash.log") { Get-Content "$folder\crash.log" }
+                throw 'Installed WebView did not finish initialization'
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        Start-Sleep -Seconds 2
+        $saved = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+        if ($process.HasExited -or $saved.app.last_seen_version -ne $Version -or
+            $saved.app.theme -ne 'light' -or $saved.g733.sidetone -ne 17 -or
+            $saved.hidden_devices[0] -ne 'FFFF:1234' -or $saved.profiles[0].id -ne 'smoke') {
+            throw 'Upgrade settings or application startup check failed'
+        }
+        Write-Host "Installed EXE loaded WebView and preserved settings after $PreviousVersion -> $Version"
+    } finally {
+        if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+    }
+}
+
 Install-TestBuild $setup "$lab\clean" $Version
 Uninstall-TestBuild "$lab\clean"
 $release = Invoke-RestMethod 'https://api.github.com/repos/ShaaRexx/Perixis/releases/latest'
@@ -51,6 +82,14 @@ Invoke-WebRequest -Uri "https://github.com/ShaaRexx/Perixis/releases/download/$t
 $hash = (Get-FileHash -LiteralPath $previous).Hash
 if ($asset.digest -ne "sha256:$hash" -or !$release.body.Contains($hash)) { throw 'Previous installer hash mismatch' }
 Install-TestBuild $previous "$lab\upgrade" $tag.Substring(1)
+$folder = New-Item -ItemType Directory -Path "$lab\smoke-data\Perixis" -Force
+@{
+    app=@{theme='light';last_seen_version=$tag.Substring(1);auto_game_profiles=$false;auto_reapply=$false;hotkeys_enabled=$false}
+    g733=@{sidetone=17}
+    hidden_devices=@('FFFF:1234')
+    profiles=@(@{id='smoke';name='Smoke';exe_triggers=@()})
+} | ConvertTo-Json -Depth 5 | Set-Content "$folder\config.json" -Encoding utf8NoBOM
 Install-TestBuild $setup "$lab\upgrade" $Version
+Test-InstalledWindow "$lab\upgrade" $tag.Substring(1)
 Uninstall-TestBuild "$lab\upgrade"
 Write-Host "Clean install, $tag -> $Version and uninstall passed"

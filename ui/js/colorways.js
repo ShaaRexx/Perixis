@@ -3,38 +3,92 @@ window.deviceColorways = {};
 
 const _CW_DEFAULT = { id: "black", label: "Siyah", labelEn: "Black", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", filter: "none" };
 
-// Option A: Only models with dedicated per-colorway studio 3D renders show a Colorway picker.
-// Logitech G733 renders its own 4-photo colorway bar (white/black/blue/lilac) directly in app.js.
-// Wraith W1 Freestyle only exists in black (single photo, no picker).
-const MODEL_COLORWAY_GROUPS = [
-  {
-    match: (id, nameLow) => id.includes("atk-n9") || nameLow.includes("neptune") || nameLow.includes("atk n9") || nameLow.includes("n9 "),
-    colorways: [
-      { id: "black", label: "Siyah", labelEn: "Black", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", dark: "assets/atk-n9-dark.jpg", light: "assets/atk-n9-black-light.jpg", filter: "none" },
-      { id: "white", label: "Beyaz", labelEn: "White", swatch: "#f4f4f5", glow: "rgba(226, 232, 240, 0.28)", dark: "assets/atk-n9-white-dark.jpg", light: "assets/atk-n9-white-light.jpg", filter: "none" },
-    ],
-  },
-  {
-    match: (id, nameLow) => id.startsWith("vxe-r1") || id.startsWith("vxe-mad-r") || nameLow.includes("vxe r1") || nameLow.includes("mad r"),
-    colorways: [
-      { id: "black", label: "Siyah", labelEn: "Black", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", dark: "assets/vxe-r1-black-dark.jpg", light: "assets/vxe-r1-black-light.jpg", filter: "none" },
-      { id: "white", label: "Beyaz", labelEn: "White", swatch: "#f4f4f5", glow: "rgba(226, 232, 240, 0.28)", dark: "assets/vxe-r1-white-dark.jpg", light: "assets/vxe-r1-white-light.jpg", filter: "none" },
-    ],
-  },
-  {
-    match: (id, nameLow) => id.startsWith("logi-gpx-superlight") || nameLow.includes("superlight"),
-    colorways: [
-      { id: "black", label: "Siyah", labelEn: "Black", swatch: "#18181b", glow: "rgba(56, 189, 248, 0.22)", dark: "assets/gpx-superlight-black-dark.jpg", light: "assets/gpx-superlight-black-dark.jpg", filter: "none" },
-      { id: "white", label: "Beyaz", labelEn: "White", swatch: "#f4f4f5", glow: "rgba(226, 232, 240, 0.28)", dark: "assets/gpx-superlight-white-dark.jpg", light: "assets/gpx-superlight-white-dark.jpg", filter: "none" },
-    ],
-  },
+// Model aliases only affect artwork. Settings remain keyed by the full device ID.
+function twoTone(id, label, labelEn, base, accent) {
+  return {id, label, labelEn, swatch: `linear-gradient(135deg, ${base} 55%, ${accent} 55%)`};
+}
+
+const BODY_COLORS = [
+  _CW_DEFAULT,
+  { id: "white", label: "Beyaz", labelEn: "White", swatch: "#f4f4f5", glow: "rgba(226, 232, 240, 0.28)" },
+  { id: "blue", label: "Mavi", labelEn: "Blue", swatch: "#3483cb" },
+  { id: "red", label: "Kırmızı", labelEn: "Red", swatch: "#dc2626" },
+  { id: "pink", label: "Pembe", labelEn: "Pink", swatch: "#f9a8d4" },
+  { id: "yellow", label: "Sarı", labelEn: "Yellow", swatch: "#facc15" },
+  { id: "lilac", label: "Lila", labelEn: "Lilac", swatch: "#c084fc" },
+  { id: "mocha", label: "Moka", labelEn: "Mocha", swatch: "#977567" },
+  { id: "silver", label: "Gümüş", labelEn: "Silver", swatch: "#c4c9ce" },
+  { id: "smokey", label: "Füme", labelEn: "Smokey", swatch: "#535761" },
+  { id: "ice", label: "Buz", labelEn: "Ice", swatch: "#c9edff" },
+  { id: "gun-metal", label: "Metalik gri", labelEn: "Gun Metal", swatch: "#565f68" },
+  twoTone("black-red", "Siyah / Kırmızı", "Black / Red", "#18181b", "#dc2626"),
+  twoTone("black-neon-yellow", "Siyah / Neon sarı", "Black / Neon Yellow", "#18181b", "#dcff20"),
+  twoTone("off-white-lilac", "Kırık beyaz / Lila", "Off-White / Lilac", "#faf6ea", "#b7a4ee"),
+  twoTone("blue-raspberry", "Mavi / Ahududu", "Blue / Raspberry", "#3277cf", "#db2861"),
 ];
 
+function productFamily(dev) {
+  const id = String(dev?.id || "").toLowerCase();
+  const name = String(dev?.name || "").toLowerCase();
+  if (/^sony-dualsense(?:-[a-f0-9]{12})?$/.test(id)) return "dualsense";
+  if (id === "ss-nova-7" || id === "ss-nova-7p") return "arctis-nova";
+  if (id === "hx-cloud2-hp") return "hx-cloud2-w";
+  if (id === "rz-blackshark-v2p-23") return "rz-blackshark-v2p";
+  if (/^wraith-w1-se(?:-|$)/.test(id) || /\bwraith w1 se\b/.test(name)) return "wraith-w1-se";
+  // Sense and Sense Pro share the IEM shell. Exact Pro assets still take priority.
+  if (id === "wraith-sense-pro" || /\bwraith(?: esports)? sense\b/.test(name) ||
+      (/^wraith(?: esports)?$/i.test(dev?.brand || "") && /^sense\b/.test(name))) return "wraith-sense";
+  if (id === "mchose-v9-pro") return "mchose-v9";
+  if (id.startsWith("logi-gpx-superlight") || id === "logitech-gpx-superlight" || name.includes("superlight")) return "gpx-superlight";
+  if (id.startsWith("atk-n9") || name.includes("neptune") || /\batk n9\b/.test(name)) return "atk-n9";
+  if (id.startsWith("vxe-r1") || id.startsWith("vxe-mad-r") || name.includes("vxe r1") || name.includes("mad r")) return "vxe-r1";
+  if (id.startsWith("scyrox-v8") || name.includes("scyrox v8")) return "scyrox-v8";
+  if (/\bwraith eva\b/.test(name)) return "wraith-eva";
+  return id;
+}
+
+// Discover only shipped JPGs. A missing theme must never change the body color.
+function productPhotos(stem) {
+  const base = "assets/" + stem;
+  const dark = base + "-dark.jpg", light = base + "-light.jpg";
+  return {dark: productFiles[dark] ? dark : null, light: productFiles[light] ? light : null};
+}
+
+// The bridge replaces the manifest on settings load. Cache only for its lifetime.
+let indexedFiles;
+const bodyVariants = new Map();
+
 function getColorwaysForDevice(dev) {
-  const id = (dev && dev.id ? String(dev.id) : "").toLowerCase();
-  const nameLow = (dev && dev.name ? String(dev.name) : "").toLowerCase();
-  const grp = MODEL_COLORWAY_GROUPS.find((g) => g.match(id, nameLow));
-  return grp ? grp.colorways : [];
+  const id = String(dev?.id || "").toLowerCase();
+  if (!id || id === "logitech-g733" || typeof productFiles === "undefined") return [];
+  const family = productFamily(dev);
+  if (indexedFiles !== productFiles) {
+    bodyVariants.clear();
+    indexedFiles = productFiles;
+  }
+  for (const stem of new Set([id, family])) {
+    if (!bodyVariants.has(stem)) bodyVariants.set(stem, discoverVariants(stem));
+    const variants = bodyVariants.get(stem);
+    if (variants.length) return variants;
+    const exact = productPhotos(stem);
+    if (exact.dark || exact.light) break;
+  }
+  return [];
+}
+
+function discoverVariants(stem) {
+  const list = [];
+  for (const color of BODY_COLORS) {
+    const photos = productPhotos(stem + "-" + color.id);
+    if (stem === "atk-n9" && color.id === "black") photos.dark ??= productPhotos(stem).dark;
+    if (!photos.dark && !photos.light) continue;
+    const variant = {...color, ...photos};
+    if (stem === "dualsense" && color.id === "white") list.unshift(variant);
+    else list.push(variant);
+  }
+  // Keep unfinished colors out of the picker while a full theme pair exists.
+  const complete = list.filter(c => c.dark && c.light);
+  return complete.length ? complete : list;
 }
 
 function getActiveColorwayObj(dev) {
@@ -53,7 +107,7 @@ function getColorwayAssetForDevice(dev, theme) {
   if (!list.length) return null;
   const active = getActiveColorwayObj(dev);
   const t = theme === "light" ? "light" : "dark";
-  return active[t] || active.dark || null;
+  return active[t] || active.dark || active.light || null;
 }
 
 function renderColorwayPickerHtml(dev, prefix) {
@@ -68,6 +122,7 @@ function renderColorwayPickerHtml(dev, prefix) {
         <button
           class="colorway-dot ${prefix}-cw-btn ${c.id === active.id ? "active" : ""}"
           data-cw="${c.id}"
+          aria-pressed="${c.id === active.id}" aria-label="${getColorwayLabel(c)}"
           title="${getColorwayLabel(c)}"
           style="background: ${c.swatch};"
         ></button>
@@ -132,16 +187,30 @@ function renderCategoryHardwareSvg(category, fillHex) {
 
 function wireColorwayPicker(panel, dev, prefix, onColorChange) {
   const list = getColorwaysForDevice(dev);
-  panel.querySelectorAll(`.${prefix}-cw-btn`).forEach((btn) => {
+  const buttons = [...panel.querySelectorAll(`.${prefix}-cw-btn`)];
+  for (const btn of buttons) {
     btn.onclick = async () => {
-      const cwId = btn.dataset.cw;
-      const cwObj = list.find((c) => c.id === cwId) || list[0];
-      window.deviceColorways[dev.id] = cwId;
-      panel.querySelectorAll(`.${prefix}-cw-btn`).forEach((b) => b.classList.toggle("active", b.dataset.cw === cwId));
-      await window.pywebview.api.set_device_colorway(dev.id, cwId);
-      if (typeof refreshVisibleProductImages === "function") refreshVisibleProductImages();
-      if (typeof onColorChange === "function") onColorChange(cwObj);
-      showToast(`${dev.name}: ${getColorwayLabel(cwObj)}`);
+      const selected = list.find(c => c.id === btn.dataset.cw);
+      if (!selected || btn.disabled || btn.classList.contains("active")) return;
+      buttons.forEach(b => b.disabled = true);
+      try {
+        const result = await window.pywebview.api.set_device_colorway(dev.id, selected.id);
+        if (!result?.ok) throw new Error();
+      } catch {
+        showToast(t("colorway_save_error"));
+        return;
+      } finally {
+        buttons.forEach(b => b.disabled = false);
+      }
+      window.deviceColorways[dev.id] = selected.id;
+      buttons.forEach(b => {
+        const active = b.dataset.cw === selected.id;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
+      refreshVisibleProductImages(dev.id);
+      onColorChange?.(selected);
+      showToast(`${dev.name}: ${getColorwayLabel(selected)}`);
     };
-  });
+  }
 }

@@ -12,7 +12,7 @@ Tired of running separate bloated vendor drivers for every single peripheral on 
 
 <br/>
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows_(Setup)-v3.0.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows_(Setup)-v3.1.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
 
 <sub>Run <strong>Perixis-Setup.exe</strong> to install cleanly (no admin required, automatic updates built-in). · <a href="https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip">Download Portable ZIP</a></sub>
 
@@ -64,6 +64,15 @@ Tired of running separate bloated vendor drivers for every single peripheral on 
 - **One-Click Cumulative Auto-Updater:** Updates straight to the latest GitHub release while keeping your settings intact.
 
 ---
+
+## What’s new in 3.1.0
+
+- Apply Logitech G733 EQ bands and presets, and save three EQ settings per supported headset.
+- Wraith W1 Freestyle now tracks the active DPI stage live and waits for delayed receiver responses when confirming sensor and polling changes.
+- Search the support catalog by model, USB ID or feature. More product images and body colors are available.
+- Test simultaneous key presses and measure XInput stick offset. Improved 8BitDo Ultimate 2C wireless receiver detection.
+- Edit macro steps, preview profile changes and optionally prioritize the foreground app.
+- Limit diagnostics to one device. Reduced redundant battery queries and improved tray window shutdown.
 
 ## Device additions in 3.0.0
 

@@ -36,6 +36,18 @@ def check_light(data):
     require(type(data.get("speed", 2000)) is int and 0 <= data.get("speed", 2000) <= 60000)
 
 
+def check_macro(macro):
+    require(macro["trigger"] in ("mouse_x1", "mouse_x2", "mouse_middle"))
+    require(type(macro["enabled"]) is bool and type(macro["block_original"]) is bool)
+    require(type(macro["repeat"]) is int and 1 <= macro["repeat"] <= 20)
+    require(isinstance(macro["steps"], list) and 1 <= len(macro["steps"]) <= 50)
+    for step in macro["steps"]:
+        kind, value = step["type"], step["value"]
+        require((kind == "delay" and type(value) is int and 0 <= value <= 5000)
+                or (kind == "key" and text(value, 80))
+                or (kind == "click" and value in ("left", "right", "middle")))
+
+
 def validate(data):
     require(isinstance(data, dict) and DEFAULT_CONFIG.keys() <= data.keys()
             and data.keys() <= DEFAULT_CONFIG.keys() | {"hidden_details"})
@@ -64,15 +76,7 @@ def validate(data):
     for profile in data["profiles"]:
         ConfigManager.validate_profile(profile)
     for macro in data["macros"]:
-        require(macro["trigger"] in ("mouse_x1", "mouse_x2", "mouse_middle"))
-        require(type(macro["enabled"]) is bool and type(macro["block_original"]) is bool)
-        require(type(macro["repeat"]) is int and 1 <= macro["repeat"] <= 20)
-        require(isinstance(macro["steps"], list) and 1 <= len(macro["steps"]) <= 50)
-        for step in macro["steps"]:
-            kind, value = step["type"], step["value"]
-            require((kind == "delay" and type(value) is int and 0 <= value <= 5000)
-                    or (kind == "key" and text(value, 80))
-                    or (kind == "click" and value in ("left", "right", "middle")))
+        check_macro(macro)
     for dev in data["custom_devices"]:
         require(dev["category"] in ("keyboard", "headset", "mouse", "gamepad", "other"))
         require(all(re.fullmatch(r"(?i)(0x)?[0-9a-f]{1,4}", dev[k]) for k in ("vid", "pid")))
@@ -91,11 +95,16 @@ def validate(data):
         require(text(value))
     for settings in data["headset_settings"].values():
         require(isinstance(settings, dict))
+        slots = settings.get("eq_slots", {})
+        require(isinstance(slots, dict) and slots.keys() <= {"A", "B", "C"})
+        for gains in slots.values():
+            check_eq(gains)
         if "eq" in settings:
             check_eq(settings["eq"])
         if "lighting" in settings:
             check_light(settings["lighting"])
         require(percent(settings.get("sidetone", 0)) and type(settings.get("surround_71", False)) is bool)
+        require(type(settings.get("mic_led", 0)) is int and 0 <= settings.get("mic_led", 0) <= 3)
         require(type(settings.get("inactive_min", 0)) is int and 0 <= settings.get("inactive_min", 0) <= 255)
 
 

@@ -8,7 +8,7 @@ function renderDpiStages(slots, activeSlot, maxDpi) {
           ${slot === activeSlot ? "Aktif" : "Aktif Yap"}
         </button>
       </div>
-      <input class="fm-slot-sl" data-slot="${escapeHtml(slot)}" type="range" min="100" max="${escapeHtml(maxDpi)}" step="50" value="${Math.min(maxDpi, dpi)}" />
+      <input class="fm-slot-sl" data-slot="${escapeHtml(slot)}" type="range" min="50" aria-label="${t("prof_stage")} ${escapeHtml(slot+1)} DPI" max="${escapeHtml(maxDpi)}" step="50" value="${Math.min(maxDpi, dpi)}" />
     </div>
   `).join("");
 }
@@ -28,22 +28,26 @@ function wireDpiStages(panel, activeSlot, {save, activate}) {
       if (await save(slot, dpi)) showToast(`Kademe ${slot + 1}: ${dpi} DPI`);
     };
   });
+  function selectStage(slot) {
+    activeSlot = slot;
+    const slider = panel.querySelector(`.fm-slot-sl[data-slot="${slot}"]`);
+    if (slider) setText(current, slider.value);
+    setText(panel.querySelector("[data-active-stage]"), t("prof_stage") + " " + (slot + 1));
+    buttons.forEach(other => {
+      const active = Number(other.dataset.slot) === slot;
+      other.classList.toggle("active", active);
+      setText(other, t(active ? "badge_active" : "dpi_activate"));
+      const box = other.closest(".sub-box");
+      if (box) box.style.borderColor = active ? "var(--accent)" : "var(--border)";
+    });
+  }
   buttons.forEach(btn => {
     btn.onclick = async () => {
       const slot = Number(btn.dataset.slot);
       if (!await activate(slot)) return;
-      activeSlot = slot;
-      const slider = panel.querySelector(`.fm-slot-sl[data-slot="${slot}"]`);
-      if (slider) setText(current, slider.value);
-      setText(panel.querySelector("[data-active-stage]"), t("prof_stage") + " " + (slot + 1));
-      buttons.forEach(other => {
-        const active = other === btn;
-        other.classList.toggle("active", active);
-        setText(other, t(active ? "badge_active" : "dpi_activate"));
-        const box = other.closest(".sub-box");
-        if (box) box.style.borderColor = active ? "var(--accent)" : "var(--border)";
-      });
+      selectStage(slot);
       showToast(`Aktif kademe: ${slot + 1}`);
     };
   });
+  return selectStage;
 }

@@ -63,8 +63,8 @@ from core.device_views import DeviceViews
 from core.flyout import TrayFlyout
 from core.webview_memory import follow_visibility
 from core.hotkeys import GlobalHotkeyManager, parse_combo
-from core.macro_engine import MouseMacroEngine
-from core.monitor import BackgroundMonitor
+from core.macro_engine import MouseMacroEngine, combo_keys
+from core.monitor import BackgroundMonitor, profile_triggers
 from core.profiles import ProfileEngine
 from core.scanner import DeviceManager
 from core.updater import (
@@ -157,6 +157,8 @@ class GearHubAPI(DeviceViews, DeviceControls):
                         hdev._surround_71 = bool(hs["surround_71"])
                     if "sidetone" in hs:
                         hdev._last_sidetone = int(hs["sidetone"])
+                    if type(hs.get("mic_led")) is int and 0 <= hs["mic_led"] <= 3:
+                        hdev._last_mic_led = hs["mic_led"]
                     if "inactive_min" in hs:
                         hdev._last_inactive_min = int(hs["inactive_min"])
 
@@ -397,8 +399,13 @@ class GearHubAPI(DeviceViews, DeviceControls):
             "profiles": cfg.get("profiles", []),
             "active_profile_id": self.profiles.temporary_id or cfg["app"].get("active_profile_id", "default"),
             "auto_game_profiles": bool(cfg["app"].get("auto_game_profiles", True)),
+            "prefer_foreground": cfg["app"].get("prefer_foreground") is True,
             "game_status": self.monitor.get_game_status(),
+            "trigger_conflicts": profile_triggers(cfg.get("profiles", []))[1],
         }
+
+    def preview_profile(self, profile_id: str) -> dict[str, Any]:
+        return self.profiles.preview(profile_id)
 
     def apply_profile(self, profile_id: str) -> dict[str, Any]:
         return self.profiles.apply_profile(profile_id)
@@ -530,25 +537,27 @@ class GearHubAPI(DeviceViews, DeviceControls):
         return self.config.get_macros()
 
     def save_macro(self, macro: dict[str, Any]) -> dict[str, Any]:
-        import time as _t
-        name = str(macro.get("name") or "").strip()
-        if not name:
-            return {"ok": False, "error": "Makro adı boş olamaz"}
-        steps = macro.get("steps") or []
-        if not isinstance(steps, list) or not steps:
-            return {"ok": False, "error": "En az 1 makro adımı ekleyin"}
+        from uuid import uuid4
+        if not isinstance(macro, dict):
+            return {"ok": False, "error": "INVALID_MACRO"}
         entry = {
-            "id": str(macro.get("id") or f"macro-{int(_t.time() * 1000) % 1000000}"),
-            "name": name[:48],
-            "trigger": macro.get("trigger") if macro.get("trigger") in ("mouse_x1", "mouse_x2", "mouse_middle") else "mouse_x2",
-            "enabled": bool(macro.get("enabled", True)),
-            "repeat": max(1, min(20, int(macro.get("repeat", 1)))),
-            "block_original": bool(macro.get("block_original", True)),
-            "steps": steps[:50],
+            "id": macro.get("id") or f"macro-{uuid4().hex}",
+            "name": macro.get("name"),
+            "trigger": macro.get("trigger"),
+            "enabled": macro.get("enabled", True),
+            "repeat": macro.get("repeat", 1),
+            "block_original": macro.get("block_original", True),
+            "steps": macro.get("steps"),
         }
+        try:
+            backup.require(backup.text(entry["id"]) and backup.text(entry["name"], 48) and entry["name"].strip())
+            backup.check_macro(entry)
+            if any(step["type"] == "key" and not combo_keys(step["value"]) for step in entry["steps"]):
+                return {"ok": False, "error": "INVALID_SHORTCUT"}
+        except (TypeError, ValueError, KeyError):
+            return {"ok": False, "error": "INVALID_MACRO"}
+        entry["name"] = entry["name"].strip()
         self.config.upsert_macro(entry)
-        if entry["enabled"]:
-            self.config.set_macro_enabled(entry["id"], True)
         if self.macro_engine is not None:
             self.macro_engine.reload()
         return {"ok": True, "macro": entry, "macros": self.config.get_macros()}
@@ -603,9 +612,16 @@ def main() -> None:
     start_minimized = "--minimized" in sys.argv
     config = ConfigManager()
     manager = DeviceManager(config=config)
+    quitting = {"value": False}
+    window = None
+
+    def publish_w1_status(status):
+        if window and not quitting["value"] and window.events.loaded.is_set():
+            window.run_js(f"window.onW1Status?.({json.dumps(status)})")
+
+    manager.on_w1_status = publish_w1_status
     manager.scan()
 
-    quitting = {"value": False}
     tray_icon_holder: dict[str, pystray.Icon | None] = {"icon": None}
 
     def update_tray_tooltip(title: str) -> None:
@@ -647,7 +663,7 @@ def main() -> None:
         # Publish only after releasing device_lock. The view diffs against its
         # current values, including any newer reads from device/editor actions.
         snapshot = {
-            b["id"]: {key: b.get(key) for key in ("available", "percent", "charging", "voltage_mv", "remaining_min")}
+            b["id"]: {key: b.get(key) for key in ("available", "percent", "charging", "voltage_mv", "remaining_min", "level", "wired", "wireless_receiver", "last_percent")}
             for b in batteries
         }
         script = f"window.onBatterySnapshot?.({json.dumps(snapshot)})"
@@ -694,7 +710,14 @@ def main() -> None:
         if window.events.loaded.is_set():
             payload = json.dumps({"changed": sorted(changed), "devices": api.current_devices()})
             window.run_js(f"window.onConnectionsChanged?.({payload})")
-        flyout.publish("window.refreshFlyout?.()")
+        flyout.publish("void window.refreshFlyout?.()")
+
+    def on_game_change(status):
+        if not quitting["value"] and window.events.loaded.is_set():
+            active = profiles.temporary_id or config.get_all()["app"].get("active_profile_id", "default")
+            data = json.dumps({**status, "active_id": active})
+            window.run_js(f"window.onGameChange?.({data})")
+            flyout.publish("void window.refreshFlyout?.()")
 
     monitor = BackgroundMonitor(
         manager=manager,
@@ -704,6 +727,7 @@ def main() -> None:
         on_notify=send_tray_notification,
         on_batteries_update=on_batteries_update,
         on_connections=on_connections,
+        on_game_change=on_game_change,
         battery_interval_sec=20,
         game_interval_sec=8,
     )

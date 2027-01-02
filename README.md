@@ -12,7 +12,7 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 
 <br/>
 
-[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir_(Setup)-v3.0.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
+[![Windows için İndir](https://img.shields.io/badge/Windows_i%C3%A7in_%C4%B0ndir_(Setup)-v3.1.0-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Setup.exe)
 
 <sub>Tek tıkla <strong>Perixis-Setup.exe</strong>'yi indirip kur — masaüstü kısayolu otomatik oluşur, sonraki güncellemeler uygulama içinden tek tıkla yapılır. · <a href="https://github.com/ShaaRexx/Perixis/releases/latest/download/Perixis-Windows.zip">Taşınabilir ZIP İndir</a></sub>
 
@@ -64,6 +64,15 @@ Kulaklık için ayrı, mouse için ayrı, klavye için ayrı yazılım kurmaktan
 - **Tek Tıkla Güncelleme:** Yeni sürüm çıktığında sol menüde yeşil bir bildirim görünür; bastığında ayarların bozulmadan doğrudan en güncel sürüme geçer.
 
 ---
+
+## 3.1.0 ile gelen yenilikler
+
+- Logitech G733 ekolayzırında bantları ve hazır ayarları uygulayabilir, kulaklık başına üç EQ ayarı kaydedebilirsin.
+- Wraith W1 Freestyle’da aktif DPI kademesi canlı güncellenir. Perixis, sensör ve bildirim hızı değişikliklerini doğrularken alıcının gecikebilen yanıtını bekler.
+- Cihaz desteği kataloğunda model, USB kimliği ve özelliğe göre ara. Yeni ürün görselleri ve gövde rengi seçenekleri eklendi.
+- Klavyede aynı anda basılan tuşları, XInput kumandalarda analog çubukların merkezden uzaklığını ölç. 8BitDo Ultimate 2C kablosuz alıcı tanıması düzeltildi.
+- Makro adımlarını düzenle, profillerin değiştireceği ayarları önceden gör ve istersen öndeki uygulamaya öncelik ver.
+- Tanılama raporunu tek cihazla sınırlandırabilirsin. Gereksiz pil sorguları azaltıldı ve hızlı pencerenin kapanışı iyileştirildi.
 
 ## 3.0.0 ile gelen cihazlar
 

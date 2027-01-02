@@ -25,7 +25,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
     })}
 
     <div class="telemetry-strip">
-      <div class="telemetry-pill">${isWired ? "🔌 <strong>Kablolu USB 7.1</strong>" : `🔋 <strong data-battery-label>${pct != null ? `%${escapeHtml(pct)}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong>`}</div>
+      <div class="telemetry-pill">${isWired ? `🔌 <strong>${t("battery_wired")}</strong>` : `🔋 <strong data-battery-label>${pct != null ? `%${escapeHtml(pct)}${bat.charging ? " ⚡" : ""}` : t("connected")}</strong>`}</div>
       ${audio.matched_endpoint ? `<div class="telemetry-pill">🔊 Ses: <strong data-channel-status="out">${audio.output_muted ? t("mixer_muted") : escapeHtml(audio.output_volume ?? 0) + "%"}</strong></div>` : ""}
       ${audio.mic_matched_endpoint ? `<div class="telemetry-pill">🎙️ Mikrofon: <strong data-channel-status="mic">${audio.mic_muted ? "Sessiz" : `%${escapeHtml(audio.mic_volume ?? 0)}`}</strong></div>` : ""}
       ${hasHw71 ? `<div class="telemetry-pill">🎧 7.1 Surround: <strong id="fh-71-pill">${state.surround_71 ? "Açık" : "Kapalı"}</strong></div>` : ""}
@@ -111,7 +111,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
       info: isWired && (() => `
         <div class="card-header">
           <div class="card-title">DONANIM BİLGİSİ</div>
-          <span class="badge green">Kablolu USB 7.1</span>
+          <span class="badge green">${t("battery_wired")}</span>
         </div>
         <p class="muted" style="line-height: 1.6;">
           <strong>${escapeHtml(dev.name)}</strong> (${escapeHtml(dev.vendor_id)}:${escapeHtml(dev.product_id)}) · ${escapeHtml(dev.brand)}.<br/>
@@ -125,7 +125,7 @@ function renderFamilyHeadsetPanel(panel, dev, state) {
   wireDeviceHero(panel, dev, "fh");
 
   if (hasHwEq) {
-    wireEqualizer(panel, gains, values => write(window.pywebview.api.family_headset_set(dev.id, "eq", values)));
+    wireEqualizer(panel, gains, values => write(window.pywebview.api.family_headset_set(dev.id, "eq", values)), "", dev, state);
   }
 
   // Wire Lighting
